@@ -1423,5 +1423,166 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
         self.assertEqual(submitted, [])
 
 
+class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
+    def test_analyze_coastline_front_and_inland_ocean_ratios(self) -> None:
+        if not hasattr(cv_mod.cv2, "connectedComponentsWithStats"):
+            self.skipTest("requires real OpenCV runtime")
+        dummy = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        # 1. Clean straight left-side ocean (x < 500): low front_ocean_ratio and zero inland_ocean_ratio.
+        straight_left = np.zeros((720, 1280), dtype=np.uint8)
+        straight_left[90:650, :500] = 255
+        st_clean = cv_mod.analyze_coastline(dummy, "left", ocean_mask=straight_left)
+        self.assertTrue(st_clean.has_ahead_coast)
+        self.assertIsNotNone(st_clean.steer_err_x)
+        self.assertLess(abs(st_clean.steer_err_x), 15.0)
+        self.assertLess(st_clean.front_ocean_ratio, 0.15)
+        self.assertEqual(st_clean.inland_ocean_ratio, 0.0)
+
+        # 2. Shallow-shoal cape / transparent end AirWall: deep ocean fills top-center ahead.
+        cape = np.zeros((720, 1280), dtype=np.uint8)
+        cape[90:290, :] = 255
+        cape[290:650, :480] = 255
+        st_cape = cv_mod.analyze_coastline(dummy, "left", ocean_mask=cape)
+        self.assertGreater(st_cape.front_ocean_ratio, 0.75)
+
+        # 3. Mid-turnaround view rotated only ~70-100 deg: ocean still covers both halves -> high inland_ocean_ratio.
+        mid_turn = np.zeros((720, 1280), dtype=np.uint8)
+        mid_turn[100:520, 150:1130] = 255
+        st_mid = cv_mod.analyze_coastline(dummy, "right", ocean_mask=mid_turn)
+        self.assertGreater(st_mid.inland_ocean_ratio, 0.30)
+
+    def test_turn_around_rejects_premature_airwall_lock_and_holds_to_verify(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        yaw_moves: list[int] = []
+        key_events: list[tuple[str, object]] = []
+
+        class _TurnAdapter:
+            bindings = {"backward": "S", "left": "A", "right": "D", "forward": "W"}
+
+            def release(self):
+                key_events.append(("release", None))
+
+            def check(self):
+                pass
+
+            def _down(self, b):
+                key_events.append(("down", b))
+
+            def _up(self, b):
+                key_events.append(("up", b))
+
+            def wait(self, s, restore=False):
+                key_events.append(("wait", round(s, 2)))
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+        )
+
+        # Sequence of CoastlineState returned starting at step=4:
+        # - step 4: looks aligned by steer_err_x alone, but inland_ocean_ratio=0.35 (still facing ocean/AirWall!) -> REJECT
+        # - step 5: front_ocean_ratio=0.65 (still staring into open ocean ahead!) -> REJECT
+        # - step 6: clean reverse coastline + hold-to-verify frame -> ACCEPT WITHOUT EXTRA BLIND STEP!
+        states = iter([
+            cv_mod.CoastlineState("right", 0.45, 780.0, 780.0, 0.0, 12, 10, True, front_ocean_ratio=0.30, inland_ocean_ratio=0.35),
+            cv_mod.CoastlineState("right", 0.50, 780.0, 780.0, 0.0, 12, 10, True, front_ocean_ratio=0.65, inland_ocean_ratio=0.05),
+            cv_mod.CoastlineState("right", 0.35, 790.0, 780.0, 7.2, 12, 10, True, front_ocean_ratio=0.18, inland_ocean_ratio=0.02),
+            cv_mod.CoastlineState("right", 0.35, 795.0, 785.0, 12.0, 12, 10, True, front_ocean_ratio=0.20, inland_ocean_ratio=0.03),
+        ])
+
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (yaw_moves.append(dx) if dy == 0 else None, True)[1]),
+            patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
+            patch.object(cf_mod, "analyze_coastline", side_effect=lambda *a, **kw: next(states)),
+        ):
+            new_side = action._turn_around(
+                rt,
+                _TurnAdapter(),
+                "left",
+                desired_offset_px=140.0,
+                recovery_level=0,
+            )
+
+        self.assertEqual(new_side, "right")
+        # Exactly 6 steps of -175 (stopped immediately on step 6 after hold-to-verify, zero overshoot!)
+        self.assertEqual(yaw_moves, [-175] * 6)
+        # Level 0 backs straight ("S") then briefly sidesteps inland ("D" when old ocean was left).
+        self.assertIn(("down", "S"), key_events)
+        self.assertIn(("down", "D"), key_events)
+
+    def test_turn_around_rewinds_to_best_heading_and_escalates_recovery(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        yaw_moves: list[int] = []
+        held_keys: list[str] = []
+
+        class _TurnAdapter:
+            bindings = {"backward": "S", "left": "A", "right": "D", "forward": "W"}
+
+            def release(self):
+                pass
+
+            def check(self):
+                pass
+
+            def _down(self, b):
+                held_keys.append(b)
+
+            def _up(self, b):
+                pass
+
+            def wait(self, s, restore=False):
+                pass
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+        )
+
+        # Case 1: Strict lock never triggers (e.g. inland_ocean_ratio stays 0.22), best heading occurs at step 9.
+        # Full sweep is 18 steps, so it must rewind exactly 18 - 9 = 9 steps in the opposite direction!
+        step_counter = {"n": 0}
+
+        def _fake_analyze(*_a, **_kw):
+            step_counter["n"] += 1
+            step = step_counter["n"] + 3  # checked starting at step 4
+            err = 12.0 if step == 9 else 240.0
+            return cv_mod.CoastlineState("left", 0.35, 500.0, 500.0, err, 10, 8, True, front_ocean_ratio=0.35, inland_ocean_ratio=0.22)
+
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (yaw_moves.append(dx) if dy == 0 else None, True)[1]),
+            patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
+            patch.object(cf_mod, "analyze_coastline", side_effect=_fake_analyze),
+        ):
+            new_side = action._turn_around(rt, _TurnAdapter(), "right", desired_offset_px=140.0, recovery_level=0)
+
+        self.assertEqual(new_side, "left")
+        self.assertEqual(yaw_moves, [175] * 18 + [-175] * 9)
+
+        # Case 2: Escalation level 2 walks forward ("W") inland out of a persistent pocket before reversing.
+        held_keys.clear()
+        yaw_moves.clear()
+        ok_state = cv_mod.CoastlineState("right", 0.35, 780.0, 780.0, 0.0, 12, 10, True, front_ocean_ratio=0.15, inland_ocean_ratio=0.02)
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (yaw_moves.append(dx) if dy == 0 else None, True)[1]),
+            patch.object(cf_mod, "segment_open_ocean", return_value=np.zeros((720, 1280), dtype=np.uint8)),
+            patch.object(cf_mod, "analyze_coastline", return_value=ok_state),
+        ):
+            action._turn_around(rt, _TurnAdapter(), "left", desired_offset_px=140.0, recovery_level=2)
+
+        self.assertIn("W", held_keys)
+        self.assertIn("D", held_keys)
+        # Rotated inland (+175 x 7) before locking on reverse coast (-175 x 1)
+        self.assertEqual(yaw_moves[:7], [175] * 7)
+
+
 if __name__ == "__main__":
     unittest.main()

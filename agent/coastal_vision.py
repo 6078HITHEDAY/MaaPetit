@@ -77,6 +77,8 @@ class CoastlineState:
     ahead_rows: int
     side_rows: int
     has_ahead_coast: bool
+    front_ocean_ratio: float = 0.0  # deep-ocean fraction directly ahead (top-center band)
+    inland_ocean_ratio: float = 0.0  # deep-ocean fraction on the inland half opposite `ocean_side`
 
 
 @dataclass(frozen=True)
@@ -1073,6 +1075,10 @@ def analyze_coastline(
     ocean = segment_open_ocean(bgr) if ocean_mask is None else ocean_mask
     fh, fw = ocean.shape[:2]
     ocean_ratio = float(np.mean(ocean[110:600, :] > 0))
+    front_band = ocean[110:260, 480:800]
+    front_ocean_ratio = float(np.mean(front_band > 0)) if front_band.size else 0.0
+    inland_band = ocean[140:560, 680:] if ocean_side == "left" else ocean[140:560, :600]
+    inland_ocean_ratio = float(np.mean(inland_band > 0)) if inland_band.size else 0.0
 
     # Select connected ocean component(s) belonging to the active coast side.
     num, labels, stats, _ = cv2.connectedComponentsWithStats(ocean)
@@ -1124,6 +1130,8 @@ def analyze_coastline(
         ahead_rows=len(ahead_xs),
         side_rows=len(side_xs),
         has_ahead_coast=len(ahead_xs) >= 4,
+        front_ocean_ratio=front_ocean_ratio,
+        inland_ocean_ratio=inland_ocean_ratio,
     )
 
 
