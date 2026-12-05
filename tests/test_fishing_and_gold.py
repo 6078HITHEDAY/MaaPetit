@@ -1073,8 +1073,41 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
 
         self.assertEqual(res.status, "hit_cast")
         self.assertEqual(res.drop_xy, (540, 340))
+        self.assertEqual(res.ring_diag, (0.96, 0, 195))
+        self.assertIsNotNone(res.aim_frame)
         self.assertEqual(len(moves), 1)
         self.assertEqual(fish_calls["n"], 1)  # Did NOT re-scan fish once solid hit arrived.
+
+    def test_coastal_sample_jpeg_metadata_roundtrip_and_ground_truth_events(self) -> None:
+        if not hasattr(cv_mod.cv2, "imencode"):
+            self.skipTest("requires real OpenCV runtime")
+        import coastal_samples as cs_mod
+
+        img = np.full((120, 160, 3), (90, 60, 20), dtype=np.uint8)
+        ok, buf = cv_mod.cv2.imencode(".jpg", img, [int(cv_mod.cv2.IMWRITE_JPEG_QUALITY), 85])
+        self.assertTrue(ok)
+        raw_jpg = buf.tobytes()
+        self.assertIsNone(cs_mod.read_sample_metadata(raw_jpg))
+
+        meta = {
+            "event": "reticle_hit",
+            "lighting": "night_bright",
+            "target_xy": [265.0, 325.0],
+            "box": [240, 305, 52, 40],
+            "source": "night_rim",
+            "is_gold": False,
+            "ring": {"cov": 0.92, "tr": 4, "ib": 195},
+        }
+        tagged = cs_mod.embed_sample_metadata(raw_jpg, meta)
+        self.assertTrue(tagged.startswith(b"\xff\xd8") and tagged.endswith(b"\xff\xd9"))
+        self.assertEqual(cs_mod.read_sample_metadata(tagged), meta)
+
+        decoded = cv_mod.cv2.imdecode(np.frombuffer(tagged, dtype=np.uint8), cv_mod.cv2.IMREAD_COLOR)
+        self.assertIsNotNone(decoded)
+        self.assertEqual(decoded.shape, img.shape)
+
+        for ev in ("reticle_hit", "reticle_miss", "reticle_timeout"):
+            self.assertIn(ev, cs_mod._VALID_EVENTS)
 
 
 if __name__ == "__main__":

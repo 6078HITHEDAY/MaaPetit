@@ -161,6 +161,8 @@ class AimResult:
     cancel_reason: str | None = None  # "on_target_miss" | "out_of_range" | "no_reticle" | "timeout"
     target_source: str | None = None
     rejected_sources: tuple[str, ...] = ()
+    aim_frame: object = None
+    ring_diag: tuple[float, int, int] | None = None
 
 
 class CoastalAdaptiveTracker:
@@ -2255,6 +2257,8 @@ def aim_and_cast_reticle(
     drop_xy: tuple[int, int] | None = None
     cached_ocean: np.ndarray | None = None
     best_ring_diag: tuple[float, int, int] = (0.0, 99, 0)
+    hit_ring_diag: tuple[float, int, int] | None = None
+    last_aim_frame = None
     clamped_streak = 0
     missing_ret_streak = 0
     on_target_miss_steps = 0
@@ -2283,6 +2287,7 @@ def aim_and_cast_reticle(
             frame = runtime.capture()
             now_t = task_time.monotonic()
             last_frame = frame
+            last_aim_frame = frame
 
             hint_xy: tuple[int, int] | None = None
             if prev_ret is not None and prev_ret.state in ("hit", "miss"):
@@ -2374,6 +2379,8 @@ def aim_and_cast_reticle(
                         post_ret = _detect_reticle(post, post_hint)
                         if post_ret is not None and post_ret.state == "hit":
                             drop_xy = (post_ret.cx, post_ret.cy)
+                            hit_ring_diag = (post_ret.coverage, post_ret.transitions, post_ret.inner_bright)
+                            last_aim_frame = post
                             hit_cast = True
                             runtime.log(
                                 f"抛竿落点已带提前量实线命中游动鱼影（v={fish_speed_now:.0f}px/s），立即松手抛竿。",
@@ -2389,6 +2396,8 @@ def aim_and_cast_reticle(
                         back_ret = _detect_reticle(back, (ret.cx, ret.cy))
                         if back_ret is not None and back_ret.state == "hit":
                             drop_xy = (back_ret.cx, back_ret.cy)
+                            hit_ring_diag = (back_ret.coverage, back_ret.transitions, back_ret.inner_bright)
+                            last_aim_frame = back
                             hit_cast = True
                             runtime.log(
                                 f"抛竿落点实线命中鱼影（cov={back_ret.coverage:.2f}, tr={back_ret.transitions}），立即松手抛竿。",
@@ -2399,6 +2408,7 @@ def aim_and_cast_reticle(
 
                 hit_cast = True
                 drop_xy = (ret.cx, ret.cy)
+                hit_ring_diag = (ret.coverage, ret.transitions, ret.inner_bright)
                 runtime.log(
                     f"抛竿落点实线命中鱼影（cov={ret.coverage:.2f}, tr={ret.transitions}），立即松手抛竿。",
                     detail=True,
@@ -2674,6 +2684,8 @@ def aim_and_cast_reticle(
                     r_chk = coastal.detect_cast_reticle(chk)
                     if r_chk is not None and r_chk.state == "hit" and quality_policy != "gold_only":
                         drop_xy = (r_chk.cx, r_chk.cy)
+                        hit_ring_diag = (r_chk.coverage, r_chk.transitions, r_chk.inner_bright)
+                        last_aim_frame = chk
                         hit_cast = True
                         runtime.log(
                             f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
@@ -2734,6 +2746,7 @@ def aim_and_cast_reticle(
         if not tab_restored and fishing_vision.tool_tab_ready:
             retract_cast_and_wait(runtime, adapter, fishing_vision, timeout_s=2.6, retries=2)
             chk = runtime.capture()
+        final_ring_diag = hit_ring_diag or (best_ring_diag if best_ring_diag[0] > 0.0 else None)
         return AimResult(
             "cancelled",
             chk,
@@ -2741,8 +2754,11 @@ def aim_and_cast_reticle(
             cancel_reason=cancel_reason or "timeout",
             target_source=target_source,
             rejected_sources=tuple(rejected_sources),
+            aim_frame=last_aim_frame,
+            ring_diag=final_ring_diag,
         )
 
+    final_ring_diag = hit_ring_diag or (best_ring_diag if best_ring_diag[0] > 0.0 else None)
     return AimResult(
         "hit_cast" if hit_cast else "fallback_cast",
         last_frame,
@@ -2750,5 +2766,7 @@ def aim_and_cast_reticle(
         cancel_reason=None,
         target_source=target_source,
         rejected_sources=tuple(rejected_sources),
+        aim_frame=last_aim_frame,
+        ring_diag=final_ring_diag,
     )
 

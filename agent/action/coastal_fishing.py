@@ -787,8 +787,9 @@ class CoastalFishingAction(CustomAction):
                             last_fish_seen_at = task_time.monotonic()
                             last_no_fish_hint_at = last_fish_seen_at
                             rejected_verify_count = 0
+                            pre_aim_frame = runtime.capture()
                             if best_fish.is_gold:
-                                sampler.submit(runtime.capture(), "gold_fish")
+                                sampler.submit(pre_aim_frame, "gold_fish")
 
                             gold_tag = "金边高品质" if best_fish.is_gold else ""
                             runtime.log(
@@ -823,6 +824,40 @@ class CoastalFishingAction(CustomAction):
                                 )
                                 if adapt_note:
                                     runtime.log(adapt_note, detail=True)
+                                gt_meta = {
+                                    "target_xy": [round(float(best_fish.cx), 1), round(float(best_fish.cy), 1)],
+                                    "box": [int(v) for v in best_fish.box],
+                                    "area_px": int(best_fish.area_px),
+                                    "source": str(aim_res.target_source or best_fish.source),
+                                    "is_gold": bool(best_fish.is_gold),
+                                    "drop_xy": [int(aim_res.drop_xy[0]), int(aim_res.drop_xy[1])]
+                                    if aim_res.drop_xy is not None
+                                    else None,
+                                    "ocean_side": ocean_side,
+                                    "ocean_mode": adaptive_tracker.last_ocean_mode,
+                                    "ring": (
+                                        {
+                                            "cov": round(float(aim_res.ring_diag[0]), 3),
+                                            "tr": int(aim_res.ring_diag[1]),
+                                            "ib": int(aim_res.ring_diag[2]),
+                                        }
+                                        if aim_res.ring_diag is not None
+                                        else None
+                                    ),
+                                }
+                                if aim_res.status == "hit_cast":
+                                    sampler.submit(pre_aim_frame, "reticle_hit", meta=gt_meta)
+                                elif aim_res.status == "cancelled":
+                                    gt_meta["cancel_reason"] = aim_res.cancel_reason or "timeout"
+                                    if aim_res.cancel_reason == "on_target_miss":
+                                        sampler.submit(pre_aim_frame, "reticle_miss", meta=gt_meta)
+                                    elif aim_res.cancel_reason in ("timeout", "no_reticle"):
+                                        ret_frame = (
+                                            aim_res.aim_frame
+                                            if aim_res.aim_frame is not None
+                                            else aim_res.frame
+                                        )
+                                        sampler.submit(ret_frame, "reticle_timeout", meta=gt_meta)
                             if aim_res.status == "stamina":
                                 if verify_yaw:
                                     relative_camera(runtime.controller, -verify_yaw, 0)

@@ -12,6 +12,7 @@ import datetime
 import json
 import os
 import secrets
+import struct
 import threading
 import time
 import urllib.request
@@ -23,11 +24,13 @@ import numpy as np
 from diagnostics import diagnostic_image
 
 ROOT = Path(__file__).resolve().parents[1]
-DAILY_SAMPLE_LIMIT = 5
+DAILY_SAMPLE_LIMIT = 8
 JPEG_QUALITY = 82
 UPLOAD_TIMEOUT_SEC = 8.0
 LIGHTING_SHIFT_INTERVAL_SEC = 900.0
 LIGHTING_CHECK_INTERVAL_SEC = 60.0
+_JPEG_META_PREFIX = b"MPGT1:"
+_MAX_META_BYTES = 2048
 
 _QUOTA_LOCK = threading.Lock()
 _QUOTA_FILE = ROOT / "config" / "coastal_sample_quota.json"
@@ -43,8 +46,61 @@ _VALID_EVENTS = frozenset(
         "bazaar_pose_lost",
         "bazaar_gold_fish",
         "bazaar_cast_escape",
+        "reticle_hit",
+        "reticle_miss",
+        "reticle_timeout",
     }
 )
+
+
+def embed_sample_metadata(jpeg_bytes: bytes, meta: dict | None) -> bytes:
+    """Embed compact, PII-free ground-truth metadata into a standard JPEG COM (0xFFFE) segment."""
+    if not meta or not jpeg_bytes.startswith(b"\xff\xd8") or not jpeg_bytes.endswith(b"\xff\xd9"):
+        return jpeg_bytes
+    try:
+        encoded = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except Exception:
+        return jpeg_bytes
+    body = _JPEG_META_PREFIX + encoded
+    if len(body) > _MAX_META_BYTES:
+        return jpeg_bytes
+    com_seg = b"\xff\xfe" + struct.pack(">H", len(body) + 2) + body
+    return b"\xff\xd8" + com_seg + jpeg_bytes[2:]
+
+
+def read_sample_metadata(jpeg_bytes: bytes) -> dict | None:
+    """Read back ground-truth metadata embedded by `embed_sample_metadata`, or return None."""
+    if not jpeg_bytes.startswith(b"\xff\xd8"):
+        return None
+    pos = 2
+    n = len(jpeg_bytes)
+    while pos + 4 <= n:
+        if jpeg_bytes[pos] != 0xFF:
+            return None
+        while pos < n and jpeg_bytes[pos] == 0xFF:
+            pos += 1
+        if pos >= n:
+            return None
+        marker = jpeg_bytes[pos]
+        pos += 1
+        if marker in (0xD9, 0xDA):  # EOI or SOS (image scan begins)
+            return None
+        if 0xD0 <= marker <= 0xD7 or marker == 0x01:
+            continue
+        if pos + 2 > n:
+            return None
+        seg_len = struct.unpack(">H", jpeg_bytes[pos : pos + 2])[0]
+        if seg_len < 2 or pos + seg_len > n:
+            return None
+        payload = jpeg_bytes[pos + 2 : pos + seg_len]
+        if marker == 0xFE and payload.startswith(_JPEG_META_PREFIX):
+            try:
+                parsed = json.loads(payload[len(_JPEG_META_PREFIX) :].decode("utf-8"))
+                return parsed if isinstance(parsed, dict) else None
+            except Exception:
+                return None
+        pos += seg_len
+    return None
 
 
 def _scene_lighting_metrics(bgr: np.ndarray) -> tuple[str, float, float]:
@@ -116,6 +172,7 @@ def _upload_masked_frame(
     lighting: str,
     version: str,
     client_id: str,
+    meta: dict | None = None,
 ) -> None:
     try:
         masked, masked_box = diagnostic_image(frame, full_frame=True)
@@ -125,6 +182,9 @@ def _upload_masked_frame(
         if not ok:
             return
         payload = buf.tobytes()
+        if meta:
+            enriched = {"event": event, "lighting": lighting, **meta}
+            payload = embed_sample_metadata(payload, enriched)
         if not payload or len(payload) > 512 * 1024:
             return
         req = urllib.request.Request(
@@ -169,7 +229,13 @@ class CoastalSampleCollector:
         self._last_v: float | None = None
         self._last_warm: float | None = None
 
-    def submit(self, frame: np.ndarray | None, event: str) -> bool:
+    def submit(
+        self,
+        frame: np.ndarray | None,
+        event: str,
+        *,
+        meta: dict | None = None,
+    ) -> bool:
         """Queue a single UID-masked frame if opt-in, per-run caps, and daily quota allow."""
         if not self.enabled or frame is None or frame.size == 0 or event not in _VALID_EVENTS:
             return False
@@ -177,13 +243,30 @@ class CoastalSampleCollector:
         now = time.monotonic()
         max_per_run = (
             2
-            if event in ("gold_fish", "bazaar_gold_fish", "bazaar_pose_lost", "bazaar_cast_escape")
+            if event
+            in (
+                "gold_fish",
+                "bazaar_gold_fish",
+                "bazaar_pose_lost",
+                "bazaar_cast_escape",
+                "reticle_hit",
+                "reticle_miss",
+            )
             else (3 if event == "lighting_shift" else 1)
         )
         if self._event_counts.get(event, 0) >= max_per_run:
             return False
         if (
-            event in ("gold_fish", "bazaar_gold_fish", "bazaar_pose_lost", "bazaar_cast_escape")
+            event
+            in (
+                "gold_fish",
+                "bazaar_gold_fish",
+                "bazaar_pose_lost",
+                "bazaar_cast_escape",
+                "reticle_hit",
+                "reticle_miss",
+                "reticle_timeout",
+            )
             and now - self._last_event_at.get(event, 0.0) < 45.0
         ):
             return False
@@ -202,9 +285,10 @@ class CoastalSampleCollector:
             self._last_warm = warm_diff
 
         snapshot = frame.copy()
+        meta_copy = dict(meta) if meta else None
         thread = threading.Thread(
             target=_upload_masked_frame,
-            args=(self.url, snapshot, event, bucket, self.version, client_id),
+            args=(self.url, snapshot, event, bucket, self.version, client_id, meta_copy),
             name="maapetit-coastal-sample",
             daemon=True,
         )
