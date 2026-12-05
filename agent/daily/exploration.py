@@ -642,9 +642,10 @@ class Exploration(Runtime):
     AUTO_BUG_COOLDOWN = 0.75
     RHYTHM_INTERVAL = 0.06
     RHYTHM_COOLDOWN = 2.0
-    COOKING_INTERVAL = 0.22
-    COOKING_COOLDOWN = 0.45
-    COOKING_REWARD_WINDOW = 12.0
+    COOKING_INTERVAL = 0.18
+    COOKING_COOLDOWN = 0.40
+    COOKING_SHOWCASE_COOLDOWN = 0.22
+    COOKING_POST_SKIP_WINDOW = 15.0
     TYPING_COOLDOWN = 0.30
     TEARDROP_COOLDOWN = 0.48
     CHOICE_COOLDOWN = 0.48
@@ -1055,8 +1056,13 @@ class Exploration(Runtime):
         rhythm_runs = 0
         cooking_clicks = 0
         assist_started = wall_time.monotonic()
-        cook_reward_armed_until = 0.0
+        cook_armed_until = 0.0
         cook_reward_seen = False
+        cook_reward_done = False
+        cook_reward_miss = 0
+        cook_showcase_seen = False
+        cook_showcase_done = False
+        cook_showcase_miss = 0
         eat_stall_streak = 0
         last_eat_at = 0.0
         eat_cooldown_until = 0.0
@@ -1083,7 +1089,8 @@ class Exploration(Runtime):
 
         def _loop() -> bool:
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, cooking_clicks
-            nonlocal cook_reward_armed_until, cook_reward_seen, eat_stall_streak
+            nonlocal cook_armed_until, cook_reward_seen, cook_reward_done, cook_reward_miss
+            nonlocal cook_showcase_seen, cook_showcase_done, cook_showcase_miss, eat_stall_streak
             nonlocal last_eat_at, eat_cooldown_until, last_dialogue_seen_at
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
@@ -1470,23 +1477,62 @@ class Exploration(Runtime):
                     )
                     if not dialogue_active_now and frame is not None and can_cook_now and not self.stopped:
                         now_k = wall_time.monotonic()
-                        allow_reward = now_k <= cook_reward_armed_until
-                        c_hit = self._cooking_vision.detect(frame, allow_reward=allow_reward)
+                        armed = now_k <= cook_armed_until
+                        if not armed:
+                            cook_armed_until = 0.0
+                            cook_reward_seen = cook_reward_done = False
+                            cook_showcase_seen = cook_showcase_done = False
+                            cook_reward_miss = cook_showcase_miss = 0
+                        allow_reward = armed and not cook_reward_done
+                        allow_showcase = armed and not cook_showcase_done
+                        c_hit = self._cooking_vision.detect(
+                            frame,
+                            allow_reward=allow_reward,
+                            allow_showcase=allow_showcase,
+                        )
                         if c_hit is None:
-                            if cook_reward_seen or not allow_reward:
-                                cook_reward_armed_until = 0.0
-                                cook_reward_seen = False
+                            if cook_reward_seen and not cook_reward_done:
+                                cook_reward_miss += 1
+                                if cook_reward_miss >= 2:
+                                    cook_reward_done = True
+                            if cook_showcase_seen and not cook_showcase_done:
+                                cook_showcase_miss += 1
+                                if cook_showcase_miss >= 2:
+                                    cook_showcase_done = True
+                            if cook_reward_done and cook_showcase_done:
+                                cook_armed_until = 0.0
                         elif not self.stopped and adapter.window_alive():
                             cook_acted = self._press_escape(adapter, adapter.foreground())
                             if cook_acted:
                                 cooking_clicks += 1
+                                now_done = wall_time.monotonic()
                                 if c_hit.kind == "skip":
-                                    cook_reward_armed_until = wall_time.monotonic() + self.COOKING_REWARD_WINDOW
-                                    cook_reward_seen = False
-                                else:
+                                    cook_armed_until = now_done + self.COOKING_POST_SKIP_WINDOW
+                                    cook_reward_seen = cook_reward_done = False
+                                    cook_showcase_seen = cook_showcase_done = False
+                                    cook_reward_miss = cook_showcase_miss = 0
+                                    schedule.cooldowns["cooking"] = self.COOKING_COOLDOWN
+                                elif c_hit.kind == "reward":
                                     cook_reward_seen = True
+                                    cook_reward_miss = 0
+                                    if cook_showcase_seen:
+                                        cook_showcase_done = True
+                                    cook_armed_until = max(cook_armed_until, now_done + 8.0)
+                                    schedule.cooldowns["cooking"] = self.COOKING_COOLDOWN
+                                else:
+                                    cook_showcase_seen = True
+                                    cook_showcase_miss = 0
+                                    if cook_reward_seen:
+                                        cook_reward_done = True
+                                    cook_armed_until = max(cook_armed_until, now_done + 8.0)
+                                    schedule.cooldowns["cooking"] = self.COOKING_SHOWCASE_COOLDOWN
                                 if cooking_clicks == 1 or cooking_clicks % 10 == 0:
-                                    stage = "按 Esc 跳过烹饪过场" if c_hit.kind == "skip" else "按 Esc 关闭获得物品页"
+                                    stage_labels = {
+                                        "skip": "按 Esc 跳过烹饪过场",
+                                        "reward": "按 Esc 关闭获得物品页",
+                                        "showcase": "按 Esc 加速菜品熟练度展示",
+                                    }
+                                    stage = stage_labels.get(c_hit.kind, c_hit.kind)
                                     self.log(
                                         f"辅助做菜已触发 {cooking_clicks} 次（最近状态：{stage}，score={c_hit.primary_score:.2f}/{c_hit.secondary_score:.2f}）。",
                                         detail=True,

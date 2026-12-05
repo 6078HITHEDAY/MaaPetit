@@ -46,10 +46,15 @@ class TestCookingVision(unittest.TestCase):
             np.fromfile(str(cls.tpl_dir / "cook_reward_continue.png"), dtype=np.uint8),
             cv2.IMREAD_COLOR,
         )
+        cls.showcase_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_showcase_leaves.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
 
     def test_templates_loaded_and_ready(self) -> None:
         self.assertTrue(self.vision.skip_ready)
         self.assertTrue(self.vision.reward_ready)
+        self.assertTrue(self.vision.showcase_ready)
         self.assertTrue(self.vision.ready)
 
     def test_skip_detection_across_backgrounds(self) -> None:
@@ -108,6 +113,16 @@ class TestCookingVision(unittest.TestCase):
         frame[158 : 158 + th, 615 : 615 + tw] = gray_title
         frame[649 : 649 + ch, 590 : 590 + cw] = self.cont_bgr
         self.assertIsNone(self.vision.detect(frame))
+
+    def test_showcase_detection_and_disarm_gate(self) -> None:
+        frame = np.full((720, 1280, 3), (95, 110, 130), dtype=np.uint8)
+        sh, sw = self.showcase_bgr.shape[:2]
+        frame[676 : 676 + sh, 0:sw] = self.showcase_bgr
+        hit = self.vision.detect(frame, allow_reward=False, allow_showcase=True)
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        self.assertEqual(hit.kind, "showcase")
+        self.assertIsNone(self.vision.detect(frame, allow_reward=False, allow_showcase=False))
 
     def test_blank_and_invalid_frames_safe(self) -> None:
         self.assertIsNone(self.vision.detect(None))

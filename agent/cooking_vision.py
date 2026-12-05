@@ -3,7 +3,7 @@
 Kept in a registration-free module so resident assist (`daily/exploration.py`)
 and offline unit tests can import it cleanly without re-running `@agent_action`.
 
-Detects the two post-confirm cooking overlays on normalized 1280x720 frames:
+Detects the three post-confirm cooking overlays on normalized 1280x720 frames:
 1. Cooking cutscene skip prompt (`[Esc] 跳过 ⏭`) in the top-right corner:
    matches both the opaque `[Esc]` keycap badge and the `⏭` skip icon at
    consistent horizontal alignment, remaining invariant to sky/wall lighting.
@@ -11,6 +11,9 @@ Detects the two post-confirm cooking overlays on normalized 1280x720 frames:
    matches both the bottom-center `点击屏幕继续` prompt and the top-center
    golden `获得物品` banner (tolerating moving sparkle particles over any
    single character and translucent backdrop brightness shifts).
+3. Dish showcase & proficiency animation (`菜品名 / 熟练度 / Lv.`):
+   matches the static bottom-left decorative leaf vignette that persists across
+   both animation phases regardless of dish name, proficiency cap, or level.
 """
 from __future__ import annotations
 
@@ -27,8 +30,9 @@ from daily.runtime import RESOURCE
 SKIP_ROI = (1080, 10, 195, 75)
 REWARD_TITLE_ROI = (545, 130, 195, 85)
 REWARD_CONTINUE_ROI = (530, 620, 220, 80)
+SHOWCASE_LEAVES_ROI = (0, 666, 225, 54)
 
-# Thresholds calibrated with >0.45 separation margin against 1,272 historical non-cooking frames.
+# Thresholds calibrated with >0.32 separation margin against 1,300+ historical non-cooking frames.
 SKIP_ESC_CC_THRESHOLD = 0.78
 SKIP_ESC_SQ_THRESHOLD = 0.80
 SKIP_ICON_CC_THRESHOLD = 0.76
@@ -42,10 +46,13 @@ REWARD_TITLE_CC_THRESHOLD = 0.72
 REWARD_TITLE_CHAR_CC_THRESHOLD = 0.80
 REWARD_TITLE_GOLD_MIN_RATIO = 0.08
 
+SHOWCASE_LEAVES_CC_THRESHOLD = 0.76
+SHOWCASE_LEAVES_MIN_STD = 6.0
+
 
 @dataclass(frozen=True)
 class CookingHit:
-    kind: str  # "skip" | "reward"
+    kind: str  # "skip" | "reward" | "showcase"
     click_point: tuple[int, int]
     primary_score: float
     secondary_score: float
@@ -66,6 +73,7 @@ class CookingVision:
         self._title_gray: np.ndarray | None = None
         self._title_char_slices: list[tuple[int, np.ndarray]] = []
         self._continue_gray: np.ndarray | None = None
+        self._showcase_gray: np.ndarray | None = None
         self._load_templates()
 
     def _load_image(self, filename: str, flags: int) -> np.ndarray | None:
@@ -112,6 +120,10 @@ class CookingVision:
         if cont_raw is not None and cont_raw.ndim == 3:
             self._continue_gray = np.ascontiguousarray(cv2.cvtColor(cont_raw, cv2.COLOR_BGR2GRAY))
 
+        showcase_raw = self._load_image("cook_showcase_leaves.png", cv2.IMREAD_COLOR)
+        if showcase_raw is not None and showcase_raw.ndim == 3:
+            self._showcase_gray = np.ascontiguousarray(cv2.cvtColor(showcase_raw, cv2.COLOR_BGR2GRAY))
+
     @property
     def skip_ready(self) -> bool:
         return (
@@ -124,6 +136,10 @@ class CookingVision:
     @property
     def reward_ready(self) -> bool:
         return self._title_gray is not None and self._continue_gray is not None
+
+    @property
+    def showcase_ready(self) -> bool:
+        return self._showcase_gray is not None
 
     @property
     def ready(self) -> bool:
@@ -275,13 +291,50 @@ class CookingVision:
             box=(abs_cx, abs_cy, tpl_w, tpl_h),
         )
 
-    def detect(self, frame: np.ndarray | None, *, allow_reward: bool = True) -> CookingHit | None:
-        """Return a `CookingHit` for the cooking skip screen or (when armed) item reward screen."""
+    def detect_showcase(self, frame: np.ndarray | None) -> CookingHit | None:
+        """Detect bottom-left leaf vignette of the dish-showcase & proficiency screen."""
+        if not self.showcase_ready or frame is None or frame.ndim != 3:
+            return None
+        rx, ry, rw, rh = SHOWCASE_LEAVES_ROI
+        if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
+            return None
+
+        crop_gray = cv2.cvtColor(frame[ry : ry + rh, rx : rx + rw], cv2.COLOR_BGR2GRAY)
+        cc, lx, ly = self._safe_match_max(crop_gray, self._showcase_gray)
+        if cc < SHOWCASE_LEAVES_CC_THRESHOLD:
+            return None
+
+        th, tw = self._showcase_gray.shape[:2]
+        patch = crop_gray[ly : ly + th, lx : lx + tw]
+        if float(patch.std()) < SHOWCASE_LEAVES_MIN_STD:
+            return None
+
+        abs_x, abs_y = rx + lx, ry + ly
+        return CookingHit(
+            kind="showcase",
+            click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
+            primary_score=cc,
+            secondary_score=cc,
+            box=(abs_x, abs_y, tw, th),
+        )
+
+    def detect(
+        self,
+        frame: np.ndarray | None,
+        *,
+        allow_reward: bool = True,
+        allow_showcase: bool = True,
+    ) -> CookingHit | None:
+        """Return a `CookingHit` for cooking skip, reward, or showcase screens."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         hit = self.detect_skip(frame)
         if hit is not None:
             return hit
-        if not allow_reward:
-            return None
-        return self.detect_reward(frame)
+        if allow_reward:
+            hit = self.detect_reward(frame)
+            if hit is not None:
+                return hit
+        if allow_showcase:
+            return self.detect_showcase(frame)
+        return None
