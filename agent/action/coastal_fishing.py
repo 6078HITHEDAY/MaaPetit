@@ -477,6 +477,26 @@ class CoastalFishingAction(CustomAction):
         runtime.log(f"第 {cast_idx} 竿收线未完成（{reel_outcome}），恢复巡逻。", detail=True)
         return ("miss", eats_added)
 
+    @staticmethod
+    def _hold_keys_timed(
+        adapter: ForegroundInput,
+        key_names: tuple[str, ...],
+        duration_s: float,
+    ) -> None:
+        """Hold one or more movement bindings simultaneously for `duration_s`, always releasing cleanly."""
+        bindings = [b for name in key_names if (b := adapter.bindings.get(name)) is not None]
+        if not bindings:
+            return
+        pressed = []
+        try:
+            for b in bindings:
+                adapter._down(b)
+                pressed.append(b)
+            adapter.wait(duration_s, restore=False)
+        finally:
+            for b in reversed(pressed):
+                adapter._up(b)
+
     def _turn_around(
         self,
         runtime: Runtime,
@@ -485,29 +505,73 @@ class CoastalFishingAction(CustomAction):
         *,
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker | None = None,
+        recovery_level: int = 0,
     ) -> str:
-        """Back away from pier/obstacle and rotate ~180 deg until the opposite coastline aligns."""
+        """Back away from pier/end-of-beach obstacles and rotate ~180 deg onto the opposite coastline.
+
+        Uses three planet-agnostic geometric safeguards:
+        1. Escalating inland clearance (`recovery_level` 0 -> 1 -> 2+) to pull cleanly out of
+           45-deg diagonal boulder wedges, 90-deg wooden pier L-corners, and concave rock coves.
+        2. Sensitivity-invariant reverse-coastline lock requiring both low front-center ocean
+           and dry inland half (`inland_ocean_ratio < 0.14`) plus hold-to-verify confirmation,
+           preventing premature 65-110 deg stops caused by open ocean visible through transparent
+           AirWalls or past pier decks.
+        3. Best-heading rewind fallback if a full sweep finishes without strict lock so the
+           camera never spins 360 deg back into the same dead end.
+        """
         adapter.release()
-        back_b = adapter.bindings.get("backward")
-        # Back cleanly away from pier L-corners / boulders before spinning around.
-        adapter._down(back_b)
-        try:
-            adapter.wait(0.85, restore=False)
-        finally:
-            adapter._up(back_b)
-
         new_side = "right" if old_ocean_side == "left" else "left"
+        inland_key = "right" if old_ocean_side == "left" else "left"
         # Turn toward the old ocean side (left when old ocean was on left, right when on right):
-        # sweeps cleanly across open water in ~90-150 deg instead of ~240-270 deg across inland cliffs/piers.
+        # sweeps across open water until the opposite dry-inland / ocean-side orientation aligns.
         turn_sign = -1 if old_ocean_side == "left" else 1
+        step_dx = 175
 
-        for step in range(1, 16):
+        if recovery_level <= 0:
+            # Straight back along the open arrival path, then a brief inland sidestep to clear
+            # pier pilings or diagonal rock edges without pushing into narrow-beach cliffs.
+            self._hold_keys_timed(adapter, ("backward",), 0.85)
+            if not runtime.stopped:
+                self._hold_keys_timed(adapter, (inland_key,), 0.35)
+            min_steps = 4
+        elif recovery_level == 1:
+            # Re-stalled shortly after a turnaround (concave boulder cove / L-pier ramp):
+            # pull diagonally backward + inland, then step further inland onto open sand.
+            self._hold_keys_timed(adapter, ("backward", inland_key), 1.15)
+            if not runtime.stopped:
+                self._hold_keys_timed(adapter, (inland_key,), 0.65)
+            min_steps = 4
+        else:
+            # Persistent corner lock / player furniture pocket: back away diagonally, turn ~80 deg
+            # inland, walk out onto open beach/grass, then rotate back toward the reverse coast.
+            self._hold_keys_timed(adapter, ("backward", inland_key), 1.05)
+            for _ in range(4):
+                if runtime.stopped:
+                    return new_side
+                relative_camera(runtime.controller, -turn_sign * step_dx, 0)
+                runtime.sleep(0.075)
+            if not runtime.stopped:
+                self._hold_keys_timed(adapter, ("forward",), 1.25)
+            for _ in range(3):
+                if runtime.stopped:
+                    return new_side
+                relative_camera(runtime.controller, -turn_sign * step_dx, 0)
+                runtime.sleep(0.075)
+            min_steps = 1
+
+        best_step: int | None = None
+        best_score = float("inf")
+        total_steps = 0
+        locked = False
+        max_steps = 18
+
+        for step in range(1, max_steps + 1):
             if runtime.stopped:
                 return new_side
-            relative_camera(runtime.controller, turn_sign * 210, 0)
+            relative_camera(runtime.controller, turn_sign * step_dx, 0)
+            total_steps = step
             runtime.sleep(0.085)
-            # Check alignment once rotated past ~65 deg so angled pier/boulder corners settle in ~90-120 deg.
-            if step >= 3:
+            if step >= min_steps:
                 frame = runtime.capture()
                 ocean = (
                     segment_open_ocean(frame, tracker=tracker)
@@ -520,12 +584,59 @@ class CoastalFishingAction(CustomAction):
                     desired_offset_px=desired_offset_px,
                     ocean_mask=ocean,
                 )
-                if coast.has_ahead_coast and coast.steer_err_x is not None and abs(coast.steer_err_x) <= 155.0:
-                    break
+                if coast.has_ahead_coast and coast.steer_err_x is not None:
+                    score = (
+                        abs(coast.steer_err_x)
+                        + 320.0 * max(0.0, coast.inland_ocean_ratio - 0.10)
+                        + 260.0 * max(0.0, coast.front_ocean_ratio - 0.50)
+                    )
+                    if score < best_score:
+                        best_score = score
+                        best_step = step
+                    if (
+                        abs(coast.steer_err_x) <= 165.0
+                        and coast.front_ocean_ratio < 0.55
+                        and coast.inland_ocean_ratio < 0.14
+                    ):
+                        # Hold-to-verify on a fresh frame without sending another blind turn step.
+                        runtime.sleep(0.06)
+                        if runtime.stopped:
+                            return new_side
+                        frame2 = runtime.capture()
+                        ocean2 = (
+                            segment_open_ocean(frame2, tracker=tracker)
+                            if tracker is not None
+                            else segment_open_ocean(frame2)
+                        )
+                        coast2 = analyze_coastline(
+                            frame2,
+                            new_side,
+                            desired_offset_px=desired_offset_px,
+                            ocean_mask=ocean2,
+                        )
+                        if (
+                            coast2.has_ahead_coast
+                            and coast2.steer_err_x is not None
+                            and abs(coast2.steer_err_x) <= 185.0
+                            and coast2.front_ocean_ratio < 0.58
+                            and coast2.inland_ocean_ratio < 0.18
+                        ):
+                            locked = True
+                            break
+
+        if not locked and best_step is not None and best_step < total_steps:
+            for _ in range(total_steps - best_step):
+                if runtime.stopped:
+                    return new_side
+                relative_camera(runtime.controller, -turn_sign * step_dx, 0)
+                runtime.sleep(0.06)
 
         self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=160)
         side_cn = "右侧" if new_side == "right" else "左侧"
-        runtime.log(f"检测到海岸尽头或障碍，已掉头沿反方向继续巡逻（海面位于{side_cn}）。")
+        if recovery_level > 0:
+            runtime.log(f"检测到死角反复受阻，已升级脱困并掉头沿反方向继续巡逻（海面位于{side_cn}）。")
+        else:
+            runtime.log(f"检测到海岸尽头或障碍，已掉头沿反方向继续巡逻（海面位于{side_cn}）。")
         return new_side
 
     def run(self, context, argv):
@@ -578,6 +689,9 @@ class CoastalFishingAction(CustomAction):
         stall_ticks = 0
         place_warned = False
         lost_coast_ticks = 0
+        turn_in_place_ticks = 0
+        last_turnaround_walk = -999.0
+        quick_stall_streak = 0
         fish_confirm_streak = 0
         fish_miss_grace = 0
         skip_fish_until = 0.0
@@ -966,24 +1080,39 @@ class CoastalFishingAction(CustomAction):
                         "如附近明显有鱼却走过，请确认已关闭 HDR/画面滤镜、将视角滚轮拉远，并确保位于海边沙滩。"
                     )
 
+                def _do_turnaround(*, sample_frame=None) -> None:
+                    nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
+                    nonlocal turn_in_place_ticks, place_warned, prev_motion_frame, stall_grace_until
+                    nonlocal last_turnaround_walk, quick_stall_streak
+                    if sample_frame is not None:
+                        sampler.submit(sample_frame, "turnaround")
+                    walking = False
+                    if (walk_time - last_turnaround_walk) <= 9.0:
+                        quick_stall_streak = min(3, quick_stall_streak + 1)
+                    else:
+                        quick_stall_streak = 0
+                    last_turnaround_walk = walk_time
+                    ocean_side = self._turn_around(
+                        runtime,
+                        adapter,
+                        ocean_side,
+                        desired_offset_px=desired_offset_px,
+                        tracker=adaptive_tracker,
+                        recovery_level=quick_stall_streak,
+                    )
+                    turnarounds += 1
+                    lost_coast_ticks = 0
+                    stall_ticks = 0
+                    turn_in_place_ticks = 0
+                    place_history.clear()
+                    place_warned = False
+                    prev_motion_frame = None
+                    stall_grace_until = task_time.monotonic() + 1.8
+
                 if coast.ocean_ratio < 0.03 or coast.steer_err_x is None:
                     lost_coast_ticks += 1
                     if lost_coast_ticks >= 8:
-                        walking = False
-                        ocean_side = self._turn_around(
-                            runtime,
-                            adapter,
-                            ocean_side,
-                            desired_offset_px=desired_offset_px,
-                            tracker=adaptive_tracker,
-                        )
-                        turnarounds += 1
-                        lost_coast_ticks = 0
-                        stall_ticks = 0
-                        place_history.clear()
-                        place_warned = False
-                        prev_motion_frame = None
-                        stall_grace_until = task_time.monotonic() + 3.5
+                        _do_turnaround()
                         continue
                     # Gently yaw back toward the expected ocean side to re-acquire shoreline.
                     search_dx = -130 if ocean_side == "left" else 130
@@ -993,8 +1122,17 @@ class CoastalFishingAction(CustomAction):
                 lost_coast_ticks = 0
 
                 err_x = coast.steer_err_x
+                if coast.front_ocean_ratio >= 0.55:
+                    # Deep ocean directly across the center-forward corridor (convex shallow shoal
+                    # cape or approaching a transparent end AirWall): bias smoothly inland so the
+                    # player rounds capes instead of walking head-first into the water collider.
+                    inland_sign = 1.0 if ocean_side == "left" else -1.0
+                    if err_x * inland_sign < 145.0:
+                        err_x = inland_sign * max(abs(err_x), 165.0)
+
                 if abs(err_x) > 215.0:
-                    # Sharp bend (cape/bay): turn in place before walking forward.
+                    # Sharp bend (cape/bay/pier occlusion): turn in place before walking forward,
+                    # with a hard tick cap so dead-end oscillations cannot bypass stall detection.
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
@@ -1002,8 +1140,13 @@ class CoastalFishingAction(CustomAction):
                     relative_camera(runtime.controller, dx, 0)
                     last_err_x = err_x
                     prev_motion_frame = None
+                    turn_in_place_ticks += 1
+                    if turn_in_place_ticks >= 10:
+                        _do_turnaround(sample_frame=frame)
+                        continue
                     runtime.sleep(0.10)
                     continue
+                turn_in_place_ticks = 0
 
                 if abs(err_x) > 38.0:
                     gain = 0.20 if (last_err_x * err_x < 0 and abs(last_err_x) < 180.0) else 0.28
@@ -1083,25 +1226,21 @@ class CoastalFishingAction(CustomAction):
                                 trigger_turnaround = True
 
                 if trigger_turnaround:
-                    sampler.submit(frame, "turnaround")
-                    walking = False
-                    ocean_side = self._turn_around(
-                        runtime,
-                        adapter,
-                        ocean_side,
-                        desired_offset_px=desired_offset_px,
-                        tracker=adaptive_tracker,
-                    )
-                    turnarounds += 1
-                    stall_ticks = 0
-                    place_history.clear()
-                    place_warned = False
-                    prev_motion_frame = None
-                    stall_grace_until = task_time.monotonic() + 3.5
+                    _do_turnaround(sample_frame=frame)
                     continue
 
                 runtime.sleep(0.08)
         finally:
+            from telemetry import record_task_metrics
+
+            record_task_metrics(
+                casts=casts,
+                catches=catches,
+                gold_catches=gold_catches,
+                eats=eats,
+                turnarounds=turnarounds,
+                target_quality=target_quality,
+            )
             adapter.release()
 
         gold_note_end = f"（含金边 {gold_catches} 次）" if gold_catches > 0 else ""

@@ -483,6 +483,15 @@ class FishingAction(CustomAction):
 
                 runtime.sleep(0.55 if (reel_outcome == "caught" and record_harvest) else 0.65)
         finally:
+            from telemetry import record_task_metrics
+
+            record_task_metrics(
+                casts=casts,
+                catches=catches,
+                eats=eats,
+                auto_aim=aim_enabled,
+                target_quality=target_quality,
+            )
             adapter.release()
 
         eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""

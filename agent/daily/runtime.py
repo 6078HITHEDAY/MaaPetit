@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import time as _wall_time
 from typing import Iterable, Sequence
 
 from diagnostics import FailureEvidence
@@ -11,6 +12,7 @@ from game_view import require_game_frame
 from message_log import write_message
 from navigation.controller import ForegroundInput
 from task_control import active_session, task_time
+from telemetry import record_perf_sample
 
 ROOT = Path(__file__).resolve().parents[2]
 RESOURCE = ROOT / "resource"
@@ -156,9 +158,11 @@ class Runtime:
         if session is not None:
             session._allow_background = self.allow_background
             session.wait(allow_background=self.allow_background)
+        t0 = _wall_time.perf_counter()
         job = self.controller.post_screencap()
         job.wait()
         frame = self.controller.cached_image
+        elapsed_ms = (_wall_time.perf_counter() - t0) * 1000.0
         if session is not None and stop_on_bad_frame:
             session.validate_frame(frame)
             session.evidence.remember_frame(frame, session.generation)
@@ -166,6 +170,8 @@ class Runtime:
             require_game_frame(frame)
             if session is not None:
                 session.evidence.remember_frame(frame, session.generation)
+        fwh = (int(frame.shape[1]), int(frame.shape[0])) if frame is not None and getattr(frame, "ndim", 0) >= 2 else None
+        record_perf_sample("capture", elapsed_ms, frame_wh=fwh)
         return frame
 
     def click(self, x: int, y: int, *, post_delay: float = 0.45, hold_alt: bool = False) -> bool:
@@ -289,7 +295,9 @@ class Runtime:
                 "expected": list(expected) if expected else [".*"],
             }
         }
+        t0 = _wall_time.perf_counter()
         detail = self.context.run_recognition("MaaPetit_Daily_OCR", image, override)
+        record_perf_sample("ocr", (_wall_time.perf_counter() - t0) * 1000.0)
         return _extract_ocr_hits(detail)
 
     def find_text(

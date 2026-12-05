@@ -1045,6 +1045,7 @@ class Exploration(Runtime):
         schedule = PeriodicSchedule(intervals, cooldowns, now=now)
 
         advances = 0
+        choice_blocks = 0
         pickups = 0
         reels = 0
         eats = 0
@@ -1053,6 +1054,7 @@ class Exploration(Runtime):
         bugs = 0
         rhythm_runs = 0
         cooking_clicks = 0
+        assist_started = wall_time.monotonic()
         cook_reward_armed_until = 0.0
         cook_reward_seen = False
         eat_stall_streak = 0
@@ -1080,7 +1082,7 @@ class Exploration(Runtime):
             choice_cache["logged_kw"] = None
 
         def _loop() -> bool:
-            nonlocal advances, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, cooking_clicks
+            nonlocal advances, choice_blocks, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, cooking_clicks
             nonlocal cook_reward_armed_until, cook_reward_seen, eat_stall_streak
             nonlocal last_eat_at, eat_cooldown_until, last_dialogue_seen_at
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
@@ -1157,6 +1159,7 @@ class Exploration(Runtime):
                                 f"检测到阿莱舞台「节奏挑战」（{b_hit.phase}），开始第 {rhythm_runs} 场自动接管。",
                                 detail=True,
                             )
+                            rhythm_t0 = wall_time.monotonic()
                             result = run_rhythm_session(
                                 adapter,
                                 self.controller,
@@ -1170,6 +1173,24 @@ class Exploration(Runtime):
                                 initial_ts=frame_ts,
                                 log_fn=lambda msg: self.log(msg, detail=True),
                             )
+                            rhythm_dur = round(max(0.0, wall_time.monotonic() - rhythm_t0), 1)
+                            try:
+                                from telemetry import emit_event, get_perf_summary
+
+                                perf = get_perf_summary()
+                                r_payload = {
+                                    "outcome": str(result.outcome),
+                                    "rounds": int(result.rounds),
+                                    "notes_played": int(result.notes_played),
+                                    "avg_bar_sec": round(float(result.avg_bar_sec), 3),
+                                    "duration_s": rhythm_dur,
+                                }
+                                if "capture_ms_p50" in perf:
+                                    r_payload["capture_ms_p50"] = perf["capture_ms_p50"]
+                                    r_payload["capture_ms_p95"] = perf["capture_ms_p95"]
+                                emit_event("rhythm_session", r_payload)
+                            except Exception:
+                                pass
                             bar_note = f"，平均小节 {result.avg_bar_sec:.2f}s" if result.avg_bar_sec > 0 else ""
                             self.log(
                                 f"自动节奏挑战第 {rhythm_runs} 场结束（状态：{result.outcome}，完成 {result.rounds} 轮，按键 {result.notes_played} 次{bar_note}）。"
@@ -1213,6 +1234,7 @@ class Exploration(Runtime):
                                 if blocked:
                                     if matched_kw and choice_cache.get("logged_kw") != matched_kw:
                                         choice_cache["logged_kw"] = matched_kw
+                                        choice_blocks += 1
                                         self.log(
                                             f"检测到友邻/受保护对话选项（命中「{matched_kw}」），已暂停自动选择等待手动操作。",
                                             detail=True,
@@ -1483,6 +1505,34 @@ class Exploration(Runtime):
         except TaskStopped:
             return True
         finally:
+            try:
+                from telemetry import emit_event, record_task_metrics
+
+                assist_dur = round(max(0.0, wall_time.monotonic() - assist_started), 1)
+                assist_counts = {
+                    "advances": advances,
+                    "choice_blocks": choice_blocks,
+                    "pickups": pickups,
+                    "reels": reels,
+                    "eats": eats,
+                    "jumps": jumps,
+                    "catches": catches,
+                    "bugs": bugs,
+                    "cooking_clicks": cooking_clicks,
+                    "rhythm_runs": rhythm_runs,
+                }
+                record_task_metrics(**assist_counts)
+                if assist_dur >= 10.0:
+                    emit_event(
+                        "assist_summary",
+                        {
+                            "duration_s": assist_dur,
+                            "enabled": sorted(intervals.keys()),
+                            **assist_counts,
+                        },
+                    )
+            except Exception:
+                pass
             try:
                 adapter.release()
             except Exception:
