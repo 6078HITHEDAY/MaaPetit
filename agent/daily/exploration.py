@@ -640,7 +640,7 @@ class Exploration(Runtime):
     AUTO_CATCH_COOLDOWN = 0.75
     AUTO_BUG_INTERVAL = 0.08
     AUTO_BUG_COOLDOWN = 0.75
-    RHYTHM_INTERVAL = 0.14
+    RHYTHM_INTERVAL = 0.06
     RHYTHM_COOLDOWN = 2.0
     TYPING_COOLDOWN = 0.30
     TEARDROP_COOLDOWN = 0.48
@@ -1102,6 +1102,7 @@ class Exploration(Runtime):
                     continue
 
                 frame = self._capture_assist()
+                frame_ts = wall_time.monotonic()
                 dialogue_active_now = False
 
                 if "rhythm" in due and self._rhythm_vision is not None and run_rhythm_session is not None:
@@ -1114,8 +1115,10 @@ class Exploration(Runtime):
                         if b_hit is not None:
                             rhythm_acted = True
                             rhythm_runs += 1
+                            # Log locally without blocking RPC so Round 1's t_listen stays exact.
                             self.log(
-                                f"检测到阿莱舞台「节奏挑战」（{b_hit.phase}），开始第 {rhythm_runs} 场自动接管。"
+                                f"检测到阿莱舞台「节奏挑战」（{b_hit.phase}），开始第 {rhythm_runs} 场自动接管。",
+                                detail=True,
                             )
                             result = run_rhythm_session(
                                 adapter,
@@ -1127,6 +1130,7 @@ class Exploration(Runtime):
                                 now_fn=wall_time.monotonic,
                                 initial_phase=b_hit.phase,
                                 initial_frame=frame,
+                                initial_ts=frame_ts,
                                 log_fn=lambda msg: self.log(msg, detail=True),
                             )
                             bar_note = f"，平均小节 {result.avg_bar_sec:.2f}s" if result.avg_bar_sec > 0 else ""
