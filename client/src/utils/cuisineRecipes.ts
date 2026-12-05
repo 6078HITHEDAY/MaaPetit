@@ -106,7 +106,7 @@ export type PantryGroupId = 'fish' | 'seafood' | 'grain_dairy' | 'vegetable' | '
 
 export type PantryQualityMode = 'ignore' | 'normal_only' | 'up_to_purple';
 
-export type RecipeSortMode = 'default' | 'stamina_desc' | 'efficiency_desc';
+export type RecipeSortMode = 'default' | 'stamina_desc' | 'efficiency_desc' | 'price_desc';
 
 export interface IngredientSlot {
   /** 该槽位接受的任意一种食材或类别 ID */
@@ -127,11 +127,15 @@ export interface CuisineRecipe {
   quality: DishQuality;
   /** 恢复力气数值 */
   stamina: number | null;
+  /** 基础售价（碎钱） */
+  price: number;
   ingredients: IngredientSlot[];
   tags: string[];
   buffFamily: BuffFamilyId;
   buffTier: BuffTier | null;
   buffLabel: string;
+  /** 增益触发概率（百分比，如 25 / 30 / 40 / 100；无概率型词条为 null） */
+  buffChance: number | null;
   note: string;
 }
 
@@ -357,7 +361,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "菌菇汤",
@@ -391,7 +397,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "馥郁瓜果茶",
@@ -424,7 +432,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "天然沙拉",
@@ -458,7 +468,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "肉饼蒸蛋",
@@ -492,7 +504,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "乡蔬小麦面",
@@ -525,7 +539,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "乡野粥",
@@ -558,7 +574,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "时鱼汤",
@@ -592,7 +610,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "暖暖阳汤面",
@@ -625,7 +645,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "海胆龙虾汤",
@@ -659,7 +681,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "炒鲜蔬",
@@ -693,7 +717,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": 25
   },
   {
     "id": "番茄龙虾汤",
@@ -727,7 +753,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": 25
   },
   {
     "id": "菌菇鲜鱼羹",
@@ -761,7 +789,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "谷物粥",
@@ -794,7 +824,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": 25
   },
   {
     "id": "靓仔鱼虾汤",
@@ -828,7 +860,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "拾贝粥",
@@ -861,7 +895,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "汤汁番茄鱼",
@@ -895,7 +931,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "海鲜粥",
@@ -928,7 +966,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "炒蟹贝",
@@ -962,7 +1002,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "蒸海鲜",
@@ -996,7 +1038,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "鲜果叻沙海鲜",
@@ -1030,7 +1074,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "四时蔬果汤",
@@ -1064,7 +1110,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "胡萝卜炖肉",
@@ -1098,7 +1146,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "沁凉水果面",
@@ -1131,7 +1181,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "菠萝烩饭",
@@ -1164,7 +1216,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "蔬山土豆泥",
@@ -1197,7 +1251,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "果香鱼壶",
@@ -1231,7 +1287,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "海鲜大铺面",
@@ -1264,7 +1322,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 1,
     "buffLabel": "轻盈潜行一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 30
   },
   {
     "id": "绚烂果汁",
@@ -1297,7 +1357,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "恬恬米果酿",
@@ -1330,7 +1392,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "烈火萝萝",
@@ -1363,7 +1427,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "甘蔬米酪",
@@ -1396,7 +1462,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "花果罐罐奶",
@@ -1430,7 +1498,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "青蔬果汁",
@@ -1463,7 +1533,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "绵绵麦奶",
@@ -1496,7 +1568,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "炽汁多果烤串",
@@ -1530,7 +1604,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "烤米布丁",
@@ -1563,7 +1639,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": 25
   },
   {
     "id": "番茄烤薯饼",
@@ -1597,7 +1675,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "麦烘蛋糕",
@@ -1630,7 +1710,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "菠香煨鱼串",
@@ -1664,7 +1746,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "蔬风烤鱼",
@@ -1698,7 +1782,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "鱼香焗饭",
@@ -1731,7 +1817,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "果酥烤鱼",
@@ -1765,7 +1853,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "海烩焗饭",
@@ -1798,7 +1888,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 1,
     "buffLabel": "轻盈潜行一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 30
   },
   {
     "id": "莓果拌拌碗",
@@ -1839,7 +1931,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 1,
     "buffLabel": "快乐传递一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "果蔬沙拉",
@@ -1880,7 +1974,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "无限卷心暖汤锅",
@@ -1922,7 +2018,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "刺锅海胆蒸蛋",
@@ -1964,7 +2062,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 1,
     "buffLabel": "轻盈潜行一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 30
   },
   {
     "id": "满满大烩菜",
@@ -2006,7 +2106,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "甜瓜珍色花茶",
@@ -2047,7 +2149,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "番笋红宋汤",
@@ -2089,7 +2193,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "茄茄擂辣饭",
@@ -2130,7 +2236,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "莎莎酱辣卷饼",
@@ -2171,7 +2279,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "健康金玉沙拉",
@@ -2212,7 +2322,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "恰卡贝羹",
@@ -2254,7 +2366,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "珍蟹腌笃鲜",
@@ -2296,7 +2410,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "裹裹虾炸鱼",
@@ -2338,7 +2454,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "鲜笃鱼汤",
@@ -2380,7 +2498,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "握鱼大手卷",
@@ -2421,7 +2541,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "晶彩蒸鱼饭",
@@ -2462,7 +2584,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 2,
     "buffLabel": "钓鱼之力二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "辣龙虾过海",
@@ -2504,7 +2628,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 2,
     "buffLabel": "轻盈潜行二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 30
   },
   {
     "id": "鱼蔬大拉面",
@@ -2545,7 +2671,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "梦幻三仙过海鱼",
@@ -2587,7 +2715,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 3,
     "buffLabel": "钓鱼之力三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻锦绣香蔬宴",
@@ -2629,7 +2759,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "塔法果一杯",
@@ -2670,7 +2802,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "禾夏果一杯",
@@ -2711,7 +2845,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "禾夏米麦奶",
@@ -2752,7 +2888,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "多彩萃蔬汁",
@@ -2793,7 +2931,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "禾夏果米酿",
@@ -2834,7 +2974,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "漫香果麦奶",
@@ -2875,7 +3017,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 1,
     "buffLabel": "快乐传递一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "火龙果芒酪酪",
@@ -2916,7 +3060,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "莓莓花乳",
@@ -2957,7 +3103,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 1,
     "buffLabel": "快乐传递一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "珍蔬麦饮",
@@ -2998,7 +3146,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "蘑菇果蔬烤串",
@@ -3040,7 +3190,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "酥脆茄盒",
@@ -3082,7 +3234,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "果味爆米花",
@@ -3123,7 +3277,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "草莓奶蛋糕",
@@ -3164,7 +3320,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 1,
     "buffLabel": "快乐传递一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "香米糕",
@@ -3205,7 +3363,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 1,
     "buffLabel": "快乐传递一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "田园蔬荟披萨",
@@ -3246,7 +3406,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": 25
   },
   {
     "id": "番茄炸鱼披萨",
@@ -3287,7 +3449,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": 25
   },
   {
     "id": "蒜香流心奶面包",
@@ -3328,7 +3492,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "海岸风情烤串",
@@ -3370,7 +3536,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 1,
     "buffLabel": "轻盈潜行一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 30
   },
   {
     "id": "花香蜜瓜派",
@@ -3411,7 +3579,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "蓝莓厚乳松饼",
@@ -3452,7 +3622,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "炙鱼烤虾贝",
@@ -3494,7 +3666,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "美味海风披萨",
@@ -3535,7 +3709,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "梦幻奇迹蒜龙虾",
@@ -3577,7 +3753,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 3,
     "buffLabel": "轻盈潜行三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "年糕蔬菇面",
@@ -3626,7 +3804,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": 25
   },
   {
     "id": "外婆菜饭",
@@ -3675,7 +3855,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "云果最爱料理",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "多果流彩捞饭",
@@ -3724,7 +3906,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 2,
     "buffLabel": "快乐传递二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "鲜风龙虾锅",
@@ -3774,7 +3958,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 2,
     "buffLabel": "钓鱼之力二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "梦幻双色升鱼筵",
@@ -3816,7 +4002,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 3,
     "buffLabel": "钓鱼之力三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻海胆丛林筵",
@@ -3865,7 +4053,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 2,
     "buffLabel": "轻盈潜行二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻卷心仙春卷",
@@ -3914,7 +4104,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 3,
     "buffLabel": "钓鱼之力三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻海岸虾鱼筵",
@@ -3964,7 +4156,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 3,
     "buffLabel": "轻盈潜行三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻胡萝卜浓汤",
@@ -4014,7 +4208,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 3,
     "buffLabel": "快速翻土三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻茄鲞丸子宴",
@@ -4064,7 +4260,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 3,
     "buffLabel": "大力敲伐三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻金玉满堂饭",
@@ -4113,7 +4311,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 3,
     "buffLabel": "快速翻土三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻全家福塔可",
@@ -4162,7 +4362,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 3,
     "buffLabel": "轻盈潜行三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻舒身沙拉",
@@ -4211,7 +4413,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 3,
     "buffLabel": "大力播洒三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻鱼鲜寿司",
@@ -4260,7 +4464,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 3,
     "buffLabel": "钓鱼之力三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻炝爆辣鲜饭",
@@ -4309,7 +4515,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 3,
     "buffLabel": "大力播洒三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻番茄汤汁面",
@@ -4358,7 +4566,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 3,
     "buffLabel": "快速翻土三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻蒜辣蟹肉煲",
@@ -4408,7 +4618,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 3,
     "buffLabel": "轻盈潜行三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "树果一号派对",
@@ -4457,7 +4669,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "梦幻甜瓜莓梦汁",
@@ -4506,7 +4720,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻百香溢满杯",
@@ -4555,7 +4771,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 2,
     "buffLabel": "大力播洒二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "三色果米糕",
@@ -4604,7 +4822,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 2,
     "buffLabel": "大力播洒二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "时蔬烧烤派对",
@@ -4654,7 +4874,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "三色蔬焗饭",
@@ -4703,7 +4925,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 2,
     "buffLabel": "大力播洒二阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "梦幻水果烤虾拼盘",
@@ -4745,7 +4969,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 2,
     "buffLabel": "轻盈潜行二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻星莓漫游派",
@@ -4794,7 +5020,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 3,
     "buffLabel": "大力敲伐三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻海贝海鲜烩",
@@ -4844,7 +5072,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 3,
     "buffLabel": "轻盈潜行三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻草莓奶蛋糕",
@@ -4893,7 +5123,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 3,
     "buffLabel": "大力敲伐三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻蒜蓉海鲜咖",
@@ -4943,7 +5175,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 3,
     "buffLabel": "轻盈潜行三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻麦千层汉堡",
@@ -4992,7 +5226,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 3,
     "buffLabel": "大力播洒三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻冲击土豆派",
@@ -5041,7 +5277,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 3,
     "buffLabel": "大力播洒三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻流心火蛋糕",
@@ -5090,7 +5328,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 3,
     "buffLabel": "大力播洒三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "梦幻流心菠萝挞",
@@ -5139,7 +5379,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 3,
     "buffLabel": "大力播洒三阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "家常什锦砂锅",
@@ -5175,7 +5417,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "珍稀什锦砂锅",
@@ -5211,7 +5455,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 25
   },
   {
     "id": "梦幻什锦砂锅",
@@ -5247,7 +5493,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "stealth",
     "buffTier": 2,
     "buffLabel": "轻盈潜行二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "家常什锦饮",
@@ -5282,7 +5530,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "珍稀什锦饮",
@@ -5317,7 +5567,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "梦幻什锦饮",
@@ -5352,7 +5604,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 2,
     "buffLabel": "大力播洒二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "家常什锦烧烤",
@@ -5388,7 +5642,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "珍稀什锦烧烤",
@@ -5424,7 +5680,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 1,
     "buffLabel": "钓鱼之力一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "梦幻什锦烧烤",
@@ -5460,7 +5718,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": ""
+    "note": "",
+    "price": 50,
+    "buffChance": 100
   },
   {
     "id": "甜饼果茶",
@@ -5493,7 +5753,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "任务「最重要的消费者」获得"
+    "note": "任务「最重要的消费者」获得",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "新春汤圆",
@@ -5526,7 +5788,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "任务「花灯寄福」获得"
+    "note": "任务「花灯寄福」获得",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "羊羊得意糕",
@@ -5559,7 +5823,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "任务「大年初四，起灶来」获得"
+    "note": "任务「大年初四，起灶来」获得",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "年有余庆羹",
@@ -5593,7 +5859,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "任务「星球团圆宴」获得"
+    "note": "任务「星球团圆宴」获得",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "新春饺子",
@@ -5626,7 +5894,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "任务「星球团圆宴」获得"
+    "note": "任务「星球团圆宴」获得",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "竹香苹果冰",
@@ -5659,7 +5929,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": "通过云果获得食谱"
+    "note": "通过云果获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "冬虫夏草煲",
@@ -5701,7 +5973,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": "通过多杰朗获得食谱"
+    "note": "通过多杰朗获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "地三鲜",
@@ -5743,7 +6017,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": "通过鹤玉获得食谱"
+    "note": "通过鹤玉获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "斑斓桃包",
@@ -5776,7 +6052,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 1,
     "buffLabel": "快速翻土一阶",
-    "note": "通过蛮蛮获得食谱"
+    "note": "通过蛮蛮获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "橙香桃包",
@@ -5809,7 +6087,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": "通过蛮蛮获得食谱"
+    "note": "通过蛮蛮获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "独角仙米面包",
@@ -5842,7 +6122,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": "通过伊佐奇获得食谱"
+    "note": "通过伊佐奇获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "蓝莓桃包",
@@ -5875,7 +6157,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": "通过蛮蛮获得食谱"
+    "note": "通过蛮蛮获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "卡拉红汁炖肉",
@@ -5909,7 +6193,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": "通过哈佩诺获得食谱；荤菜可用特优(紫)虾、蟹或鱼类"
+    "note": "通过哈佩诺获得食谱；荤菜可用特优(紫)虾、蟹或鱼类",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "轰炸大菇肉",
@@ -5943,7 +6229,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 2,
     "buffLabel": "大力敲伐二阶",
-    "note": "通过热贝尔获得食谱"
+    "note": "通过热贝尔获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "潮汐优格",
@@ -5976,7 +6264,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "till",
     "buffTier": 2,
     "buffLabel": "快速翻土二阶",
-    "note": "通过纳蕾娜获得食谱"
+    "note": "通过纳蕾娜获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "姜饼曲奇",
@@ -6017,7 +6307,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "星礼节任务获得"
+    "note": "星礼节任务获得",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "庆祝时刻蛋糕",
@@ -6050,7 +6342,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": ""
+    "note": "",
+    "price": 10,
+    "buffChance": null
   },
   {
     "id": "云朵小饼干",
@@ -6083,7 +6377,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 2,
     "buffLabel": "快乐传递二阶",
-    "note": "通过绵朵莉获得食谱"
+    "note": "通过绵朵莉获得食谱",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "琉璃水果派",
@@ -6124,7 +6420,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "chop",
     "buffTier": 1,
     "buffLabel": "大力敲伐一阶",
-    "note": ""
+    "note": "",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "百果甜甜圈",
@@ -6157,7 +6455,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "happy",
     "buffTier": 2,
     "buffLabel": "快乐传递二阶",
-    "note": "通过缇卡获得食谱"
+    "note": "通过缇卡获得食谱",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "红穗绛桃包",
@@ -6190,7 +6490,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "sow",
     "buffTier": 1,
     "buffLabel": "大力播洒一阶",
-    "note": "通过蛮蛮获得食谱"
+    "note": "通过蛮蛮获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "原香醇麦蛋糕",
@@ -6239,7 +6541,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "莫白生日赠礼获得"
+    "note": "莫白生日赠礼获得",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "阳光菠菠蛋糕",
@@ -6288,7 +6592,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "格连生日赠礼获得"
+    "note": "格连生日赠礼获得",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "露营方便烤鱼",
@@ -6322,7 +6628,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "fishing",
     "buffTier": 2,
     "buffLabel": "钓鱼之力二阶",
-    "note": "通过萨飞里获得食谱"
+    "note": "通过萨飞里获得食谱",
+    "price": 20,
+    "buffChance": 40
   },
   {
     "id": "鲜莓慕雪蛋糕",
@@ -6371,7 +6679,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "艾莎莎尼生日赠礼获得"
+    "note": "艾莎莎尼生日赠礼获得",
+    "price": 20,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴丰年饭",
@@ -6387,7 +6697,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意主食概率触发"
+    "note": "烹饪 Lv.4 后制作任意主食概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴大烤串",
@@ -6403,7 +6715,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意烧烤概率触发"
+    "note": "烹饪 Lv.4 后制作任意烧烤概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴大锅炖",
@@ -6419,7 +6733,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意炖菜概率触发"
+    "note": "烹饪 Lv.4 后制作任意炖菜概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴极火炒",
@@ -6435,7 +6751,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意炒菜概率触发"
+    "note": "烹饪 Lv.4 后制作任意炒菜概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴炸串碗",
@@ -6451,7 +6769,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意炸物概率触发"
+    "note": "烹饪 Lv.4 后制作任意炸物概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴瓦罐汤",
@@ -6467,7 +6787,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意汤羹概率触发"
+    "note": "烹饪 Lv.4 后制作任意汤羹概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴甜点塔",
@@ -6483,7 +6805,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意甜点概率触发"
+    "note": "烹饪 Lv.4 后制作任意甜点概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "奇迹盛宴畅饮桶",
@@ -6499,7 +6823,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "烹饪 Lv.4 后制作任意饮品概率触发"
+    "note": "烹饪 Lv.4 后制作任意饮品概率触发",
+    "price": 200,
+    "buffChance": null
   },
   {
     "id": "神秘的菜",
@@ -6513,7 +6839,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "mystery",
     "buffTier": null,
     "buffLabel": "神秘的味道",
-    "note": "无固定食材，异常或特殊搭配产出"
+    "note": "无固定食材，异常或特殊搭配产出",
+    "price": 10,
+    "buffChance": 100
   },
   {
     "id": "神秘的果汁",
@@ -6527,7 +6855,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "mystery",
     "buffTier": null,
     "buffLabel": "神秘的味道",
-    "note": "无固定食材，异常或特殊搭配产出"
+    "note": "无固定食材，异常或特殊搭配产出",
+    "price": 10,
+    "buffChance": 100
   },
   {
     "id": "神秘的烘焙",
@@ -6541,7 +6871,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "mystery",
     "buffTier": null,
     "buffLabel": "神秘的味道",
-    "note": "无固定食材，异常或特殊搭配产出"
+    "note": "无固定食材，异常或特殊搭配产出",
+    "price": 10,
+    "buffChance": 100
   },
   {
     "id": "神秘的茶",
@@ -6555,7 +6887,9 @@ export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = [
     "buffFamily": "none",
     "buffTier": null,
     "buffLabel": "",
-    "note": "无固定食材，异常或特殊搭配产出"
+    "note": "无固定食材，异常或特殊搭配产出",
+    "price": 10,
+    "buffChance": null
   }
 ];
 
@@ -6677,6 +7011,10 @@ export function expandPantrySelection(selected: Iterable<IngredientId>): Set<Ing
 function sortRecipes(list: CuisineRecipe[], sortBy: RecipeSortMode): CuisineRecipe[] {
   if (sortBy === 'default') return list;
   return [...list].sort((a, b) => {
+    if (sortBy === 'price_desc') {
+      if (b.price !== a.price) return b.price - a.price;
+      return (b.stamina ?? -1) - (a.stamina ?? -1);
+    }
     if (sortBy === 'stamina_desc') {
       const sa = a.stamina ?? -1;
       const sb = b.stamina ?? -1;

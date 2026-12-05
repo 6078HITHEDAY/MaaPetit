@@ -232,6 +232,7 @@ export const EN_SLOT_LABELS: Record<string, string> = {
 };
 
 export const EN_NOTES: Record<string, string> = {
+  '云果最爱料理': 'Loved by Yunguo',
   '任务「大年初四，起灶来」获得': 'Unlocked via quest Spring Revel Day 4: Fire Up the Stove',
   '任务「星球团圆宴」获得': 'Unlocked via quest Planet Reunion Dinner',
   '任务「最重要的消费者」获得': 'Unlocked via quest The Most Important Customer',
