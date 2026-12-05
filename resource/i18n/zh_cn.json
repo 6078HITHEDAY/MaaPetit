@@ -227,5 +227,5 @@
   "option.AssistRhythm.label": "自动节奏挑战",
   "option.AssistRhythm.description": "参加星空街市阿莱舞台「节奏挑战」时自动识别主持人动作并按节拍回放 A/W/D，不依赖音频、自适应曲速。",
   "option.AssistCooking.label": "辅助做菜",
-  "option.AssistCooking.description": "做菜时自动点击右上角跳过烹饪过场动画，并在弹出「获得物品」结算页时自动点击继续。"
+  "option.AssistCooking.description": "做菜时自动按 Esc 跳过烹饪过场动画，并在弹出「获得物品」结算页时自动按 Esc 关闭，全程不移动鼠标。"
 }

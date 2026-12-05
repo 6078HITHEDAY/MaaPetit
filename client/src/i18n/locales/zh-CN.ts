@@ -1056,7 +1056,7 @@ export default {
       AssistCooking: {
         label: '辅助做菜',
         shortLabel: '做菜',
-        hint: '做菜时自动跳过烹饪过场并点掉获得物品结算页',
+        hint: '做菜时自动按 Esc 跳过过场并关闭获得物品页，不抢鼠标',
       },
     },
   },

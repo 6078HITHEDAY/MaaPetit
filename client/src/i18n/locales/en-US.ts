@@ -1086,7 +1086,7 @@ export default {
       AssistCooking: {
         label: 'Cooking Assist',
         shortLabel: 'Cooking',
-        hint: 'Auto-skips cooking cutscenes and dismisses Item Obtained screens',
+        hint: 'Presses Esc to skip cooking cutscenes and dismiss Item Obtained without moving the mouse',
       },
     },
   },

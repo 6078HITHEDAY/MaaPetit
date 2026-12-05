@@ -1007,7 +1007,7 @@ class Exploration(Runtime):
         if rhythm_on:
             enabled_desc.append("自动节奏挑战（阿莱舞台对局中纯视觉识别动作并按节拍按键）")
         if cooking_on:
-            enabled_desc.append("辅助做菜（自动点击跳过烹饪过场与获得物品继续页）")
+            enabled_desc.append("辅助做菜（烹饪过场与获得物品页自动按 Esc，不抢鼠标）")
         self.log(f"常驻辅助已启动：{'、'.join(enabled_desc)}。")
 
         session = active_session()
@@ -1052,7 +1052,6 @@ class Exploration(Runtime):
         bugs = 0
         rhythm_runs = 0
         cooking_clicks = 0
-        cook_skip_streak = 0
         eat_stall_streak = 0
         last_eat_at = 0.0
         eat_cooldown_until = 0.0
@@ -1079,7 +1078,7 @@ class Exploration(Runtime):
 
         def _loop() -> bool:
             nonlocal advances, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, cooking_clicks
-            nonlocal cook_skip_streak, eat_stall_streak
+            nonlocal eat_stall_streak
             nonlocal last_eat_at, eat_cooldown_until, last_dialogue_seen_at
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
@@ -1446,23 +1445,12 @@ class Exploration(Runtime):
                     )
                     if not dialogue_active_now and frame is not None and can_cook_now and not self.stopped:
                         c_hit = self._cooking_vision.detect(frame)
-                        if c_hit is None:
-                            cook_skip_streak = 0
-                        elif not self.stopped and adapter.window_alive():
-                            is_fg = adapter.foreground()
-                            if c_hit.kind == "skip":
-                                if cook_skip_streak % 2 == 0:
-                                    cook_acted = self._click_point(adapter, c_hit.click_point, is_fg)
-                                else:
-                                    cook_acted = self._press_escape(adapter, is_fg)
-                                cook_skip_streak += 1
-                            else:
-                                cook_skip_streak = 0
-                                cook_acted = self._click_point(adapter, c_hit.click_point, is_fg)
+                        if c_hit is not None and not self.stopped and adapter.window_alive():
+                            cook_acted = self._press_escape(adapter, adapter.foreground())
                             if cook_acted:
                                 cooking_clicks += 1
                                 if cooking_clicks == 1 or cooking_clicks % 10 == 0:
-                                    stage = "跳过烹饪过场" if c_hit.kind == "skip" else "点击获得物品继续"
+                                    stage = "按 Esc 跳过烹饪过场" if c_hit.kind == "skip" else "按 Esc 关闭获得物品页"
                                     self.log(
                                         f"辅助做菜已触发 {cooking_clicks} 次（最近状态：{stage}）。",
                                         detail=True,

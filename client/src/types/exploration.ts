@@ -52,7 +52,7 @@ export const explorationFeatures = [
   {
     key: 'AssistCooking',
     label: '辅助做菜',
-    description: '做菜时自动点击右上角跳过烹饪过场，并自动点掉「获得物品」继续页。',
+    description: '做菜时自动按 Esc 跳过烹饪过场并关闭「获得物品」页，不抢鼠标。',
     defaultValue: false,
   },
 ] as const;
