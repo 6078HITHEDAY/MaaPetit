@@ -790,7 +790,17 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(int(oc_night[560, 640]), 0)
         self.assertGreater(int(np.count_nonzero(oc_night)), 350000)
 
-        # 2. Bright daytime ocean (V=168, R/B=0.14) must still reject bright turquoise
+        # 2. Partial dark-night haze split (> 50% nearshore < 0.24, ~35% offshore 0.27)
+        #    cannot reach 2x muted area, yet must still recover the dark deep-navy outer water.
+        partial_night = np.zeros((720, 1280, 3), dtype=np.uint8)
+        partial_night[:, :580] = (56, 86, 48)  # dark night shoreline grass
+        partial_night[:, 580:980] = (80, 54, 15)  # nearshore deep ocean: R/B=0.188 (~288k px)
+        partial_night[:, 980:] = (79, 50, 21)  # outer hazy deep ocean: R/B=0.266 (~216k px)
+        oc_partial = cv_mod.segment_open_ocean(partial_night)
+        self.assertEqual(int(oc_partial[360, 1140]), 255)
+        self.assertGreater(int(np.count_nonzero(oc_partial)), 450000)
+
+        # 3. Bright daytime ocean (V=168, R/B=0.14) must still reject bright turquoise
         #    shallow reef (V=174, R/B=0.28) so surf-edge rocks are never swallowed.
         day = np.zeros((720, 1280, 3), dtype=np.uint8)
         day[460:, :] = (110, 155, 185)  # sunlit beach
@@ -799,6 +809,17 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         oc_day = cv_mod.segment_open_ocean(day)
         self.assertEqual(int(oc_day[120, 640]), 255)
         self.assertEqual(int(oc_day[360, 640]), 0)
+
+        # 4. Bright glowing surf/reef crevice (+35 V above dark ocean median) must not trigger
+        #    the dark-shadow primary branch even if darker than its bright turquoise surround.
+        surf_pocket = np.zeros((720, 1280, 3), dtype=np.uint8)
+        surf_pocket[:, :420] = (62, 68, 92)  # wet sand
+        surf_pocket[:, 420:760] = (145, 122, 16)  # bright shallow turquoise band
+        surf_pocket[:, 760:] = (76, 48, 12)  # dark night ocean (ocean_v_med ~ 76)
+        cv_mod.cv2.ellipse(surf_pocket, (590, 320), (26, 16), 0, 0, 360, (118, 84, 14), -1)
+        oc_sp = np.zeros((720, 1280), dtype=np.uint8)
+        oc_sp[:, 420:] = 255
+        self.assertEqual(len(cv_mod.detect_fish_shadows(surf_pocket, ocean_mask=oc_sp)), 0)
 
 
 if __name__ == "__main__":

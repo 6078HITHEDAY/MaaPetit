@@ -650,6 +650,28 @@ def _segment_open_ocean_static(
         if strict_area == 0:
             return muted_ocean
 
+    # When a dark night/overcast ocean already covers >= 50% of visible water in strict_seed,
+    # muted_ocean cannot reach 2x area even if 25-45% of the offshore deep-navy ocean is sliced
+    # off by horizon haze (R/B ~ 0.24..0.34). Recover connected dark deep-navy water
+    # (V <= strict_med_v + 10) without pulling in brighter nearshore surf/shallow shelves.
+    if strict_area >= 20000 and strict_med_v <= 125.0:
+        dark_haze_ext = (
+            (ocean == 0)
+            & (hh >= 100)
+            & (hh <= 122)
+            & (ss >= 165)
+            & (vv >= 32)
+            & (vv <= min(105.0, strict_med_v + 10.0))
+            & (r_ratio <= 0.34)
+            & ((b - g) >= 20.0)
+        )
+        if int(np.count_nonzero(dark_haze_ext)) >= 25000:
+            merged_seed = strict_seed | dark_haze_ext
+            r_cap_dh = min(0.36, max(0.30, float(np.median(r_ratio[merged_seed])) + 0.08))
+            dh_ocean = _extract_ocean(merged_seed, 165, r_cap_dh)
+            if int(np.count_nonzero(dh_ocean)) >= max(strict_area + 25000, int(strict_area * 1.25)):
+                return dh_ocean
+
     # Sunset/dusk fallback: warm magenta/amber sky reflection lifts ocean R/B to 0.60..1.15
     # and drops saturation to 18..110 while deep water remains cool-slate relative to green
     # (B - G >= 4, H >= 95, V in [30, 108]), cleanly separated from red sunset sand (R >> B,
@@ -1233,6 +1255,10 @@ def detect_fish_shadows(
         peak_rel = float(np.percentile(g_rel_drop[y + ys, x + xs], 90))
         med_dh = float(np.median(h_shift[y + ys, x + xs]))
         if peak_dg < 11.0 * dark_scale * s_pri or peak_rel < 0.22 * s_pri or med_dh < 3.2:
+            continue
+        # A dark aquatic silhouette cannot sit inside a glowing surf/shallow pocket far
+        # brighter than the open ocean itself.
+        if float(np.median(vv[y + ys, x + xs])) > ocean_v_med + 25.0:
             continue
         shore_d = float(dist_from_shore[int(round(cy)), int(round(cx))])
         if shore_d < 18.0 and med_dh < 4.2:
