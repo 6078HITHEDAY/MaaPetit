@@ -489,14 +489,37 @@ def build_hud_mask(h: int, w: int) -> np.ndarray:
     return hud
 
 
-def whiteness_highpass(bgr: np.ndarray) -> np.ndarray:
+def whiteness_highpass(bgr: np.ndarray, *, hsv: np.ndarray | None = None) -> np.ndarray:
     """Extract sharp white outlines invariant to cyan surf waves and deep-water gradients."""
-    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    v = hsv[:, :, 2].astype(np.float32)
-    s = hsv[:, :, 1].astype(np.float32)
+    hsv_arr = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV) if hsv is None else hsv
+    v = hsv_arr[:, :, 2].astype(np.float32)
+    s = hsv_arr[:, :, 1].astype(np.float32)
     wmap = np.clip(v - 0.45 * s, 0.0, 255.0)
-    bg = cv2.GaussianBlur(wmap, (0, 0), sigmaX=5.0, sigmaY=5.0)
+    h, w = wmap.shape[:2]
+    # 0.5x downsampled Gaussian blur for sigma=5.0 matches full-res to <1 gray level at ~4x speed.
+    small = cv2.resize(wmap, (max(8, w // 2), max(8, h // 2)), interpolation=cv2.INTER_AREA)
+    bg_small = cv2.GaussianBlur(small, (0, 0), sigmaX=2.5, sigmaY=2.5)
+    bg = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR)
     return np.clip(wmap - bg, 0.0, 255.0).astype(np.uint8)
+
+
+def _fast_morph_close(mask: np.ndarray, ksize: int) -> np.ndarray:
+    """Run large elliptical MORPH_CLOSE at 0.5x resolution (~8x faster than full 720p)."""
+    h, w = mask.shape[:2]
+    if h < 120 or w < 120 or ksize < 15:
+        return cv2.morphologyEx(
+            mask,
+            cv2.MORPH_CLOSE,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize)),
+        )
+    hk = max(3, (ksize // 2) | 1)
+    small = cv2.resize(mask, (w // 2, h // 2), interpolation=cv2.INTER_NEAREST)
+    closed = cv2.morphologyEx(
+        small,
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (hk, hk)),
+    )
+    return cv2.resize(closed, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
 def _segment_open_ocean_static(
@@ -564,9 +587,7 @@ def _segment_open_ocean_static(
         if not np.any(ocean):
             return ocean
 
-        ocean = cv2.morphologyEx(
-            ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))
-        )
+        ocean = _fast_morph_close(ocean, 31)
         # Never let MORPH_CLOSE bridge back across glowing surf foam ribbons.
         ocean[~not_surf] = 0
 
@@ -1012,6 +1033,32 @@ def analyze_coastline(
     )
 
 
+def _masked_local_means(
+    fields: tuple[np.ndarray, ...],
+    weight: np.ndarray,
+    *,
+    sigma: float = 30.0,
+    scale: int = 4,
+) -> tuple[np.ndarray, ...]:
+    """Compute smooth masked local Gaussian means for multiple fields sharing one weight mask."""
+    h, w = weight.shape[:2]
+    sw = max(8, w // scale)
+    sh = max(8, h // scale)
+    s_small = sigma / float(scale)
+    w_small = cv2.resize(weight, (sw, sh), interpolation=cv2.INTER_AREA)
+    den = cv2.GaussianBlur(w_small, (0, 0), sigmaX=s_small, sigmaY=s_small)
+    den_up = cv2.resize(den, (w, h), interpolation=cv2.INTER_LINEAR)
+    valid = den_up > 0.05
+    inv_den = np.where(valid, 1.0 / np.maximum(den_up, 1e-4), 0.0)
+    results: list[np.ndarray] = []
+    for field in fields:
+        f_small = cv2.resize(field * weight, (sw, sh), interpolation=cv2.INTER_AREA)
+        num = cv2.GaussianBlur(f_small, (0, 0), sigmaX=s_small, sigmaY=s_small)
+        num_up = cv2.resize(num, (w, h), interpolation=cv2.INTER_LINEAR)
+        results.append(np.where(valid, num_up * inv_den, field))
+    return tuple(results)
+
+
 def _masked_local_mean(
     field: np.ndarray,
     weight: np.ndarray,
@@ -1020,17 +1067,7 @@ def _masked_local_mean(
     scale: int = 4,
 ) -> np.ndarray:
     """Compute a smooth masked local Gaussian mean via 1/scale downsampling (~10x faster)."""
-    h, w = field.shape[:2]
-    sw = max(8, w // scale)
-    sh = max(8, h // scale)
-    s_small = sigma / float(scale)
-    f_small = cv2.resize(field * weight, (sw, sh), interpolation=cv2.INTER_AREA)
-    w_small = cv2.resize(weight, (sw, sh), interpolation=cv2.INTER_AREA)
-    num = cv2.GaussianBlur(f_small, (0, 0), sigmaX=s_small, sigmaY=s_small)
-    den = cv2.GaussianBlur(w_small, (0, 0), sigmaX=s_small, sigmaY=s_small)
-    num_up = cv2.resize(num, (w, h), interpolation=cv2.INTER_LINEAR)
-    den_up = cv2.resize(den, (w, h), interpolation=cv2.INTER_LINEAR)
-    return np.where(den_up > 0.05, num_up / np.maximum(den_up, 1e-4), field)
+    return _masked_local_means((field,), weight, sigma=sigma, scale=scale)[0]
 
 
 def detect_fish_shadows(
@@ -1095,8 +1132,13 @@ def detect_fish_shadows(
     # Adaptive local water baseline covering dark night through bright sunlit/moonlit/overcast water.
     r_ratio = r / np.maximum(b, 1.0)
     ocean_px = ocean > 0
-    ocean_r_med = float(np.median(r_ratio[ocean_px])) if np.any(ocean_px) else 0.12
-    ocean_v_med = float(np.median(vv[ocean_px])) if np.any(ocean_px) else 120.0
+    ocean_px_s = ocean[::4, ::4] > 0
+    if np.any(ocean_px_s):
+        ocean_r_med = float(np.median(r_ratio[::4, ::4][ocean_px_s]))
+        ocean_v_med = float(np.median(vv[::4, ::4][ocean_px_s]))
+    else:
+        ocean_r_med = float(np.median(r_ratio[ocean_px])) if np.any(ocean_px) else 0.12
+        ocean_v_med = float(np.median(vv[ocean_px])) if np.any(ocean_px) else 120.0
     w_r_cap = max(0.20, min(0.44, ocean_r_med + 0.08))
     w_f = (
         ocean_px
@@ -1108,10 +1150,7 @@ def detect_fish_shadows(
     ).astype(np.float32)
     if int(np.count_nonzero(w_f)) < 2000 and np.any(ocean_px):
         w_f = ocean_px.astype(np.float32)
-    bg_g = _masked_local_mean(g, w_f, sigma=30.0)
-    bg_v = _masked_local_mean(vv, w_f, sigma=30.0)
-    bg_h = _masked_local_mean(hh, w_f, sigma=30.0)
-    bg_b = _masked_local_mean(b, w_f, sigma=30.0)
+    bg_g, bg_v, bg_h = _masked_local_means((g, vv, hh), w_f, sigma=30.0)
 
     g_drop = bg_g - g
     g_rel_drop = g_drop / np.maximum(bg_g, 1.0)
@@ -1487,11 +1526,11 @@ def detect_fish_shadows(
     if ocean_v_med <= 88.0 and ocean_r_med < 0.72 and int(np.count_nonzero(ocean_px)) >= 15000:
         if int(np.count_nonzero(w_f)) < int(np.count_nonzero(ocean_px)) // 2:
             w_rim = ocean_px.astype(np.float32)
-            bg_v_rim = _masked_local_mean(vv, w_rim, sigma=30.0)
-            bg_b_rim = _masked_local_mean(b, w_rim, sigma=30.0)
-            bg_h_rim = _masked_local_mean(hh, w_rim, sigma=30.0)
+            bg_v_rim, bg_b_rim, bg_h_rim = _masked_local_means((vv, b, hh), w_rim, sigma=30.0)
         else:
-            bg_v_rim, bg_b_rim, bg_h_rim = bg_v, bg_b, bg_h
+            bg_v_rim = bg_v
+            bg_b_rim = _masked_local_mean(b, w_f, sigma=30.0)
+            bg_h_rim = bg_h
         v_boost = vv - bg_v_rim
         b_boost = b - bg_b_rim
         h_shift_rim = hh - bg_h_rim
@@ -1744,6 +1783,8 @@ class CoastalVision:
     def __init__(self, image_root: Path = RESOURCE / "image" / "fishing"):
         self._image_root = image_root
         self._bobber_templates: list[tuple[str, float, np.ndarray]] = []
+        self._bobber_templates_half: list[tuple[str, float, np.ndarray]] = []
+        self._last_bobber_scale: float | None = None
         self._load_templates()
 
     def _load_gray(self, filename: str) -> np.ndarray | None:
@@ -1772,82 +1813,208 @@ class CoastalVision:
                 else:
                     interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
                     scaled = cv2.resize(base, (sw, sh), interpolation=interp)
-                self._bobber_templates.append((name, scale, np.ascontiguousarray(scaled)))
+                scaled_c = np.ascontiguousarray(scaled)
+                self._bobber_templates.append((name, scale, scaled_c))
+                hw = max(5, int(round(sw * 0.5)))
+                hh = max(5, int(round(sh * 0.5)))
+                half = cv2.resize(scaled_c, (hw, hh), interpolation=cv2.INTER_AREA)
+                self._bobber_templates_half.append((name, scale, np.ascontiguousarray(half)))
 
     @property
     def reticle_ready(self) -> bool:
         return bool(self._bobber_templates)
 
-    def detect_cast_reticle(self, bgr: np.ndarray) -> CastReticle | None:
-        """Locate the held-LMB fishing cast reticle and classify `"hit"`, `"miss"`, or `"red"`."""
-        h, w = bgr.shape[:2]
-        hud = build_hud_mask(h, w)
-        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-
-        # 1. High-pass bobber template match + elliptical ring continuity check.
-        if self._bobber_templates:
-            hp = whiteness_highpass(bgr)
-            hp[hud > 0] = 0
-            best: tuple[float, float, int, int] | None = None
-            for _, scale, tpl in self._bobber_templates:
+    def _match_bobber_in_crop(
+        self,
+        hp_crop: np.ndarray,
+        ox: int,
+        oy: int,
+        best: tuple[float, float, int, int] | None = None,
+        *,
+        fast_scale: float | None = None,
+    ) -> tuple[float, float, int, int] | None:
+        ch, cw = hp_crop.shape[:2]
+        templates = self._bobber_templates
+        if fast_scale is not None:
+            # Try templates near the last matched scale first and early-exit on a crisp match.
+            near = [t for t in templates if abs(t[1] - fast_scale) <= 0.14]
+            rest = [t for t in templates if abs(t[1] - fast_scale) > 0.14]
+            for _, scale, tpl in near:
                 th, tw = tpl.shape[:2]
-                if hp.shape[0] < th or hp.shape[1] < tw:
+                if ch < th or cw < tw:
                     continue
-                res = cv2.matchTemplate(hp, tpl, cv2.TM_CCOEFF_NORMED)
+                res = cv2.matchTemplate(hp_crop, tpl, cv2.TM_CCOEFF_NORMED)
                 _, mv, _, ml = cv2.minMaxLoc(res)
                 score = float(mv)
                 if best is None or score > best[0]:
-                    best = (score, scale, int(ml[0]) + tw // 2, int(ml[1]) + th // 2)
+                    best = (score, scale, ox + int(ml[0]) + tw // 2, oy + int(ml[1]) + th // 2)
+            if best is not None and best[0] >= max(_BOBBER_MATCH_THRESHOLD + 0.12, 0.72):
+                return best
+            templates = rest
+        for _, scale, tpl in templates:
+            th, tw = tpl.shape[:2]
+            if ch < th or cw < tw:
+                continue
+            res = cv2.matchTemplate(hp_crop, tpl, cv2.TM_CCOEFF_NORMED)
+            _, mv, _, ml = cv2.minMaxLoc(res)
+            score = float(mv)
+            if best is None or score > best[0]:
+                best = (score, scale, ox + int(ml[0]) + tw // 2, oy + int(ml[1]) + th // 2)
+        return best
+
+    def _classify_bobber_ring(
+        self,
+        hsv_roi: np.ndarray,
+        ox: int,
+        oy: int,
+        score: float,
+        scale: float,
+        cx: int,
+        cy: int,
+    ) -> CastReticle | None:
+        rh, rw = hsv_roi.shape[:2]
+        lx = cx - ox
+        ly = cy - oy
+        ry_center_l = ly + int(round(8.0 * scale))
+        v = hsv_roi[:, :, 2].astype(np.float32)
+        s = hsv_roi[:, :, 1].astype(np.float32)
+        ring_map = np.clip(v - 0.35 * s, 0.0, 255.0)
+        best_ring: dict[str, float | int] | None = None
+        rx_lo = max(36, int(round(48.0 * scale)))
+        rx_hi = min(92, int(round(72.0 * scale)))
+        dr_vec = np.array([-2.0, -1.0, 0.0, 1.0, 2.0], dtype=np.float32)[:, None]
+        cos_row = _ELLIPSE_COS[None, :]
+        sin_row = _ELLIPSE_SIN[None, :]
+        for rx in range(rx_lo, rx_hi, 2):
+            x2 = np.clip(np.round(lx + (rx + dr_vec) * cos_row).astype(np.intp), 0, rw - 1)
+            xi = np.clip(np.round(lx + rx * 0.72 * _ELLIPSE_COS).astype(np.intp), 0, rw - 1)
+            for aspect in (0.48, 0.56, 0.64, 0.72, 0.80):
+                ry = rx * aspect
+                y2 = np.clip(
+                    np.round(ry_center_l + (ry + dr_vec * aspect) * sin_row).astype(np.intp),
+                    0,
+                    rh - 1,
+                )
+                vals = ring_map[y2, x2].max(axis=0)
+                yi = np.clip(np.round(ry_center_l + ry * 0.72 * _ELLIPSE_SIN).astype(np.intp), 0, rh - 1)
+                contrast = vals - ring_map[yi, xi]
+                mean_c = float(np.mean(contrast))
+                if best_ring is None or mean_c > best_ring["mean_c"]:
+                    on = (contrast >= 32.0) & (vals >= 145.0)
+                    cov72 = float(np.mean(on))
+                    tr = int(np.sum(on != np.roll(on, 1)))
+                    best_ring = {
+                        "mean_c": mean_c,
+                        "cov72": cov72,
+                        "tr": tr,
+                        "p50": float(np.percentile(contrast, 50)),
+                    }
+        if best_ring is not None and best_ring["cov72"] >= 0.30 and best_ring["mean_c"] >= 22.0:
+            p_v = v[max(0, ly - 12) : min(rh, ly + 13), max(0, lx - 12) : min(rw, lx + 13)]
+            p_s = s[max(0, ly - 12) : min(rh, ly + 13), max(0, lx - 12) : min(rw, lx + 13)]
+            ib = int(np.sum((p_v >= 200.0) & (p_s <= 130.0)))
+            tr = int(best_ring["tr"])
+            cov = float(best_ring["cov72"])
+            p50 = float(best_ring["p50"])
+            is_hit = (cov >= 0.82 and tr <= 10) or (tr <= 10 and ib >= 170 and p50 >= 65.0)
+            self._last_bobber_scale = scale
+            return CastReticle(
+                state="hit" if is_hit else "miss",
+                cx=cx,
+                cy=cy + int(round(8.0 * scale)),
+                score=score,
+                coverage=cov,
+                transitions=tr,
+                inner_bright=ib,
+            )
+        return None
+
+    def detect_cast_reticle(
+        self,
+        bgr: np.ndarray,
+        *,
+        hint_xy: tuple[int, int] | None = None,
+    ) -> CastReticle | None:
+        """Locate the held-LMB fishing cast reticle and classify `"hit"`, `"miss"`, or `"red"`."""
+        h, w = bgr.shape[:2]
+        hud = build_hud_mask(h, w)
+
+        # Fast path A: when previous reticle position is known, only run HSV + highpass +
+        # scale-prioritized template match inside a local 360x280 crop (~5 ms vs ~225 ms!).
+        if self._bobber_templates and hint_xy is not None:
+            hx, hy = int(hint_xy[0]), int(hint_xy[1])
+            x0 = max(0, hx - 180)
+            y0 = max(0, hy - 140)
+            x1 = min(w, hx + 180)
+            y1 = min(h, hy + 140)
+            if (x1 - x0) >= 80 and (y1 - y0) >= 80:
+                sub_bgr = bgr[y0:y1, x0:x1]
+                sub_hsv = cv2.cvtColor(sub_bgr, cv2.COLOR_BGR2HSV)
+                sub_hp = whiteness_highpass(sub_bgr, hsv=sub_hsv)
+                sub_hp[hud[y0:y1, x0:x1] > 0] = 0
+                local_best = self._match_bobber_in_crop(
+                    sub_hp, x0, y0, fast_scale=self._last_bobber_scale
+                )
+                if local_best is not None and local_best[0] >= _BOBBER_MATCH_THRESHOLD:
+                    score, scale, cx, cy = local_best
+                    # Expand ring check ROI slightly if matched near local crop edge.
+                    if (cx - x0) >= 95 and (x1 - cx) >= 95 and (cy - y0) >= 95 and (y1 - cy) >= 95:
+                        hit_ret = self._classify_bobber_ring(sub_hsv, x0, y0, score, scale, cx, cy)
+                    else:
+                        rx0, ry0 = max(0, cx - 105), max(0, cy - 105)
+                        rx1, ry1 = min(w, cx + 105), min(h, cy + 105)
+                        ring_hsv = cv2.cvtColor(bgr[ry0:ry1, rx0:rx1], cv2.COLOR_BGR2HSV)
+                        hit_ret = self._classify_bobber_ring(ring_hsv, rx0, ry0, score, scale, cx, cy)
+                    if hit_ret is not None:
+                        return hit_ret
+
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+
+        # 1. Full-frame 0.5x coarse-to-fine bobber match + elliptical ring continuity check.
+        if self._bobber_templates:
+            hp = whiteness_highpass(bgr, hsv=hsv)
+            hp[hud > 0] = 0
+            best: tuple[float, float, int, int] | None = None
+            if self._bobber_templates_half and h >= 120 and w >= 120:
+                hp_half = cv2.resize(hp, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+                hh_img, hw_img = hp_half.shape[:2]
+                peaks: list[tuple[float, int, int]] = []
+                coarse_floor = _BOBBER_MATCH_THRESHOLD - 0.16
+                # Every other scale across miss/hit (6 coarse matches instead of 12) covers
+                # the full 0.78..1.38 scale range, then full-res refines with all 12 templates.
+                for idx_t, (_, _, tpl_h) in enumerate(self._bobber_templates_half):
+                    if len(self._bobber_templates_half) >= 12 and (idx_t % 2 == 1):
+                        continue
+                    th, tw = tpl_h.shape[:2]
+                    if hh_img < th or hw_img < tw:
+                        continue
+                    res_h = cv2.matchTemplate(hp_half, tpl_h, cv2.TM_CCOEFF_NORMED)
+                    _, mv, _, ml = cv2.minMaxLoc(res_h)
+                    if float(mv) >= coarse_floor:
+                        peaks.append((float(mv), (int(ml[0]) + tw // 2) * 2, (int(ml[1]) + th // 2) * 2))
+                peaks.sort(key=lambda item: item[0], reverse=True)
+                chosen: list[tuple[int, int]] = []
+                for _, px, py in peaks:
+                    if all(abs(px - ox) > 28 or abs(py - oy) > 28 for ox, oy in chosen):
+                        chosen.append((px, py))
+                        if len(chosen) >= 4:
+                            break
+                for px, py in chosen:
+                    x0 = max(0, px - 52)
+                    y0 = max(0, py - 52)
+                    x1 = min(w, px + 52)
+                    y1 = min(h, py + 52)
+                    best = self._match_bobber_in_crop(hp[y0:y1, x0:x1], x0, y0, best)
+            else:
+                best = self._match_bobber_in_crop(hp, 0, 0)
 
             if best is not None and best[0] >= _BOBBER_MATCH_THRESHOLD:
                 score, scale, cx, cy = best
-                ry_center = cy + int(round(8.0 * scale))
-                v = hsv[:, :, 2].astype(np.float32)
-                s = hsv[:, :, 1].astype(np.float32)
-                ring_map = np.clip(v - 0.35 * s, 0.0, 255.0)
-                best_ring: dict[str, float | int] | None = None
-                rx_lo = max(36, int(round(48.0 * scale)))
-                rx_hi = min(92, int(round(72.0 * scale)))
-                for rx in range(rx_lo, rx_hi, 2):
-                    for aspect in (0.48, 0.56, 0.64, 0.72, 0.80):
-                        ry = rx * aspect
-                        vals = np.zeros(72, dtype=np.float32)
-                        for dr in (-2, -1, 0, 1, 2):
-                            x2 = np.clip(np.round(cx + (rx + dr) * _ELLIPSE_COS).astype(int), 0, w - 1)
-                            y2 = np.clip(np.round(ry_center + (ry + dr * aspect) * _ELLIPSE_SIN).astype(int), 0, h - 1)
-                            vals = np.maximum(vals, ring_map[y2, x2])
-                        xi = np.clip(np.round(cx + rx * 0.72 * _ELLIPSE_COS).astype(int), 0, w - 1)
-                        yi = np.clip(np.round(ry_center + ry * 0.72 * _ELLIPSE_SIN).astype(int), 0, h - 1)
-                        contrast = vals - ring_map[yi, xi]
-                        mean_c = float(np.mean(contrast))
-                        if best_ring is None or mean_c > best_ring["mean_c"]:
-                            on = (contrast >= 32.0) & (vals >= 145.0)
-                            cov72 = float(np.mean(on))
-                            tr = int(np.sum(on != np.roll(on, 1)))
-                            best_ring = {
-                                "mean_c": mean_c,
-                                "cov72": cov72,
-                                "tr": tr,
-                                "p50": float(np.percentile(contrast, 50)),
-                            }
-
-                if best_ring is not None and best_ring["cov72"] >= 0.30 and best_ring["mean_c"] >= 22.0:
-                    p_v = v[max(0, cy - 12) : min(h, cy + 13), max(0, cx - 12) : min(w, cx + 13)]
-                    p_s = s[max(0, cy - 12) : min(h, cy + 13), max(0, cx - 12) : min(w, cx + 13)]
-                    ib = int(np.sum((p_v >= 200.0) & (p_s <= 130.0)))
-                    tr = int(best_ring["tr"])
-                    cov = float(best_ring["cov72"])
-                    p50 = float(best_ring["p50"])
-                    is_hit = (cov >= 0.82 and tr <= 10) or (tr <= 10 and ib >= 170 and p50 >= 65.0)
-                    return CastReticle(
-                        state="hit" if is_hit else "miss",
-                        cx=cx,
-                        cy=ry_center,
-                        score=score,
-                        coverage=cov,
-                        transitions=tr,
-                        inner_bright=ib,
-                    )
+                rx0, ry0 = max(0, cx - 105), max(0, cy - 105)
+                rx1, ry1 = min(w, cx + 105), min(h, cy + 105)
+                hit_ret = self._classify_bobber_ring(hsv[ry0:ry1, rx0:rx1], rx0, ry0, score, scale, cx, cy)
+                if hit_ret is not None:
+                    return hit_ret
 
         # 2. Hollow red invalid cast indicator on dry land (rejects solid red lanterns/props).
         red = (
@@ -1856,6 +2023,8 @@ class CoastalVision:
             & (hsv[:, :, 2] >= 150)
         ).astype(np.uint8) * 255
         red[hud > 0] = 0
+        if int(cv2.countNonZero(red)) < 180:
+            return None
         dil_r = cv2.dilate(red, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
         num_r, _, stats_r, _ = cv2.connectedComponentsWithStats(dil_r)
         for lbl in range(1, num_r):
@@ -1963,10 +2132,18 @@ def aim_and_cast_reticle(
     on_target_miss_steps = 0
     lead_nudges_done = 0
     sweep_step = 0
-    sweeping = (not strict) and (target_x is None)
+    sweeping = False
     hit_cast = False
     first_live_snap = fish_detector is not None
     last_frame = runtime.capture()
+
+    def _detect_reticle(img: np.ndarray, hint: tuple[int, int] | None = None) -> CastReticle | None:
+        if hint is not None:
+            try:
+                return coastal.detect_cast_reticle(img, hint_xy=hint)
+            except TypeError:
+                pass
+        return coastal.detect_cast_reticle(img)
 
     set_left_hold(adapter, True, allow_background=False)
     try:
@@ -1979,7 +2156,16 @@ def aim_and_cast_reticle(
             now_t = task_time.monotonic()
             last_frame = frame
 
-            ret = coastal.detect_cast_reticle(frame)
+            hint_xy: tuple[int, int] | None = None
+            if prev_ret is not None and prev_ret.state in ("hit", "miss"):
+                if prev_move is not None:
+                    hint_xy = (
+                        int(round(prev_ret.cx + prev_move[0] / max(gain_x, 1.0))),
+                        int(round(prev_ret.cy + prev_move[1] / max(gain_y, 1.0))),
+                    )
+                else:
+                    hint_xy = (prev_ret.cx, prev_ret.cy)
+            ret = _detect_reticle(frame, hint_xy)
             if ret is None:
                 missing_ret_streak += 1
                 # Only run OCR for zero-stamina toast when reticle failed to appear

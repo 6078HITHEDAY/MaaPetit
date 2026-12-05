@@ -655,5 +655,125 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         self.assertGreaterEqual(tracker.branch_bias["day_neutral"], 1.0)
 
 
+class TestFishingPerformanceAndReliability(unittest.TestCase):
+    def test_detect_bite_fast_path_matches_all_scales(self) -> None:
+        if not hasattr(fv_mod.cv2, "matchTemplate"):
+            self.skipTest("requires real OpenCV runtime")
+        vision = fv_mod.FishingVision()
+        if not vision.bite_ready:
+            self.skipTest("requires bite_icon.png resource")
+
+        # Calm ocean + warm beach without bite icon -> None.
+        bg = np.zeros((720, 1280, 3), dtype=np.uint8)
+        bg[:, :420] = (90, 130, 185)  # warm sand
+        bg[:, 420:] = (140, 110, 20)  # deep water
+        self.assertIsNone(vision.detect_bite(bg))
+
+        # Composite real bite_icon.png at every configured scale -> exact hit.
+        bite_raw = fv_mod.cv2.imdecode(
+            np.fromfile(str(fv_mod.RESOURCE / "image" / "fishing" / "bite_icon.png"), dtype=np.uint8),
+            fv_mod.cv2.IMREAD_UNCHANGED,
+        )
+        bh, bw = bite_raw.shape[:2]
+        for scale in fv_mod.BITE_SCALES:
+            frame = bg.copy()
+            sw = max(8, int(round(bw * scale)))
+            sh = max(8, int(round(bh * scale)))
+            interp = fv_mod.cv2.INTER_AREA if scale < 1.0 else fv_mod.cv2.INTER_CUBIC
+            icon = fv_mod.cv2.resize(bite_raw, (sw, sh), interpolation=interp)
+            alpha = icon[:, :, 3:4].astype(np.float32) / 255.0
+            roi = frame[280 : 280 + sh, 640 : 640 + sw].astype(np.float32)
+            frame[280 : 280 + sh, 640 : 640 + sw] = np.clip(
+                icon[:, :, :3] * alpha + roi * (1.0 - alpha), 0, 255
+            ).astype(np.uint8)
+            hit = vision.detect_bite(frame)
+            self.assertIsNotNone(hit, f"missed bite_icon at scale={scale}")
+            self.assertLessEqual(abs(hit.box[0] - 640), 3)
+            self.assertLessEqual(abs(hit.box[1] - 280), 3)
+
+    def test_stationary_aim_detects_fish_instead_of_blind_sweep(self) -> None:
+        detected_fish = _fish(780, 300, dist=180, source="primary")
+        detector_calls = 0
+
+        def _fake_detector(_frame):
+            nonlocal detector_calls
+            detector_calls += 1
+            return [detected_fish]
+
+        ret_seq = iter([
+            CastReticle("miss", 620, 300, 0.9, 0.4, 8, 50),
+            CastReticle("hit", 775, 300, 0.95, 0.95, 0, 120),
+        ])
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f: next(ret_seq, None))
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=lambda _s: None,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False)
+        moves: list[tuple[int, int]] = []
+
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                mode="stationary",
+                initial_target=None,
+                fish_detector=_fake_detector,
+            )
+
+        self.assertEqual(res.status, "hit_cast")
+        self.assertGreaterEqual(detector_calls, 1)
+        # Fish is to the RIGHT of reticle (780 > 620), so first move must steer right (dx > 0),
+        # not blindly sweep left (dx < 0).
+        self.assertGreaterEqual(len(moves), 1)
+        self.assertGreater(moves[0][0], 0)
+
+    def test_retract_cast_and_wait_polls_until_tool_visible(self) -> None:
+        clicks: list[int] = []
+        vis_seq = iter([False, False, True])
+        rt = SimpleNamespace(
+            stopped=False,
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=lambda _s: None,
+        )
+        adapter = SimpleNamespace(click_mouse=lambda btn, seconds=0.08: clicks.append(btn))
+        vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda _f: next(vis_seq, True))
+
+        ok = fv_mod.retract_cast_and_wait(rt, adapter, vision, timeout_s=2.4, retries=2)
+        self.assertTrue(ok)
+        self.assertEqual(clicks, [0])
+
+    def test_unfocused_release_mouse_posts_background_left_up(self) -> None:
+        from navigation.controller import ForegroundInput, _WM_LBUTTONUP
+
+        posted: list[tuple[int, int, int, int]] = []
+        forced: list[int] = []
+        fi = object.__new__(ForegroundInput)
+        fi.buttons = {0}
+        fi.hwnd = 12345
+        fi._bg_left_lparam = (360 << 16) | 640
+        fi.foreground = lambda: False
+        fi.force_mouse_up = lambda btn: forced.append(btn)
+        fi.user32 = SimpleNamespace(
+            IsWindow=lambda _h: True,
+            PostMessageW=lambda h, m, w, l: posted.append((h, m, w, l)) or 1,
+        )
+
+        fi.release_mouse(0)
+        self.assertEqual(forced, [0])
+        self.assertEqual(posted, [(12345, _WM_LBUTTONUP, 0, (360 << 16) | 640)])
+        self.assertNotIn(0, fi.buttons)
+
+
 if __name__ == "__main__":
     unittest.main()

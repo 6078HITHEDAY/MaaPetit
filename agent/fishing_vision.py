@@ -219,6 +219,8 @@ class FishingVision:
     def __init__(self, image_root: Path = RESOURCE / "image" / "fishing"):
         self._image_root = image_root
         self._bite_templates: list[tuple[float, np.ndarray]] = []
+        self._bite_templates_half: list[tuple[float, np.ndarray]] = []
+        self._max_bite_dim: int = 32
         self._tool_tab: np.ndarray | None = None
         self._rod_action_mask: np.ndarray | None = None
         self._wheel_rod_mask: np.ndarray | None = None
@@ -246,12 +248,21 @@ class FishingVision:
         bite = self._load_bgr("bite_icon.png")
         if bite is not None:
             bh, bw = bite.shape[:2]
+            max_dim = 0
             for scale in BITE_SCALES:
                 sw = max(8, int(round(bw * scale)))
                 sh = max(8, int(round(bh * scale)))
                 interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
                 scaled = bite if abs(scale - 1.0) < 1e-6 else cv2.resize(bite, (sw, sh), interpolation=interp)
-                self._bite_templates.append((scale, np.ascontiguousarray(scaled)))
+                scaled_c = np.ascontiguousarray(scaled)
+                self._bite_templates.append((scale, scaled_c))
+                max_dim = max(max_dim, sw, sh)
+                hw = max(5, int(round(sw * 0.5)))
+                hh = max(5, int(round(sh * 0.5)))
+                half = cv2.resize(scaled_c, (hw, hh), interpolation=cv2.INTER_AREA)
+                self._bite_templates_half.append((scale, np.ascontiguousarray(half)))
+            if max_dim > 0:
+                self._max_bite_dim = max_dim
         self._tool_tab = self._load_bgr("tool_tab.png")
         self._rod_action_mask = self._load_gray("rod_action_icon.png")
         self._wheel_rod_mask = self._load_gray("wheel_rod_icon.png")
@@ -268,25 +279,25 @@ class FishingVision:
     def rod_action_ready(self) -> bool:
         return self._rod_action_mask is not None
 
-    def detect_bite(self, frame: np.ndarray) -> BiteHit | None:
-        """Multi-scale shape + color match for the golden hook bite icon."""
-        if not self._bite_templates:
-            return None
-        rx, ry, rw, rh = BITE_SEARCH_ROI
-        crop = frame[ry : ry + rh, rx : rx + rw]
-        best: BiteHit | None = None
-
+    def _match_bite_in_crop(
+        self,
+        sub: np.ndarray,
+        ox: int,
+        oy: int,
+        best: BiteHit | None,
+    ) -> BiteHit | None:
+        sh, sw = sub.shape[:2]
         for scale, tpl in self._bite_templates:
             th, tw = tpl.shape[:2]
-            if crop.shape[0] < th or crop.shape[1] < tw:
+            if sh < th or sw < tw:
                 continue
-            cc_map = cv2.matchTemplate(crop, tpl, cv2.TM_CCOEFF_NORMED)
+            cc_map = cv2.matchTemplate(sub, tpl, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, max_loc = cv2.minMaxLoc(cc_map)
             cc_score = float(max_val)
             if cc_score < BITE_CC_THRESHOLD:
                 continue
             lx, ly = int(max_loc[0]), int(max_loc[1])
-            patch = crop[ly : ly + th, lx : lx + tw]
+            patch = sub[ly : ly + th, lx : lx + tw]
             sq_val = float(cv2.matchTemplate(patch, tpl, cv2.TM_SQDIFF_NORMED)[0, 0])
             sq_score = 1.0 - sq_val
             if sq_score < BITE_SQ_THRESHOLD:
@@ -296,8 +307,112 @@ class FishingVision:
                     scale=scale,
                     cc_score=cc_score,
                     sq_score=sq_score,
-                    box=(rx + lx, ry + ly, tw, th),
+                    box=(ox + lx, oy + ly, tw, th),
                 )
+        return best
+
+    def detect_bite(self, frame: np.ndarray) -> BiteHit | None:
+        """Multi-scale shape + color match for the golden hook bite icon.
+
+        Pre-filters `BITE_SEARCH_ROI` at half resolution for compact warm-gold clusters
+        (the bite icon is >60% bright golden yellow) and runs exact full-resolution
+        8-scale template matching only inside padded candidate boxes, falling back to a
+        half-resolution coarse-to-fine pyramid when warm tones cover a large area.
+        """
+        if not self._bite_templates:
+            return None
+        rx, ry, rw, rh = BITE_SEARCH_ROI
+        crop = frame[ry : ry + rh, rx : rx + rw]
+        ch, cw = crop.shape[:2]
+        if ch < 16 or cw < 16:
+            return None
+
+        # 1. Fast half-res luminous-gold candidate localization (~0.5 ms on 1120x620 ROI).
+        # The bite icon is >60% bright UI gold (V_med~243, R~243, G~205, B~95), well above
+        # sunlit/sunset beach sand (R~160..195).
+        half_crop = crop[::2, ::2]
+        hb = half_crop[:, :, 0].astype(np.int16)
+        hg = half_crop[:, :, 1].astype(np.int16)
+        hr = half_crop[:, :, 2].astype(np.int16)
+        gold_half = (
+            (hr >= 200)
+            & (hg >= 150)
+            & ((hr - hb) >= 65)
+            & ((hg - hb) >= 35)
+        ).astype(np.uint8) * 255
+
+        if int(cv2.countNonZero(gold_half)) < 8:
+            return None
+
+        gold_dil = cv2.dilate(
+            gold_half,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)),
+        )
+        num_g, _, stats_g, _ = cv2.connectedComponentsWithStats(gold_dil)
+        pad = self._max_bite_dim + 12
+        boxes: list[tuple[int, int, int, int]] = []
+        for lbl in range(1, num_g):
+            gx, gy, gw, gh, _ = stats_g[lbl]
+            # Verify raw golden pixels inside component (even 0.72x bite icon has ~28+ half-res px).
+            raw_px = int(cv2.countNonZero(gold_half[gy : gy + gh, gx : gx + gw]))
+            if raw_px < 8:
+                continue
+            x0 = max(0, int(gx) * 2 - pad)
+            y0 = max(0, int(gy) * 2 - pad)
+            x1 = min(cw, int(gx + gw) * 2 + pad)
+            y1 = min(ch, int(gy + gh) * 2 + pad)
+            boxes.append((x0, y0, x1, y1))
+
+        if not boxes:
+            return None
+
+        # Merge overlapping candidate boxes to avoid redundant template matching.
+        merged: list[list[int]] = []
+        for x0, y0, x1, y1 in sorted(boxes):
+            placed = False
+            for mb in merged:
+                if x0 <= mb[2] and x1 >= mb[0] and y0 <= mb[3] and y1 >= mb[1]:
+                    mb[0] = min(mb[0], x0)
+                    mb[1] = min(mb[1], y0)
+                    mb[2] = max(mb[2], x1)
+                    mb[3] = max(mb[3], y1)
+                    placed = True
+                    break
+            if not placed:
+                merged.append([x0, y0, x1, y1])
+
+        total_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in merged)
+        best: BiteHit | None = None
+        if total_area <= int(cw * ch * 0.20) and len(merged) <= 10:
+            for x0, y0, x1, y1 in merged:
+                best = self._match_bite_in_crop(crop[y0:y1, x0:x1], rx + x0, ry + y0, best)
+            return best
+
+        # 2. Coarse-to-fine 0.5x fallback when bright warm sand/glint fills >40% of ROI.
+        crop_half = cv2.resize(crop, (max(8, cw // 2), max(8, ch // 2)), interpolation=cv2.INTER_AREA)
+        peaks: list[tuple[float, int, int]] = []
+        coarse_thresh = BITE_CC_THRESHOLD - 0.16
+        for _, tpl_h in self._bite_templates_half:
+            th, tw = tpl_h.shape[:2]
+            if crop_half.shape[0] < th or crop_half.shape[1] < tw:
+                continue
+            cc_h = cv2.matchTemplate(crop_half, tpl_h, cv2.TM_CCOEFF_NORMED)
+            _, mv, _, ml = cv2.minMaxLoc(cc_h)
+            if float(mv) >= coarse_thresh:
+                peaks.append((float(mv), int(ml[0]) * 2, int(ml[1]) * 2))
+        peaks.sort(key=lambda item: item[0], reverse=True)
+        chosen: list[tuple[int, int]] = []
+        for _, px, py in peaks:
+            if all(abs(px - ox) > 24 or abs(py - oy) > 24 for ox, oy in chosen):
+                chosen.append((px, py))
+                if len(chosen) >= 4:
+                    break
+        for px, py in chosen:
+            x0 = max(0, px - pad)
+            y0 = max(0, py - pad)
+            x1 = min(cw, px + self._max_bite_dim + pad)
+            y1 = min(ch, py + self._max_bite_dim + pad)
+            best = self._match_bite_in_crop(crop[y0:y1, x0:x1], rx + x0, ry + y0, best)
         return best
 
     def tool_tab_scores(self, frame: np.ndarray) -> tuple[float, float]:
@@ -545,6 +660,38 @@ def set_left_hold(adapter, held: bool, *, allow_background: bool = False) -> boo
         adapter.release_mouse(0)
     if hasattr(adapter, "bg_left_up"):
         adapter.bg_left_up()
+    return False
+
+
+def retract_cast_and_wait(
+    runtime,
+    adapter,
+    vision: FishingVision,
+    *,
+    timeout_s: float = 2.4,
+    retries: int = 2,
+) -> bool:
+    """Click LMB to retract an idle fishing line and wait until the Tab tool badge returns.
+
+    Prevents the next cast iteration from starting mid-retract animation and falsely
+    assuming the line is still cast.
+    """
+    from task_control import task_time
+
+    attempts = max(1, int(retries))
+    for _ in range(attempts):
+        if runtime.stopped:
+            return False
+        adapter.click_mouse(0, seconds=0.08)
+        if not vision.tool_tab_ready:
+            runtime.sleep(1.8)
+            return True
+        deadline = task_time.monotonic() + timeout_s
+        while task_time.monotonic() < deadline and not runtime.stopped:
+            runtime.sleep(0.15)
+            frame = runtime.capture()
+            if frame is not None and vision.is_tool_visible(frame):
+                return True
     return False
 
 

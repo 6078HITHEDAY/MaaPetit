@@ -61,6 +61,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    retract_cast_and_wait,
     run_reel_loop,
 )
 from food_vision import FoodVision, VK_Z
@@ -782,8 +783,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 runtime.log(f"第 {cast_idx} 竿浮漂附近鱼影已游走，提前收竿重寻。", detail=True)
             else:
                 runtime.log(f"第 {cast_idx} 竿等待 {bite_timeout:.0f}s 未咬钩，收竿重寻。", detail=True)
-            adapter.click_mouse(0, seconds=0.08)
-            runtime.sleep(0.85)
+            retract_cast_and_wait(runtime, adapter, vision)
             return ("escaped" if escaped_retract else "miss", eats_added)
 
         reel_outcome = "new_catch" if early_dialogue else "timeout"

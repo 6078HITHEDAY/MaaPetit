@@ -785,6 +785,18 @@ class ForegroundInput:
                     self.force_mouse_up(button)
             else:
                 self.force_mouse_up(button)
+                # SendInput only delivers WM_LBUTTONUP to the currently focused window;
+                # post WM_LBUTTONUP directly to the backgrounded game HWND as well so
+                # switching windows to stop an aiming/reeling task cannot leave LMB stuck.
+                if button == 0 and self.user32.IsWindow(self.hwnd):
+                    lparam = self._bg_left_lparam
+                    if not lparam:
+                        rect = ctypes.wintypes.RECT()
+                        if self.user32.GetClientRect(self.hwnd, ctypes.byref(rect)):
+                            cx = max(1, (rect.right - rect.left) // 2)
+                            cy = max(1, (rect.bottom - rect.top) // 2)
+                            lparam = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
+                    self.user32.PostMessageW(self.hwnd, _WM_LBUTTONUP, 0, lparam)
         finally:
             self.buttons.discard(button)
 

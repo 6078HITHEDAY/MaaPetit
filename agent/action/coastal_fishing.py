@@ -65,6 +65,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    retract_cast_and_wait,
     run_reel_loop,
 )
 from food_vision import FoodVision, VK_Z
@@ -408,17 +409,7 @@ class CoastalFishingAction(CustomAction):
                 runtime.log(f"第 {cast_idx} 竿落点附近鱼影已游走，提前收竿重寻。", detail=True)
             else:
                 runtime.log(f"第 {cast_idx} 竿等待 {bite_timeout:.0f}s 未咬钩，收竿继续巡逻。", detail=True)
-            for _retract_try in range(2):
-                adapter.click_mouse(0, seconds=0.08)
-                wait_end = task_time.monotonic() + 0.95
-                retracted = not vision.tool_tab_ready
-                while task_time.monotonic() < wait_end and not runtime.stopped:
-                    runtime.sleep(0.12)
-                    if vision.tool_tab_ready and vision.is_tool_visible(runtime.capture()):
-                        retracted = True
-                        break
-                if retracted or runtime.stopped:
-                    break
+            retract_cast_and_wait(runtime, adapter, vision)
             return ("escaped" if escaped_retract else "miss", eats_added)
 
         # 3. Reel in with top-down red-line bounds.
