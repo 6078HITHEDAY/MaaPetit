@@ -622,7 +622,14 @@ def _segment_open_ocean_static(
         else np.zeros((fh, fw), dtype=np.uint8)
     )
     strict_area = int(np.count_nonzero(ocean))
-    if strict_area >= 20000:
+    # Bright sunlit ocean (median V > 125) has R/B <= 0.24 everywhere in deep water;
+    # returning early avoids creeping into bright turquoise shallow reefs (R/B ~ 0.25..0.32).
+    # In dark night/overcast ocean (median V <= 125), atmospheric horizon haze often lifts
+    # outer deep ocean R/B from ~0.23 nearshore to ~0.26..0.32 offshore while nearshore strict
+    # water still exceeds 20k px; allow the muted pass to recover the full deep ocean when it
+    # expands the ocean area by >= 2x.
+    strict_med_v = float(np.median(vv[strict_seed])) if strict_area >= 20000 else 0.0
+    if strict_area >= 20000 and strict_med_v > 125.0:
         return ocean
 
     muted_seed = (
@@ -633,7 +640,8 @@ def _segment_open_ocean_static(
         & (r_ratio <= 0.42)
         & ((b - g) >= 14.0)
     )
-    if int(np.count_nonzero(muted_seed)) >= 3000:
+    muted_seed_count = int(np.count_nonzero(muted_seed))
+    if muted_seed_count >= max(3000, int(strict_area * 1.6)):
         s_min = max(135, int(np.percentile(ss[muted_seed], 10)) - 10)
         r_cap = min(0.44, float(np.median(r_ratio[muted_seed])) + 0.09)
         muted_ocean = _extract_ocean(muted_seed, s_min, r_cap)

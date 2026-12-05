@@ -774,6 +774,32 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(posted, [(12345, _WM_LBUTTONUP, 0, (360 << 16) | 640)])
         self.assertNotIn(0, fi.buttons)
 
+    def test_dark_night_ocean_horizon_haze_expands_without_daytime_reef_bleed(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # 1. Deep-night ocean with nearshore R/B=0.21 (~102k px > 20k strict gate)
+        #    and outer hazy deep ocean R/B=0.27 (~360k px) must not slice off the outer ocean.
+        night = np.zeros((720, 1280, 3), dtype=np.uint8)
+        night[420:, :] = (56, 86, 48)  # dark night shoreline grass
+        night[340:420, :] = (72, 46, 15)  # nearshore deep ocean: R/B=0.208, V=72, B-G=26
+        night[:340, :] = (82, 54, 22)  # outer hazy deep ocean: R/B=0.268, V=82, B-G=28
+        oc_night = cv_mod.segment_open_ocean(night)
+        self.assertEqual(int(oc_night[180, 640]), 255)
+        self.assertEqual(int(oc_night[380, 640]), 255)
+        self.assertEqual(int(oc_night[560, 640]), 0)
+        self.assertGreater(int(np.count_nonzero(oc_night)), 350000)
+
+        # 2. Bright daytime ocean (V=168, R/B=0.14) must still reject bright turquoise
+        #    shallow reef (V=174, R/B=0.28) so surf-edge rocks are never swallowed.
+        day = np.zeros((720, 1280, 3), dtype=np.uint8)
+        day[460:, :] = (110, 155, 185)  # sunlit beach
+        day[240:460, :] = (174, 156, 49)  # bright turquoise shallow reef: V=174, R/B=0.282, B-G=18
+        day[:240, :] = (168, 138, 24)  # deep sunlit ocean: V=168, R/B=0.143, B-G=30
+        oc_day = cv_mod.segment_open_ocean(day)
+        self.assertEqual(int(oc_day[120, 640]), 255)
+        self.assertEqual(int(oc_day[360, 640]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
