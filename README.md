@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="resource/icon.png" alt="MaaPetit" width="200" height="200" />
+<img src="resource/icon.png" alt="MaaPetit" width="220" height="220" />
 
 # MaaPetit
 
@@ -13,39 +13,90 @@
 [![QQ群](https://img.shields.io/badge/QQ群-1131051992-4c8bf5)](#交流与反馈)
 [![许可](https://img.shields.io/badge/license-AGPL--3.0--only-54665e)](LICENSE)
 
-基于图像识别与 MaaFramework 构建，覆盖《星布谷地》日常领奖、3D 自动寻路、海岸巡逻与定点自动钓鱼、常驻探索辅助与兑换码兑换。
+基于图像识别与 MaaFramework 构建，覆盖《星布谷地》日常领奖、3D 自动寻路、多场景自动钓鱼、常驻探索辅助，以及农作物、花朵杂交与料理食谱三大内置规划工作台。
 
 Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https://github.com/MistEO/MXU)
 
-[下载最新版](https://github.com/architect9331/MaaPetit/releases) · [更新日志](CHANGELOG.md) · [构建指南](BUILDING.md)
+[下载最新版](https://github.com/architect9331/MaaPetit/releases) · [用户手册](docs/manual.md) · [更新日志](CHANGELOG.md) · [构建指南](BUILDING.md)
 
 </div>
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/architect9331/MaaPetit/releases) 下载 **Windows x64 运行包**（`MaaPetit-v*-win-x86_64.zip`），完整解压后启动 `MaaPetit.exe`。
+前往 [Releases](https://github.com/architect9331/MaaPetit/releases) 下载 **Windows x64 运行包**（`MaaPetit-v*-win-x86_64.zip`），完整解压到不含特殊权限限制的文件夹后启动 `MaaPetit.exe`。
 
 [已有 Mirror酱 CDK？前往 Mirror酱高速下载 →](https://mirrorchyan.com/zh/projects?rid=MaaPetit&source=maapetit_readme)
 
-- 若游戏以管理员权限运行，请同样以管理员权限启动客户端。
-- 推荐将《星布谷地》设为 16:9 窗口模式（`1920×1080` 或 `1280×720`）。
+首次使用请参阅[快速开始](docs/manual.md#快速开始)，核对游戏 16:9 窗口设置、按键与任务预设。客户端支持 Mirror酱 与 GitHub（含自定义镜像站）在线增量更新。
 
 ## 功能一览
 
-- 📅 **日常与福利**：一键完成飞件箱、活动中心签到、络米足迹、万象收藏、星空街市每日交游与兑换码兑换；支持游戏自动启停，纯领奖任务可后台运行。
-- 🗺️ **3D 自动寻路**：追踪地图信标自动奔跑、翻越与绕行栈桥，可一键找艾莎莎尼传送至星空街市，或自动前往任意友邻身边。
-- 🎣 **自动钓鱼**：
-  - **海岸巡逻**：沿海岸线往返巡逻，支持按全部/金边优先/仅金边筛选鱼影，命中抛竿后接管收线，遇栈桥或礁石尽头自动掉头续跑。
-  - **星空街市绕桥**：围绕街市拱桥四个桥角点位按 H 形路线往返巡航，精准定位运河鱼影抛竿并支持浮漂防游走实时收竿。
-  - **定点钓鱼**：自动瞄准鱼影抛竿、咬钩提竿、红线防断线（支持后台收线）、自动处理新图鉴气泡、零饥饿吃食物并统计渔获。
-- 🧭 **常驻辅助**：支持快捷键（默认 `F9`）与鼠标侧键随手启停，提供自动对话、自动拾取（支持雪球屏蔽与黑白名单）、自动提竿、自动吃食物、自动跳跃、自动赶海、自动捕虫、星空街市自动节奏挑战与辅助做菜。
-- 🌸 **花朵杂交工作台**：覆盖常驻、星海与赛季全花系，提供多代配方反查、花田摆阵模拟与最优阵型一键生成，以及本地收集进度追踪。
-- 🍳 **料理食谱工作台**：收录 104 道料理，支持按厨具、品质、体力回复与 Buff 增益多维速查、手头食材反查与本地图鉴进度追踪。
-- ⏱️ **状态看板与更新**：提供中英双语界面、06:00 日切与格连菜市刷价倒计时、多套配色主题，以及 Mirror酱 / GitHub（支持自定义镜像站）在线增量更新。
+- 📅 **日常与福利**：一键完成飞件箱、活动中心签到与领奖、络米足迹手册、万象收藏、星空街市每日交游与兑换码兑换；支持游戏自动启停，纯界面领奖任务可在后台运行。
+- 🗺️ **3D 自动寻路**：追踪地图信标自动奔跑、翻越障碍与绕行栈桥，可一键找艾莎莎尼传送至星空街市，或自动前往任意指定友邻身边。
+- 🎣 **多场景自动钓鱼**：
+  - **海岸巡逻**：沿海岸深水分界线往返巡逻，支持按全部 / 金边优先 / 仅金边筛选鱼影，多视角确认后闭环瞄准抛竿收线，遇礁石或栈桥尽头自动掉头续跑。
+  - **星空街市绕桥**：围绕街市拱桥四个桥角点位按 H 形路线往返巡航，支持运河专属识鱼、抢鱼回避与浮漂防游走实时收竿。
+  - **定点钓鱼**：自动瞄准鱼影抛竿、咬钩提竿、红线防断线、自动跳过新图鉴气泡、零饥饿自动吃食物并汇总本轮渔获。
+- 🧭 **常驻辅助**：支持快捷键（默认 `F9`）与鼠标侧键随手启停，内置自动对话（可避开友邻功能菜单与黑名单词）、自动拾取（支持雪球屏蔽与黑白名单）、自动提竿、自动吃食物、自动跳跃、自动赶海、自动捕虫、星空街市自动节奏挑战与辅助做菜。
+- 🌱 **农作物与堆肥规划工作台**：涵盖 17 种作物与 68 种焕彩果王（含 17 种稀有材质）的九宫格颜色诱变速查与保底计数、肥料桶隐藏 N-P-K 零溢出凑档计算器、格连菜市 12:00 / 20:00 行情与串门出货收益试算，以及 153 种果实图鉴与 1–12 级升级路线追踪。
+- 🌸 **花朵杂交工作台**：覆盖常驻、星海与赛季全花系，提供多代配方反查、空间 + 数量双约束排阵求解器（支持地形涂抹、防串色与次日产出期望分布估算）及本地收集进度追踪。
+- 🍳 **料理食谱工作台**：收录全量 165 道料理（简单菜 / 招牌菜 / 宴客菜 / 自由烹饪 / 秘制菜 / 奇迹盛宴 / 神秘料理），支持按分类、厨具、品质、恢复力气、基础售价与 Buff 触发概率多维速查、宽屏双栏手头食材反查与本地图鉴收集追踪。
+- ⏱️ **状态看板与多主题**：提供中英双语界面、06:00 日切与格连菜市刷价倒计时、浅色/深色模式与 8 套内置配色主题，以及定时执行与运行结果推送。
+
+![MaaPetit 主界面：日常任务、快捷工作台、常驻辅助与运行日志](docs/images/overview-light.png)
+
+<details>
+<summary>🎣 看看自动钓鱼与常驻辅助</summary>
+
+![海岸巡逻自动钓鱼：鱼影目标策略、自动吃食物与渔获统计](docs/images/fishing-coastal.png)
+
+![常驻辅助：9 项探索与生活辅助开关，支持快捷键一键启停](docs/images/resident-assist.png)
+
+</details>
+
+<details>
+<summary>🌱 看看农作物与堆肥规划工作台</summary>
+
+![农作物工作台：17 种作物与 68 种焕彩果王九宫格诱变速查与保底计数](docs/images/crop-workbench.png)
+
+![肥料桶 N-P-K 计算器：隐藏配比与零溢出凑档方案一键填入](docs/images/crop-fertilizer.png)
+
+</details>
+
+<details>
+<summary>🌸 看看花朵杂交工作台</summary>
+
+![花朵杂交工作台：空间与数量双约束排阵计算器](docs/images/flower-workbench.png)
+
+</details>
+
+<details>
+<summary>🍳 看看料理食谱工作台（全量 165 道）</summary>
+
+![料理食谱工作台：全 165 道料理分类计数、Buff 触发概率与碎钱售价速查](docs/images/cooking-workbench.png)
+
+![手头食材反查：宽屏双栏勾选食材，右侧实时展示立即可做与差 1 种食材料理](docs/images/cooking-pantry.png)
+
+</details>
+
+<details>
+<summary>🌙 看看深色主题与多套配色</summary>
+
+![深色主题主界面](docs/images/overview-dark.png)
+
+![外观设置：多语言、昼夜主题与 8 套内置强调色](docs/images/settings-appearance.png)
+
+</details>
+
+## 使用说明
+
+完整配置步骤、各任务说明、三大工作台用法与常见问题排查统一收录在[用户手册](docs/manual.md)，欢迎按需查阅：
+
+[快速开始](docs/manual.md#快速开始) · [主界面怎么用](docs/manual.md#主界面怎么用) · [日常领奖与福利](docs/manual.md#日常领奖与福利) · [自动钓鱼](docs/manual.md#自动钓鱼) · [常驻辅助](docs/manual.md#常驻辅助) · [内置规划工作台](docs/manual.md#内置规划工作台) · [常见问题](docs/manual.md#常见问题)
 
 ## 参与开发
 
-欢迎提交代码、分享实机截图与使用反馈。开发环境与打包流程见 [构建指南](BUILDING.md)。
+欢迎提交代码、分享实机截图与使用反馈。开发环境与打包流程见[构建指南](BUILDING.md)，模块架构与目录说明见[架构文档](docs/architecture.md)。
 
 ## 交流与反馈
 
@@ -62,6 +113,12 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 - [Mirror酱](https://mirrorchyan.com/zh/projects?rid=MaaPetit&source=maapetit_readme)：高速下载与更新分发。
 - [XXB](https://github.com/mywen35-beep/XXB)：钓鱼咬钩图标与红线张力检测思路参考。
 - [MaaCommonAssets](https://github.com/MaaXYZ/MaaCommonAssets) / [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)：OCR 模型。
+
+感谢参与开发、反馈问题和分享实机样本的朋友！
+
+<a href="https://github.com/architect9331/MaaPetit/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=architect9331/MaaPetit" alt="Contributors" />
+</a>
 
 ## Star History
 
