@@ -688,24 +688,29 @@ class CoastalFishingAction(CustomAction):
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
-                    runtime.sleep(0.18)
+                    runtime.sleep(0.22)
                     rechk = runtime.capture()
                     if (
                         not runtime.stopped
                         and detector.detect(rechk) is None
                         and not fishing_vision.is_tool_visible(rechk)
                     ):
-                        if retract_attempts < 2:
-                            retract_attempts += 1
-                            runtime.log("检测到鱼线仍处于抛出状态，先自动收竿再继续巡逻。", detail=True)
-                            adapter.click_mouse(0, seconds=0.08)
-                            runtime.sleep(0.85)
-                            prev_motion_frame = None
-                            stall_ticks = 0
-                            fish_confirm_streak = 0
-                            continue
-                        runtime.sleep(0.35)
+                        retract_attempts += 1
+                        runtime.log("检测到鱼线仍处于抛出状态，先自动收竿再继续巡逻。", detail=True)
+                        retracted = retract_cast_and_wait(
+                            runtime, adapter, fishing_vision, timeout_s=2.6, retries=1
+                        )
+                        if retracted:
+                            retract_attempts = 0
+                        elif retract_attempts >= 2:
+                            # If clicking still didn't restore the Tab badge (e.g. cast animation
+                            # just landed or UI momentarily hid Tab), pause briefly then allow retry
+                            # instead of deadlocking forever.
+                            runtime.sleep(1.2)
+                            retract_attempts = 0
                         prev_motion_frame = None
+                        stall_ticks = 0
+                        fish_confirm_streak = 0
                         continue
                 else:
                     retract_attempts = 0

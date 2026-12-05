@@ -839,6 +839,71 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         ns_fishes = cv_mod.detect_fish_shadows(night_star, ocean_mask=oc_ns)
         self.assertTrue(any(abs(f.cx - 960) <= 20 and abs(f.cy - 360) <= 20 for f in ns_fishes))
 
+    def test_strict_cancel_off_water_waits_for_flight_and_retracts_cleanly(self) -> None:
+        fake_clock = [100.0]
+
+        def _sleep(sec: float) -> None:
+            fake_clock[0] += sec
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=_sleep,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        clicks: list[float] = []
+        adapter = SimpleNamespace(
+            release=lambda: None,
+            check=lambda: None,
+            click_mouse=lambda btn, seconds=0.08: clicks.append(fake_clock[0]),
+        )
+        # Simulate accidental empty cast: tool stays hidden during 1.05s flight + 1st poll after
+        # retract click, then returns visible after retract animation finishes.
+        vis_checks = {"n": 0}
+
+        def _is_tool_vis(_frame) -> bool:
+            vis_checks["n"] += 1
+            return bool(clicks) and vis_checks["n"] >= len(clicks) + 8
+
+        fvision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=_is_tool_vis)
+        far_fish = _fish(1020, 380, dist=400, source="night_rim")
+        # Reticle stays clamped on water (never reaches "red" during cancel drag).
+        coastal = SimpleNamespace(
+            detect_cast_reticle=lambda _f, **kw: CastReticle("miss", 860, 380, 0.9, 0.4, 8, 50)
+        )
+        release_t = [0.0]
+
+        def _set_hold(_adapter, down: bool, **_kw) -> bool:
+            if not down:
+                release_t[0] = fake_clock[0]
+            return True
+
+        with (
+            patch("navigation.controller.relative_camera", return_value=True),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", side_effect=_set_hold),
+            patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[far_fish]),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                mode="strict",
+                initial_target=far_fish,
+                ocean_side="right",
+            )
+
+        self.assertEqual(res.status, "cancelled")
+        self.assertEqual(res.cancel_reason, "out_of_range")
+        # Must wait >= 1.0s after LMB release before clicking retract (never mid-air at 0.45s),
+        # and only click once since polling waits for the retract animation to complete.
+        self.assertEqual(len(clicks), 1)
+        self.assertGreaterEqual(clicks[0] - release_t[0], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

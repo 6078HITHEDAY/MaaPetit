@@ -2158,7 +2158,7 @@ def aim_and_cast_reticle(
       castable water watching for solid `hit` on every frame. If no fish is in range after the
       sweep, returns off dry land (`red`) onto valid water before releasing as a safe fallback.
     """
-    from fishing_vision import CENTER_TOAST_ROI, NO_STAMINA_KEYWORDS, set_left_hold
+    from fishing_vision import CENTER_TOAST_ROI, NO_STAMINA_KEYWORDS, retract_cast_and_wait, set_left_hold
     from navigation.controller import relative_camera
     from task_control import task_time
 
@@ -2499,15 +2499,25 @@ def aim_and_cast_reticle(
         if runtime.stopped:
             return AimResult("stopped", last_frame, drop_xy)
 
+        cancelled_on_red = False
         if not hit_cast:
             if strict:
                 # Drag reticle onto dry land (`red`) before release so unreachable casts cancel cleanly.
+                # Pull both shoreward and back toward the player's feet so curved beaches & angled
+                # views reach dry land reliably within max cast radius.
                 if cancel_direction == "down":
-                    cancel_dx, cancel_dy = 0, 240
+                    cancel_steps = [(0, 240)] * 5
                 else:
                     land_dir = 1 if ocean_side == "left" else -1
-                    cancel_dx, cancel_dy = land_dir * 520, 0
-                for _ in range(4):
+                    cancel_steps = [
+                        (land_dir * 550, 140),
+                        (land_dir * 550, 140),
+                        (land_dir * 550, 180),
+                        (land_dir * 500, 220),
+                        (land_dir * 420, 240),
+                        (0, 260),
+                    ]
+                for cancel_dx, cancel_dy in cancel_steps:
                     if runtime.stopped:
                         return AimResult("stopped", last_frame, drop_xy)
                     relative_camera(runtime.controller, cancel_dx, cancel_dy)
@@ -2516,6 +2526,7 @@ def aim_and_cast_reticle(
                     last_frame = chk
                     r_chk = coastal.detect_cast_reticle(chk)
                     if r_chk is not None and r_chk.state == "red":
+                        cancelled_on_red = True
                         break
             else:
                 # Stationary fallback: if sweep ended on dry land (`red`), nudge back onto water before release.
@@ -2551,12 +2562,22 @@ def aim_and_cast_reticle(
         return AimResult("stopped", last_frame, drop_xy)
 
     if not hit_cast and strict:
-        # If abort happened on a wide coral flat (no dry land), retract immediately if line cast.
-        runtime.sleep(0.45)
-        chk = runtime.capture()
-        if fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(chk):
-            adapter.click_mouse(0, seconds=0.08)
-            runtime.sleep(0.75)
+        # Wait for cancel settle (short when released on red land; ~1.05s when released over
+        # water so any accidental cast bobber finishes flying and can accept a retract click).
+        settle_wait = 0.55 if cancelled_on_red else 1.05
+        settle_deadline = task_time.monotonic() + settle_wait
+        chk = last_frame
+        tab_restored = not fishing_vision.tool_tab_ready
+        while task_time.monotonic() < settle_deadline and not runtime.stopped:
+            runtime.sleep(0.15)
+            chk = runtime.capture()
+            if fishing_vision.tool_tab_ready and fishing_vision.is_tool_visible(chk):
+                tab_restored = True
+                break
+        if runtime.stopped:
+            return AimResult("stopped", chk, drop_xy)
+        if not tab_restored and fishing_vision.tool_tab_ready:
+            retract_cast_and_wait(runtime, adapter, fishing_vision, timeout_s=2.6, retries=2)
             chk = runtime.capture()
         return AimResult(
             "cancelled",
