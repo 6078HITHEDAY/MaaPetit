@@ -158,7 +158,7 @@ class AimResult:
     status: str  # "hit_cast" | "fallback_cast" | "cancelled" | "stamina" | "stopped"
     frame: object
     drop_xy: tuple[int, int] | None = None
-    cancel_reason: str | None = None  # "on_target_miss" | "out_of_range" | "no_reticle" | "timeout"
+    cancel_reason: str | None = None  # "on_target_miss" | "out_of_range" | "no_reticle" | "other_player_cast" | "timeout"
     target_source: str | None = None
     rejected_sources: tuple[str, ...] = ()
     aim_frame: object = None
@@ -755,7 +755,11 @@ def _segment_open_ocean_static(
         dusk_ocean = np.zeros_like(dusk_core)
         for lbl in range(1, num_d):
             if st_d[lbl, cv2.CC_STAT_AREA] >= 12000:
-                dusk_ocean[lbl_d == lbl] = 255
+                cm = lbl_d == lbl
+                # True sunset/dusk water stays distinctly cooler than neutral night sand
+                # (median B - G >= 7.5 vs ~6.0 on dark moonlit sand beaches).
+                if float(np.median((b - g)[cm])) >= 7.5:
+                    dusk_ocean[cm] = 255
         if int(np.count_nonzero(dusk_ocean)) >= max(20000, strict_area * 2):
             dusk_ocean = cv2.morphologyEx(
                 dusk_ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
@@ -798,7 +802,9 @@ def _segment_open_ocean_static(
         for lbl in range(1, num_bd):
             x, y, bw, bh, area = st_bd[lbl]
             if area >= 20000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
-                bright_dusk_ocean[lbl_bd == lbl] = 255
+                cm = lbl_bd == lbl
+                if float(np.median((b - g)[cm])) >= 7.5:
+                    bright_dusk_ocean[cm] = 255
         if int(np.count_nonzero(bright_dusk_ocean)) >= max(25000, strict_area * 2):
             bright_dusk_ocean = cv2.morphologyEx(
                 bright_dusk_ocean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
@@ -1285,14 +1291,22 @@ def detect_fish_shadows(
     # Compute unclipped dark silhouettes across the entire ocean (without shore-distance
     # cropping) so shadows cast from curbs, lampposts, planters, piers, or boulders remain
     # visibly attached to the water boundary instead of getting severed into fake "fish".
-    unclipped_dark = ocean_px & ((v_drop >= 12.0) | (g_drop >= 12.0))
+    # Use a 16-unit drop threshold and query the candidate's own pixels (`sub_raw`) so gentle
+    # reef drop-off brightness gradients near glowing surf don't falsely merge offshore fish.
+    unclipped_dark = ocean_px & ((v_drop >= 16.0) | (g_drop >= 16.0))
     _, dark_labels, _, _ = cv2.connectedComponentsWithStats(unclipped_dark.astype(np.uint8))
     shore_edge_mask = dist_from_shore <= 3.0
     shore_touch_cache: dict[int, bool] = {}
 
-    def _is_shore_attached_shadow(bx: int, by: int, bbw: int, bbh: int) -> bool:
+    def _is_shore_attached_shadow(
+        bx: int,
+        by: int,
+        bbw: int,
+        bbh: int,
+        raw_mask: np.ndarray | None = None,
+    ) -> bool:
         patch = dark_labels[by : by + bbh, bx : bx + bbw]
-        nonzero = patch[patch > 0]
+        nonzero = patch[raw_mask & (patch > 0)] if raw_mask is not None else patch[patch > 0]
         if nonzero.size == 0:
             return False
         u_lbls, counts = np.unique(nonzero, return_counts=True)
@@ -1318,7 +1332,7 @@ def detect_fish_shadows(
         raw_px = int(np.sum(sub_raw))
         if raw_px < 75 or raw_px > 4500:
             continue
-        if _is_shore_attached_shadow(int(x), int(y), int(bw), int(bh)):
+        if _is_shore_attached_shadow(int(x), int(y), int(bw), int(bh), sub_raw):
             continue
         ys, xs = np.nonzero(sub_raw)
         cx = x + float(np.mean(xs))
@@ -1330,7 +1344,10 @@ def detect_fish_shadows(
             continue
         # A dark aquatic silhouette cannot sit inside a glowing surf/shallow pocket far
         # brighter than the open ocean itself.
-        if float(np.median(vv[y + ys, x + xs])) > ocean_v_med + 25.0:
+        body_v_vals = vv[y + ys, x + xs]
+        body_g_vals = g[y + ys, x + xs]
+        body_v_med = float(np.median(body_v_vals))
+        if body_v_med > ocean_v_med + 25.0:
             continue
         shore_d = float(dist_from_shore[int(round(cy)), int(round(cx))])
         if shore_d < 18.0 and med_dh < 4.2:
@@ -1338,7 +1355,24 @@ def detect_fish_shadows(
         pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
         rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
         rys = np.clip(np.round(cy + pad_r * ring_sin).astype(int), 0, h - 1)
-        if float(np.mean(ocean[rys, rxs] > 0)) < 0.50:
+        oc_ring = ocean[rys, rxs] > 0
+        if float(np.mean(oc_ring)) < 0.50:
+            continue
+        # True 2D dark-island check against the 360-deg surrounding ocean ring: rejects
+        # 1D bright-shallow-to-dark-deep reef drop-off steps and diffuse dark wave troughs
+        # where the seaward side of the ring is just as dark or bluer than the candidate.
+        ring_v_p25 = float(np.percentile(vv[rys[oc_ring], rxs[oc_ring]], 25))
+        ring_g_p25 = float(np.percentile(g[rys[oc_ring], rxs[oc_ring]], 25))
+        ring_h_p75 = float(np.percentile(hh[rys[oc_ring], rxs[oc_ring]], 75))
+        body_v_dark = float(np.percentile(body_v_vals, 15))
+        body_g_dark = float(np.percentile(body_g_vals, 15))
+        body_h_med = float(np.median(hh[y + ys, x + xs]))
+        if (
+            (ring_v_p25 - body_v_med) < 3.5 * s_pri
+            or (ring_v_p25 - body_v_dark) < 7.5 * s_pri
+            or (ring_g_p25 - body_g_dark) < 6.0 * s_pri
+            or (body_h_med - ring_h_p75) < -0.5
+        ):
             continue
         dist = float(np.hypot(cx - px0, cy - py0))
         candidates.append(
@@ -1392,7 +1426,7 @@ def detect_fish_shadows(
             raw_px = int(np.sum(sub_raw))
             if raw_px < 95 or raw_px > 5000:
                 continue
-            if _is_shore_attached_shadow(int(x), int(y), int(bw), int(bh)):
+            if _is_shore_attached_shadow(int(x), int(y), int(bw), int(bh), sub_raw):
                 continue
             ys, xs = np.nonzero(sub_raw)
             cx = x + float(np.mean(xs))
@@ -1564,9 +1598,9 @@ def detect_fish_shadows(
         )
         dusk_dark_px = (
             search_dusk
-            & (ocean_r_med >= 0.90)
+            & (ocean_r_med >= 0.68)
             & (v_drop >= 10.0 * s_dusk)
-            & (br_boost >= 10.0 * s_dusk)
+            & ((br_boost >= 10.0 * s_dusk) | (v_drop >= 16.0 * s_dusk))
             & (vv >= 30.0)
             & (vv <= 95.0)
             & ((r - b) <= 18.0)
@@ -1599,6 +1633,7 @@ def detect_fish_shadows(
                 if not (
                     (peak_s >= 24.0 * s_dusk and peak_br >= 10.0 * s_dusk)
                     or (ocean_r_med >= 0.90 and peak_br >= 14.0 * s_dusk and peak_dv >= 12.0 * s_dusk)
+                    or (ocean_r_med >= 0.68 and peak_dv >= 18.0 * s_dusk)
                 ):
                     continue
                 pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
@@ -1619,7 +1654,11 @@ def detect_fish_shadows(
                     and (body_br - ring_br_p75) >= 10.0 * s_dusk
                     and (ring_v_p25 - body_v) >= 8.0 * s_dusk
                 )
-                if not (ok_cool or ok_plum):
+                ok_slate_dark = ocean_r_med >= 0.68 and (
+                    ((ring_v_p25 - body_v) >= 15.0 * s_dusk and (body_br - ring_br_p75) >= 2.0)
+                    or (ring_v_p25 - body_v) >= 20.0 * s_dusk
+                )
+                if not (ok_cool or ok_plum or ok_slate_dark):
                     continue
                 if any(float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0 for existing in candidates):
                     continue
@@ -1717,10 +1756,24 @@ def detect_fish_shadows(
                     continue
                 if (raw_px / max(float(bw * bh), 1.0)) < 0.06 and grad_p90 < 56.0:
                     continue
-                if float(np.median(h_shift_rim[y + ys, x + xs])) > 1.0:
+                # Underwater fish Fresnel rims shift cyan/neutral (H - bg_H <= +0.05), whereas
+                # moonlight-lit surface wave lace & swells reflect indigo sky (H - bg_H >= +0.07).
+                if float(np.median(h_shift_rim[y + ys, x + xs])) > 0.05:
                     continue
                 if float(np.median(ss[y + ys, x + xs])) < 105.0:
                     continue
+                # Reject smooth diffuse swells on brighter moonlit night water (ocean_v_med >= 70)
+                # that lack the crisp high-pass rim contrast of an underwater fish silhouette.
+                if ocean_v_med >= 70.0:
+                    sub_vg_box = v_grad[y : y + bh, x : x + bw]
+                    if float(np.percentile(sub_vg_box, 95)) < 35.0 * s_rim:
+                        continue
+                    py0_b, py1_b = max(0, y - 8), min(h, y + bh + 8)
+                    px0_b, px1_b = max(0, x - 8), min(w, x + bw + 8)
+                    v_blur = cv2.GaussianBlur(vv[py0_b:py1_b, px0_b:px1_b], (0, 0), 3.0)
+                    v_hp = vv[y : y + bh, x : x + bw] - v_blur[y - py0_b : y - py0_b + bh, x - px0_b : x - px0_b + bw]
+                    if float(np.percentile(v_hp, 98)) < 7.0 * s_rim:
+                        continue
                 pad_r = max(28, int(max(bw, bh) * 0.55) + 14)
                 rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
                 rys = np.clip(np.round(cy + pad_r * ring_sin).astype(int), 0, h - 1)
@@ -2209,6 +2262,7 @@ def aim_and_cast_reticle(
     fish_detector=None,
     cancel_direction: str | None = None,
     tracker: CoastalAdaptiveTracker | None = None,
+    abort_check=None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -2266,6 +2320,8 @@ def aim_and_cast_reticle(
     sweep_step = 0
     sweeping = False
     hit_cast = False
+    abort_triggered = False
+    last_ret: CastReticle | None = None
     first_live_snap = fish_detector is not None
     last_frame = runtime.capture()
 
@@ -2299,6 +2355,13 @@ def aim_and_cast_reticle(
                 else:
                     hint_xy = (prev_ret.cx, prev_ret.cy)
             ret = _detect_reticle(frame, hint_xy)
+            last_ret = ret
+            if abort_check is not None:
+                abort_reason = abort_check(frame, ret)
+                if abort_reason:
+                    cancel_reason = str(abort_reason)
+                    abort_triggered = True
+                    break
             if ret is None:
                 missing_ret_streak += 1
                 # Only run OCR for zero-stamina toast when reticle failed to appear
@@ -2653,16 +2716,19 @@ def aim_and_cast_reticle(
 
         cancelled_on_red = False
         if not hit_cast:
-            if strict:
+            if strict or abort_triggered:
                 if cancel_reason is None:
                     runtime.log(
                         f"闭环瞄准超时未触发实线命中（最佳 cov={best_ring_diag[0]:.2f}, tr={best_ring_diag[1]}, ib={best_ring_diag[2]}），取消本次抛竿。",
                         detail=True,
                     )
+                if abort_triggered and last_ret is not None and last_ret.state == "red":
+                    cancelled_on_red = True
+                    cancel_steps: list[tuple[int, int]] = []
                 # Drag reticle onto dry land (`red`) before release so unreachable casts cancel cleanly.
                 # Pull both shoreward and back toward the player's feet so curved beaches & angled
                 # views reach dry land reliably within max cast radius.
-                if cancel_direction == "down":
+                elif cancel_direction == "down":
                     cancel_steps = [(0, 240)] * 5
                 else:
                     land_dir = 1 if ocean_side == "left" else -1
@@ -2682,7 +2748,12 @@ def aim_and_cast_reticle(
                     chk = runtime.capture()
                     last_frame = chk
                     r_chk = coastal.detect_cast_reticle(chk)
-                    if r_chk is not None and r_chk.state == "hit" and quality_policy != "gold_only":
+                    if (
+                        not abort_triggered
+                        and r_chk is not None
+                        and r_chk.state == "hit"
+                        and quality_policy != "gold_only"
+                    ):
                         drop_xy = (r_chk.cx, r_chk.cy)
                         hit_ring_diag = (r_chk.coverage, r_chk.transitions, r_chk.inner_bright)
                         last_aim_frame = chk
@@ -2728,7 +2799,7 @@ def aim_and_cast_reticle(
     if runtime.stopped:
         return AimResult("stopped", last_frame, drop_xy)
 
-    if not hit_cast and strict:
+    if not hit_cast and (strict or abort_triggered):
         # Wait for cancel settle (short when released on red land; ~1.05s when released over
         # water so any accidental cast bobber finishes flying and can accept a retract click).
         settle_wait = 0.55 if cancelled_on_red else 1.05

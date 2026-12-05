@@ -1109,6 +1109,57 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         for ev in ("reticle_hit", "reticle_miss", "reticle_timeout"):
             self.assertIn(ev, cs_mod._VALID_EVENTS)
 
+    def test_night_reef_step_and_indigo_wave_lace_rejected_while_slate_sunset_fish_detected(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # 1. Night ocean with a 1D bright-shallow-to-dark-deep reef step and an indigo-shifted
+        #    surface wave crest: neither may trigger primary or night_rim, while a real 2D
+        #    dark fish silhouette and a real cyan-shifted night_rim fish MUST trigger.
+        night = np.zeros((720, 1280, 3), dtype=np.uint8)
+        night[:, :450] = (128, 108, 12)  # brighter shallow night shelf (left)
+        night[:, 450:] = (84, 58, 12)    # deeper darker night ocean (right)
+        oc_n = np.full((720, 1280), 255, dtype=np.uint8)
+        # Indigo-shifted surface wave lace (H > bg_H) at (900, 180) must be rejected by night_rim.
+        cv_mod.cv2.ellipse(night, (900, 180), (26, 12), 0, 0, 360, (112, 68, 22), 4)
+        # Real cyan-shifted night_rim fish (H <= bg_H) at (760, 360) must be detected.
+        cv_mod.cv2.ellipse(night, (760, 360), (26, 12), 0, 0, 360, (112, 82, 22), 4)
+        # Real 2D dark primary fish at (260, 320) in shallow night water must be detected.
+        cv_mod.cv2.ellipse(night, (260, 320), (24, 14), 0, 0, 360, (96, 56, 8), -1)
+
+        dets_n = cv_mod.detect_fish_shadows(night, ocean_mask=oc_n)
+        self.assertFalse(
+            any(420 <= f.cx <= 500 for f in dets_n),
+            f"1D reef drop-off step falsely detected as fish: {dets_n}",
+        )
+        self.assertFalse(
+            any(abs(f.cx - 900) <= 40 and abs(f.cy - 180) <= 35 for f in dets_n),
+            f"indigo surface wave lace falsely detected as night_rim fish: {dets_n}",
+        )
+        self.assertTrue(
+            any(f.source == "night_rim" and abs(f.cx - 760) <= 30 and abs(f.cy - 360) <= 30 for f in dets_n),
+            f"real cyan night_rim fish missed: {dets_n}",
+        )
+        self.assertTrue(
+            any(abs(f.cx - 260) <= 30 and abs(f.cy - 320) <= 30 for f in dets_n),
+            f"real 2D dark night fish missed: {dets_n}",
+        )
+
+        # 2. Dark moonlit beach sand (H ~ 114, S ~ 28, V ~ 77, B - G ~ 6) must NOT pass dusk_ocean.
+        dark_sand = np.full((720, 1280, 3), (77, 71, 63), dtype=np.uint8)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(dark_sand))), 0)
+
+        # 3. Slate-sunset ocean (R/B ~ 0.80, B - G ~ 9) MUST segment as ocean and detect a dark fish.
+        slate = np.full((720, 1280, 3), (96, 87, 77), dtype=np.uint8)
+        cv_mod.cv2.ellipse(slate, (640, 260), (22, 13), 0, 0, 360, (56, 49, 44), -1)
+        oc_s = cv_mod.segment_open_ocean(slate)
+        self.assertGreater(int(np.count_nonzero(oc_s)), 500000)
+        dets_s = cv_mod.detect_fish_shadows(slate, ocean_mask=oc_s)
+        self.assertTrue(
+            any(f.source == "dusk_chroma" and abs(f.cx - 640) <= 30 and abs(f.cy - 260) <= 30 for f in dets_s),
+            f"dark fish in slate-sunset ocean missed: {dets_s}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
