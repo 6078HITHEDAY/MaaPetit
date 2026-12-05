@@ -904,6 +904,39 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(len(clicks), 1)
         self.assertGreaterEqual(clicks[0] - release_t[0], 1.0)
 
+    def test_moonlit_teal_inland_grass_rejected_without_breaking_daytime_turquoise_ocean(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # 1. Moonlit night beach sand (cool purple-mauve, B > G) next to textured teal-blue
+        #    inland grass (H ~ 94, B-G ~ 14, high-frequency grass blade micro-texture):
+        #    must return 0 ocean both cold-start and with an active night-ocean EMA tracker.
+        rng = np.random.default_rng(7)
+        night_grass = np.zeros((720, 1280, 3), dtype=np.uint8)
+        night_grass[:, :600] = (158, 125, 130)  # cool purple-mauve night sand
+        blade_noise = rng.integers(-6, 7, size=(720, 680), dtype=np.int16)
+        night_grass[:, 600:, 0] = np.clip(124 + blade_noise, 0, 255).astype(np.uint8)
+        night_grass[:, 600:, 1] = np.clip(110 + blade_noise, 0, 255).astype(np.uint8)
+        night_grass[:, 600:, 2] = 20  # H=94, B-G=14, R/B=0.16, textured blades
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(night_grass))), 0)
+
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        night_ocean = np.zeros((720, 1280, 3), dtype=np.uint8)
+        night_ocean[:, :520] = (145, 115, 120)
+        night_ocean[:, 520:] = (88, 58, 16)  # deep navy night ocean (H=104, B-G=30)
+        for _ in range(4):
+            self.assertGreater(int(np.count_nonzero(cv_mod.segment_open_ocean(night_ocean, tracker=tracker))), 300000)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(night_grass, tracker=tracker))), 0)
+
+        # 2. Sunlit daytime turquoise ocean (same H ~ 94, B-G ~ 14, smooth water next to warm
+        #    golden beach sand R > B + 15) must remain fully segmented.
+        day_turq = np.zeros((720, 1280, 3), dtype=np.uint8)
+        day_turq[:, :600] = (80, 135, 175)  # warm sunlit golden sand (R > B + 15)
+        day_turq[:, 600:] = (138, 124, 24)  # smooth sunlit turquoise ocean (H=94, B-G=14)
+        oc_dt = cv_mod.segment_open_ocean(day_turq)
+        self.assertEqual(int(oc_dt[360, 960]), 255)
+        self.assertGreater(int(np.count_nonzero(oc_dt)), 400000)
+
 
 if __name__ == "__main__":
     unittest.main()

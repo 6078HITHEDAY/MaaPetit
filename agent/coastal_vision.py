@@ -616,6 +616,35 @@ def _segment_open_ocean_static(
                 if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
                     if float(np.mean(~not_surf[lbl_h == lbl])) < 0.25:
                         ocean[lbl_h == lbl] = 255
+
+        # Reject moonlit teal-blue inland grass (H ~ 94, B-G ~ 11..18, textured grass blades)
+        # under cool night ambient lighting (no sunlit warm sand or sunlit green grass in the
+        # surrounding scene), while keeping daytime sunlit turquoise ocean (H ~ 93..95, surrounded
+        # by warm golden sand/green grass) and genuine deep-blue night ocean (H >= 98, B-G >= 24).
+        num_c, lbl_c, st_c, _ = cv2.connectedComponentsWithStats(ocean)
+        suspicious: list[int] = []
+        for c_lbl in range(1, num_c):
+            if st_c[c_lbl, cv2.CC_STAT_AREA] < 8000:
+                continue
+            cm = lbl_c == c_lbl
+            if float(np.median(hh[cm])) < 98.0 and float(np.median(bg[cm])) < 20.0:
+                suspicious.append(c_lbl)
+        if suspicious:
+            hud_m = build_hud_mask(fh, fw)
+            non_oc = (ocean == 0) & (hud_m == 0)
+            non_oc_n = int(np.count_nonzero(non_oc))
+            if non_oc_n >= 120000:
+                day_land = non_oc & (
+                    ((r > b + 15.0) & (vv >= 70.0)) | ((g > b + 15.0) & (vv >= 70.0))
+                )
+                if (float(np.count_nonzero(day_land)) / float(non_oc_n)) < 0.25:
+                    lap_v = np.abs(cv2.Laplacian(vv, cv2.CV_32F, ksize=3))
+                    er_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+                    for c_lbl in suspicious:
+                        cm_u8 = (lbl_c == c_lbl).astype(np.uint8) * 255
+                        er = cv2.erode(cm_u8, er_k) > 0
+                        if int(np.count_nonzero(er)) >= 500 and float(np.median(lap_v[er])) >= 2.5:
+                            ocean[lbl_c == c_lbl] = 0
         return ocean
 
     # Clear/sunlit/night ocean has high blue purity (R/B <= 0.24, S >= 165). Under snow,
@@ -897,12 +926,18 @@ def _extract_ema_tracked_ocean(
     )
     num_e, lbl_e, st_e, _ = cv2.connectedComponentsWithStats(ema_core)
     ema_ocean = np.zeros_like(ema_core)
+    lap_vf: np.ndarray | None = None
     for lbl in range(1, num_e):
         x, y, bw, bh, area = st_e[lbl]
         if area >= 22000 and (x <= 4 or y <= 4 or x + bw >= fw - 4 or y + bh >= fh - 4):
             sub_mask = lbl_e == lbl
             if float(np.std(vf[sub_mask])) <= 24.0 and float(np.std(bg[sub_mask])) <= 18.0:
-                ema_ocean[sub_mask] = 255
+                # Reject high-frequency tufted night grass blades under tree/cliff shadows
+                # (median |Laplacian(V)| ~ 4.0 vs smooth calm twilight/night water <= 2.0).
+                if lap_vf is None:
+                    lap_vf = np.abs(cv2.Laplacian(vf, cv2.CV_32F, ksize=3))
+                if float(np.median(lap_vf[sub_mask])) <= 3.0:
+                    ema_ocean[sub_mask] = 255
 
     if int(np.count_nonzero(ema_ocean)) < min_area:
         return None
