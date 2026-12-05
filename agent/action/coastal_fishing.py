@@ -690,6 +690,10 @@ class CoastalFishingAction(CustomAction):
         gold_catches = 0
         eats = 0
         turnarounds = 0
+        aim_cancels = 0
+        cancel_reasons: Counter[str] = Counter()
+        escaped = 0
+        misses = 0
         harvest_counts: Counter[str] = Counter()
 
         walking = False
@@ -1000,6 +1004,8 @@ class CoastalFishingAction(CustomAction):
                                     stall_grace_until = task_time.monotonic() + 3.2
                                 continue
                             if aim_res.status == "cancelled":
+                                aim_cancels += 1
+                                cancel_reasons[str(aim_res.cancel_reason or "timeout")] += 1
                                 if verify_yaw:
                                     relative_camera(runtime.controller, -verify_yaw, 0)
                                     runtime.sleep(0.08)
@@ -1036,9 +1042,11 @@ class CoastalFishingAction(CustomAction):
                                 if best_fish.is_gold:
                                     gold_catches += 1
                             elif outcome == "escaped":
+                                escaped += 1
                                 # Fish swam away: brief cooldown so if it is still nearby we can re-aim quickly.
                                 skip_fish_until = task_time.monotonic() + 0.45
                             else:
+                                misses += 1
                                 skip_fish_until = task_time.monotonic() + 1.8
 
                             # Restore coastline yaw & top-down pitch after catch animation before resuming patrol.
@@ -1246,12 +1254,18 @@ class CoastalFishingAction(CustomAction):
             from telemetry import record_task_metrics
 
             record_task_metrics(
+                mode="coastal",
                 casts=casts,
                 catches=catches,
                 gold_catches=gold_catches,
                 eats=eats,
                 turnarounds=turnarounds,
                 target_quality=target_quality,
+                walk_s=round(walk_time, 1),
+                aim_cancels=aim_cancels,
+                cancel_reasons=dict(cancel_reasons),
+                escaped=escaped,
+                misses=misses,
             )
             adapter.release()
 

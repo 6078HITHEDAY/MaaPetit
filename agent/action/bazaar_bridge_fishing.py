@@ -943,6 +943,7 @@ class BazaarBridgeFishingAction(CustomAction):
         record_harvest: bool,
         avoid_competition: bool = True,
         harvest_counts: Counter[str],
+        stats: Counter[str] | None = None,
     ) -> tuple[str, int, int, int]:
         """Clear all reachable near-half canal fish at the current bridge corner spot."""
         catches_added = 0
@@ -1090,6 +1091,9 @@ class BazaarBridgeFishingAction(CustomAction):
                         f"{spot_label}瞄准期间检测到其他玩家已出竿，放弃抛竿并前往下一个点位。"
                     )
                     return ("avoided", catches_added, casts_added, eats_added)
+                if stats is not None:
+                    stats["aim_cancels"] += 1
+                    stats[f"cancel:{aim_res.cancel_reason or 'timeout'}"] += 1
                 sampler.submit(aim_res.frame, "bazaar_cast_escape")
                 skip_zones.append((target.cx, target.cy, task_time.monotonic() + 7.5))
                 consecutive_misses += 1
@@ -1120,8 +1124,15 @@ class BazaarBridgeFishingAction(CustomAction):
                 return ("stop", catches_added, casts_added, eats_added)
             if outcome == "caught":
                 catches_added += 1
+                if stats is not None and target.is_gold:
+                    stats["gold_catches"] += 1
                 consecutive_misses = 0
             else:
+                if stats is not None:
+                    if outcome == "escaped":
+                        stats["escaped"] += 1
+                    else:
+                        stats["misses"] += 1
                 if outcome in ("escaped", "miss"):
                     sampler.submit(runtime.capture(), "bazaar_cast_escape")
                 consecutive_misses += 1
@@ -1348,6 +1359,7 @@ class BazaarBridgeFishingAction(CustomAction):
         avoided_spots = 0
         pose_lost_failure = False
         harvest_counts: Counter[str] = Counter()
+        spot_stats: Counter[str] = Counter()
 
         try:
             if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
@@ -1429,6 +1441,7 @@ class BazaarBridgeFishingAction(CustomAction):
                         record_harvest=record_harvest,
                         avoid_competition=avoid_competition,
                         harvest_counts=harvest_counts,
+                        stats=spot_stats,
                     )
                     catches += c_add
                     casts += cast_add
@@ -1472,6 +1485,26 @@ class BazaarBridgeFishingAction(CustomAction):
                 crossings += 1
                 bank_idx += 1
         finally:
+            from telemetry import record_task_metrics
+
+            cancel_reasons = {
+                k[7:]: int(v) for k, v in spot_stats.items() if k.startswith("cancel:") and v > 0
+            }
+            record_task_metrics(
+                mode="bazaar_bridge",
+                casts=casts,
+                catches=catches,
+                gold_catches=int(spot_stats["gold_catches"]),
+                eats=eats,
+                crossings=crossings,
+                avoided_spots=avoided_spots,
+                avoid_competition=avoid_competition,
+                pose_lost=pose_lost_failure,
+                aim_cancels=int(spot_stats["aim_cancels"]),
+                cancel_reasons=cancel_reasons,
+                escaped=int(spot_stats["escaped"]),
+                misses=int(spot_stats["misses"]),
+            )
             adapter.release()
 
         eat_summary = f"，自动进食 {eats} 次" if eats > 0 else ""

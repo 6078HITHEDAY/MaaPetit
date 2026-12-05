@@ -109,6 +109,92 @@ class TestStructuredTelemetry(unittest.TestCase):
                 self.assertFalse(tm.emit_env_profile_once(quota_path=qpath))
             self.assertEqual(len(posted), 2)
 
+    def test_bazaar_spot_stats_records_cancels_and_gold_without_breaking_signature(self):
+        from collections import Counter
+        from types import SimpleNamespace
+        import numpy as np
+        import action.bazaar_bridge_fishing as bf_mod
+        import coastal_vision as cv_mod
+
+        action = bf_mod.BazaarBridgeFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+            find_text=lambda *a, **kw: None,
+            press_key=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(check=lambda: None, release=lambda: None)
+        coastal = SimpleNamespace(reticle_ready=True)
+        fvision = SimpleNamespace(tool_tab_ready=False, is_tool_visible=lambda _f: True)
+        detector = SimpleNamespace(detect=lambda _f: None)
+        food_v = SimpleNamespace(ready=False)
+        sampler = SimpleNamespace(
+            maybe_capture_lighting_shift=lambda _f: None,
+            submit=lambda *a, **kw: None,
+        )
+        fish1 = cv_mod.FishShadow(
+            cx=640.0,
+            cy=260.0,
+            area_px=600,
+            peak_contrast=24.0,
+            box=(620, 240, 40, 40),
+            dist_to_player=140.0,
+            is_gold=False,
+            source="primary",
+        )
+        fish2 = cv_mod.FishShadow(
+            cx=520.0,
+            cy=260.0,
+            area_px=600,
+            peak_contrast=24.0,
+            box=(500, 240, 40, 40),
+            dist_to_player=160.0,
+            is_gold=True,
+            source="gold",
+        )
+        aim_seq = iter([
+            cv_mod.AimResult("cancelled", frame, cancel_reason="no_reticle"),
+            cv_mod.AimResult("hit_cast", frame, drop_xy=(520, 260)),
+        ])
+        fish_calls = iter([[fish1], [fish2], []])
+        stats: Counter[str] = Counter()
+        with (
+            patch.object(bf_mod, "detect_bazaar_canal_fish", side_effect=lambda *a, **kw: next(fish_calls, [])),
+            patch.object(bf_mod, "aim_and_cast_reticle", side_effect=lambda *a, **kw: next(aim_seq)),
+            patch.object(action, "_finish_cast_and_reel", return_value=("caught", 0)),
+            patch.object(action, "_pitch_to_top_down", return_value=None),
+            patch.object(action, "_ensure_stamina", return_value=(True, 0, frame)),
+        ):
+            status, c_add, cast_add, eat_add = action._fish_current_spot(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                detector,
+                food_v,
+                sampler,
+                side="north",
+                spot_label="测试点位",
+                max_catches=10,
+                catches=0,
+                casts=0,
+                bite_timeout=10.0,
+                reel_timeout=10.0,
+                auto_eat=False,
+                record_harvest=False,
+                avoid_competition=False,
+                harvest_counts=Counter(),
+                stats=stats,
+            )
+        self.assertEqual((status, c_add, cast_add, eat_add), ("done", 1, 1, 0))
+        self.assertEqual(stats["aim_cancels"], 1)
+        self.assertEqual(stats["cancel:no_reticle"], 1)
+        self.assertEqual(stats["gold_catches"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

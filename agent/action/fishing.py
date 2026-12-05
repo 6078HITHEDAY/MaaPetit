@@ -156,6 +156,11 @@ class FishingAction(CustomAction):
         casts = 0
         catches = 0
         eats = 0
+        hit_casts = 0
+        fallback_casts = 0
+        cast_cancels = 0
+        bite_timeouts = 0
+        reel_failures = 0
         exhausted_recoveries = 0
         harvest_counts: Counter[str] = Counter()
         max_loop_guards = max_casts * 2 + 8
@@ -267,6 +272,10 @@ class FishingAction(CustomAction):
                             )
                             if adapt_note:
                                 runtime.log(adapt_note, detail=True)
+                        if aim_res.status == "hit_cast":
+                            hit_casts += 1
+                        elif aim_res.status == "fallback_cast":
+                            fallback_casts += 1
                         if aim_res.status == "stamina":
                             cont, ate_ok, exhausted_recoveries = self._try_fallback_eat(
                                 runtime,
@@ -335,6 +344,7 @@ class FishingAction(CustomAction):
                             runtime.log("当前位置离水面太远或无法抛竿，请靠近水边面向水面后再试。")
                             break
                         casts += 1
+                        cast_cancels += 1
                         runtime.log(f"第 {idx} 竿未确认进入钓鱼状态，重试抛竿。", detail=True)
                         runtime.sleep(0.6)
                         continue
@@ -400,12 +410,14 @@ class FishingAction(CustomAction):
                             eats += 1
                             runtime.log(f"检测到零体力空挥中断，已按 Z 补充食物（累计 {eats} 次）。", detail=True)
                         continue
+                    cast_cancels += 1
                     runtime.log(f"第 {idx} 竿状态回到主界面，准备下一竿。", detail=True)
                     runtime.sleep(0.5)
                     continue
 
                 if bite_hit is None and not early_dialogue:
                     exhausted_recoveries = 0
+                    bite_timeouts += 1
                     runtime.log(f"第 {idx} 竿等待 {bite_timeout:.0f}s 未检测到咬钩图标，收竿重抛。", detail=True)
                     runtime.diagnostic("fishing_bite_timeout", f"第 {idx} 竿等待咬钩超时")
                     retract_cast_and_wait(runtime, adapter, vision)
@@ -476,8 +488,10 @@ class FishingAction(CustomAction):
                     name_tag = f"（{caught_name}）" if caught_name else ""
                     runtime.log(f"第 {idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
                 elif reel_outcome == "focus_lost":
+                    reel_failures += 1
                     runtime.log(f"第 {idx} 竿收线期间游戏窗口不可捕获或已最小化，已安全松开左键。", detail=True)
                 else:
+                    reel_failures += 1
                     runtime.log(f"第 {idx} 竿收线超过 {reel_timeout:.0f}s，已安全松开左键。", detail=True)
                     runtime.diagnostic("fishing_reel_timeout", f"第 {idx} 竿收线超时（红线控线 {red_pauses} 次）")
 
@@ -486,11 +500,17 @@ class FishingAction(CustomAction):
             from telemetry import record_task_metrics
 
             record_task_metrics(
+                mode="spot",
                 casts=casts,
                 catches=catches,
                 eats=eats,
                 auto_aim=aim_enabled,
                 target_quality=target_quality,
+                hit_casts=hit_casts,
+                fallback_casts=fallback_casts,
+                cast_cancels=cast_cancels,
+                bite_timeouts=bite_timeouts,
+                reel_failures=reel_failures,
             )
             adapter.release()
 
