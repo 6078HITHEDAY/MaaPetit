@@ -965,7 +965,7 @@ export default {
     cookingWorkbench: '料理食谱工作台',
     cookingWorkbenchShort: '料理工作台',
     cookingWorkbenchMeta: '食谱 · 反查 · 图鉴',
-    cookingWorkbenchTooltip: '打开料理食谱工作台：全 104 道料理体力与 Buff 速查、手头食材反查与图鉴收集进度',
+    cookingWorkbenchTooltip: '打开料理食谱工作台：全 165 道料理体力与 Buff 速查、手头食材反查与图鉴收集进度',
   },
 
   // 常驻辅助
@@ -1399,6 +1399,7 @@ export default {
     goldShort: '金',
     staminaPerItem: '{{ratio}} 力气/材',
     staminaTbd: '体力待补充',
+    noFixedIngredients: '无固定食材（按触发条件获取）',
     staminaTooltip: '+{{stamina}} 力气',
     ownedTooltip: '已记录为已解锁食谱（点击取消）',
     markOwnedTooltip: '标记为已解锁食谱',

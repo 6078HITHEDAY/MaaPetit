@@ -20,6 +20,7 @@ import {
   CUISINE_RECIPES,
   DISH_CATEGORIES,
   DISH_QUALITIES,
+  LEGACY_RECIPE_ID_MAP,
   PANTRY_GROUPS,
   PANTRY_OPTIONS,
   QUICK_PANTRY_PRESETS,
@@ -63,9 +64,15 @@ function loadOwnedRecipes(): Set<string> {
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return new Set(
-        parsed.filter((v): v is string => typeof v === 'string' && VALID_RECIPE_IDS.has(v)),
-      );
+      const migrated: string[] = [];
+      for (const v of parsed) {
+        if (typeof v !== 'string') continue;
+        const resolved = LEGACY_RECIPE_ID_MAP[v] ?? v;
+        if (VALID_RECIPE_IDS.has(resolved)) {
+          migrated.push(resolved);
+        }
+      }
+      return new Set(migrated);
     }
   } catch {
     // 忽略本地存储读取异常，回退为空进度
@@ -122,8 +129,10 @@ function BuffBadge({ recipe }: { recipe: CuisineRecipe }) {
           'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
         recipe.buffFamily === 'till' &&
           'border-teal-500/35 bg-teal-500/12 text-teal-700 dark:text-teal-300',
-        recipe.buffFamily === 'random' &&
-          'border-accent/35 bg-accent/10 text-accent',
+        recipe.buffFamily === 'happy' &&
+          'border-pink-500/35 bg-pink-500/12 text-pink-700 dark:text-pink-300',
+        recipe.buffFamily === 'mystery' &&
+          'border-slate-500/35 bg-slate-500/12 text-slate-600 dark:text-slate-300',
       )}
     >
       <Sparkles className="h-3 w-3 shrink-0" />
@@ -140,20 +149,17 @@ function IngredientChip({
   missing?: boolean;
 }) {
   const { t } = useTranslation();
-  const isUnknown = slot.accepts.includes('unknown');
   return (
     <span
       className={clsx(
         'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium',
         missing
           ? 'border-warning/55 bg-warning/15 text-warning font-semibold'
-          : isUnknown
-            ? 'border-dashed border-border bg-bg-tertiary/50 text-text-muted'
-            : slot.quality === 'gold'
-              ? 'border-amber-500/40 bg-amber-500/10 text-text-primary'
-              : slot.quality === 'purple'
-                ? 'border-purple-500/35 bg-purple-500/10 text-text-primary'
-                : 'border-border/80 bg-bg-secondary text-text-primary',
+          : slot.quality === 'gold'
+            ? 'border-amber-500/40 bg-amber-500/10 text-text-primary'
+            : slot.quality === 'purple'
+              ? 'border-purple-500/35 bg-purple-500/10 text-text-primary'
+              : 'border-border/80 bg-bg-secondary text-text-primary',
       )}
     >
       <span>{getSlotLabel(slot)}</span>
@@ -264,12 +270,18 @@ function RecipeCard({
 
         {/* 食材行 */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {recipe.ingredients.map((slot, idx) => (
-            <div key={`${recipe.id}-slot-${idx}`} className="inline-flex items-center gap-1.5">
-              {idx > 0 && <span className="text-xs font-bold text-text-muted">+</span>}
-              <IngredientChip slot={slot} missing={missingSet.has(slot)} />
-            </div>
-          ))}
+          {recipe.ingredients.length > 0 ? (
+            recipe.ingredients.map((slot, idx) => (
+              <div key={`${recipe.id}-slot-${idx}`} className="inline-flex items-center gap-1.5">
+                {idx > 0 && <span className="text-xs font-bold text-text-muted">+</span>}
+                <IngredientChip slot={slot} missing={missingSet.has(slot)} />
+              </div>
+            ))
+          ) : (
+            <span className="inline-flex items-center rounded-lg border border-dashed border-border bg-bg-tertiary/50 px-2.5 py-1 text-xs text-text-muted">
+              {t('cookingWorkbench.noFixedIngredients')}
+            </span>
+          )}
         </div>
       </div>
 
@@ -895,7 +907,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                       >
                         {t('cookingWorkbench.allAppliances')}
                       </button>
-                      {COOKING_APPLIANCES.map((app) => (
+                      {COOKING_APPLIANCES.filter((app) => app.id !== 'any').map((app) => (
                         <button
                           key={app.id}
                           type="button"
@@ -1107,7 +1119,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                 </div>
 
                 {/* 按厨具汇总 */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 pt-1">
                   {applianceStats.map((stat) => (
                     <div
                       key={stat.id}
@@ -1253,9 +1265,11 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                                         stamina: recipe.stamina,
                                       })
                                     : t('cookingWorkbench.staminaTbd')
-                                } · ${recipe.ingredients.map((s) => getSlotLabel(s)).join(' + ')}${
-                                  displayNote ? ` (${displayNote})` : ''
-                                }`}
+                                } · ${
+                                  recipe.ingredients.length > 0
+                                    ? recipe.ingredients.map((s) => getSlotLabel(s)).join(' + ')
+                                    : t('cookingWorkbench.noFixedIngredients')
+                                }${displayNote ? ` (${displayNote})` : ''}`}
                                 className={clsx(
                                   'inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition-all',
                                   checked

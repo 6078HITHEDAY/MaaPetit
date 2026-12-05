@@ -77,6 +77,30 @@ class I18nIntegrityTests(unittest.TestCase):
         missing_buffs = sorted({r["buffLabel"] for r in recipes if r["buffLabel"] and f"'{r['buffLabel']}':" not in en_src})
         self.assertEqual(missing_buffs, [], f"Missing English buff labels: {missing_buffs}")
 
+        missing_slots = sorted({
+            slot["label"]
+            for r in recipes
+            for slot in r["ingredients"]
+            if f"'{slot['label']}':" not in en_src
+        })
+        self.assertEqual(missing_slots, [], f"Missing English slot labels: {missing_slots}")
+
+        missing_tags = sorted({
+            tag
+            for r in recipes
+            for tag in r["tags"]
+            if f"'{tag}':" not in en_src
+        })
+        self.assertEqual(missing_tags, [], f"Missing English tag labels: {missing_tags}")
+
+        ids = [r["id"] for r in recipes]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate recipe IDs found")
+        self.assertEqual(
+            [r["name"] for r in recipes if r["stamina"] is None],
+            [],
+            "All recipes should have confirmed stamina values",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -992,7 +992,7 @@ export default {
     cookingWorkbenchShort: 'Cooking',
     cookingWorkbenchMeta: 'Recipes · Pantry · Index',
     cookingWorkbenchTooltip:
-      'Open Cooking Recipe Workbench: all 104 dish stamina & buff lookups, pantry matcher & collection tracker',
+      'Open Cooking Recipe Workbench: all 165 dish stamina & buff lookups, pantry matcher & collection tracker',
   },
 
   // Resident Assist
@@ -1448,6 +1448,7 @@ export default {
     goldShort: 'G',
     staminaPerItem: '{{ratio}} stam/item',
     staminaTbd: 'Stamina TBD',
+    noFixedIngredients: 'No fixed ingredients (special trigger)',
     staminaTooltip: '+{{stamina}} Stamina',
     ownedTooltip: 'Marked as unlocked (click to unmark)',
     markOwnedTooltip: 'Mark recipe as unlocked',
