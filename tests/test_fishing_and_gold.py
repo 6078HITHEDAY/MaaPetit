@@ -1000,10 +1000,11 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         cv_mod.cv2.ellipse(night, (500, 348), (64, 40), 0, 0, 360, (112, 80, 24), 4)
         self.assertEqual(cv_mod.detect_fish_shadows(night, ocean_mask=oc, exclude_xy=(500.0, 348.0)), [])
 
-        # 2. Dim cyan-white solid ring at night must classify as "hit" while dashed stays "miss".
+        # 2. A dashed ring over a faint translucent circular glow halo (~125) on dark night water
+        #    must stay "miss" (never false "hit"), while a bright solid ring classifies as "hit".
         cv_vis = cv_mod.CoastalVision()
         solid_img = np.full((240, 240, 3), (78, 50, 14), dtype=np.uint8)
-        cv_mod.cv2.ellipse(solid_img, (120, 120), (58, 36), 0, 0, 360, (175, 155, 85), 3)
+        cv_mod.cv2.ellipse(solid_img, (120, 120), (58, 36), 0, 0, 360, (220, 210, 185), 3)
         cv_mod.cv2.circle(solid_img, (120, 112), 8, (220, 215, 200), -1)
         solid_ret = cv_vis._classify_bobber_ring(
             cv_mod.cv2.cvtColor(solid_img, cv_mod.cv2.COLOR_BGR2HSV), 0, 0, 0.85, 1.0, 120, 112
@@ -1012,9 +1013,11 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(solid_ret.state, "hit")
 
         dashed_img = np.full((240, 240, 3), (78, 50, 14), dtype=np.uint8)
+        # Faint translucent base halo connecting dashes (ring_map ~ 125 < 145) + bright dashes.
+        cv_mod.cv2.ellipse(dashed_img, (120, 120), (58, 36), 0, 0, 360, (160, 142, 95), 3)
         for k in range(10):
             a0 = int(k * 36)
-            cv_mod.cv2.ellipse(dashed_img, (120, 120), (58, 36), 0, a0, a0 + 16, (175, 155, 85), 3)
+            cv_mod.cv2.ellipse(dashed_img, (120, 120), (58, 36), 0, a0, a0 + 16, (220, 210, 185), 3)
         cv_mod.cv2.circle(dashed_img, (120, 112), 8, (220, 215, 200), -1)
         dashed_ret = cv_vis._classify_bobber_ring(
             cv_mod.cv2.cvtColor(dashed_img, cv_mod.cv2.COLOR_BGR2HSV), 0, 0, 0.85, 1.0, 120, 112

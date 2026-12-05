@@ -2004,7 +2004,7 @@ class CoastalVision:
         best_ring: dict[str, float | int] | None = None
         rx_lo = max(36, int(round(48.0 * scale)))
         rx_hi = min(92, int(round(72.0 * scale)))
-        dr_vec = np.array([-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0], dtype=np.float32)[:, None]
+        dr_vec = np.array([-2.0, -1.0, 0.0, 1.0, 2.0], dtype=np.float32)[:, None]
         cos_row = _ELLIPSE_COS[None, :]
         sin_row = _ELLIPSE_SIN[None, :]
         for rx in range(rx_lo, rx_hi, 2):
@@ -2019,21 +2019,16 @@ class CoastalVision:
                 )
                 vals = ring_map[y2, x2].max(axis=0)
                 yi = np.clip(np.round(ry_center_l + ry * 0.72 * _ELLIPSE_SIN).astype(np.intp), 0, rh - 1)
-                inner_vals = ring_map[yi, xi]
-                contrast = vals - inner_vals
+                contrast = vals - ring_map[yi, xi]
                 mean_c = float(np.mean(contrast))
-                # Adapt brightness floor to dark night water while staying at 145 in bright daytime,
-                # and bridge isolated 1-sample (5 deg) speckles on a continuous solid ring without
-                # bridging multi-sample dash gaps on a dashed miss ring.
-                val_floor = min(145.0, max(108.0, float(np.median(inner_vals)) + 44.0))
-                on = (contrast >= 32.0) & (vals >= val_floor)
-                on_smooth = on | (np.roll(on, 1) & np.roll(on, -1))
-                cov72 = float(np.mean(on_smooth))
-                ring_score = mean_c * (0.5 + 0.5 * cov72)
-                if best_ring is None or ring_score > best_ring["ring_score"]:
-                    tr = int(np.sum(on_smooth != np.roll(on_smooth, 1)))
+                if best_ring is None or mean_c > best_ring["mean_c"]:
+                    # Keep vals >= 145.0 without 1-sample gap bridging: a real dashed miss ring
+                    # sits over a faint translucent circular glow halo (~110..138) between dashes,
+                    # so lowering vals below 145 turns dashed rings into false cov=1.00 solid hits.
+                    on = (contrast >= 32.0) & (vals >= 145.0)
+                    cov72 = float(np.mean(on))
+                    tr = int(np.sum(on != np.roll(on, 1)))
                     best_ring = {
-                        "ring_score": ring_score,
                         "mean_c": mean_c,
                         "cov72": cov72,
                         "tr": tr,
@@ -2046,7 +2041,7 @@ class CoastalVision:
             tr = int(best_ring["tr"])
             cov = float(best_ring["cov72"])
             p50 = float(best_ring["p50"])
-            is_hit = (cov >= 0.78 and tr <= 10) or (tr <= 10 and ib >= 165 and p50 >= 60.0)
+            is_hit = (cov >= 0.82 and tr <= 10) or (tr <= 10 and ib >= 170 and p50 >= 65.0)
             self._last_bobber_scale = scale
             return CastReticle(
                 state="hit" if is_hit else "miss",
