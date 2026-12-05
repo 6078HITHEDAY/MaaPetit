@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronsUp,
   Clock,
+  CookingPot,
   Fish,
   Flower2,
   Hand,
@@ -59,6 +60,7 @@ const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistAutoCatch', icon: Shell },
   { key: 'AssistAutoBug', icon: Bug },
   { key: 'AssistRhythm', icon: Music },
+  { key: 'AssistCooking', icon: CookingPot },
 ];
 
 export function AccountStatusActions({ compact = false }: AccountStatusActionsProps) {
@@ -335,7 +337,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                 <div
                   ref={popoverRef}
                   style={{ top: compactPopoverPos.top, right: compactPopoverPos.right }}
-                  className="fixed z-[120] w-80 rounded-xl border border-border bg-bg-secondary p-3.5 shadow-lg space-y-2.5"
+                  className="fixed z-[120] w-80 max-h-[calc(100vh-80px)] overflow-y-auto rounded-xl border border-border bg-bg-secondary p-3.5 shadow-lg space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">

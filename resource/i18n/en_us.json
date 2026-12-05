@@ -225,5 +225,7 @@
   "option.AssistAutoBug.label": "Auto-Bug Catching",
   "option.AssistAutoBug.description": "Automatically left-clicks to catch when the yellow butterfly capture icon appears on screen.",
   "option.AssistRhythm.label": "Auto-Rhythm Challenge",
-  "option.AssistRhythm.description": "Visually recognizes host moves in the Galactic Bazaar Alai Stage Rhythm Challenge and replays A/W/D on beat with adaptive tempo and no audio dependency."
+  "option.AssistRhythm.description": "Visually recognizes host moves in the Galactic Bazaar Alai Stage Rhythm Challenge and replays A/W/D on beat with adaptive tempo and no audio dependency.",
+  "option.AssistCooking.label": "Cooking Assist",
+  "option.AssistCooking.description": "Automatically clicks Skip during cooking cutscenes and clicks to continue on the Item Obtained reward screen."
 }

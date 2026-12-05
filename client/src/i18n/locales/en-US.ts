@@ -1083,6 +1083,11 @@ export default {
         shortLabel: 'Rhythm',
         hint: 'Visually reads Alai Stage Rhythm Challenge moves and replays A/W/D on beat',
       },
+      AssistCooking: {
+        label: 'Cooking Assist',
+        shortLabel: 'Cooking',
+        hint: 'Auto-skips cooking cutscenes and dismisses Item Obtained screens',
+      },
     },
   },
 

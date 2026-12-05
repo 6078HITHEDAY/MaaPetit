@@ -1053,6 +1053,11 @@ export default {
         shortLabel: '节奏',
         hint: '阿莱舞台节奏挑战中纯视觉识别动作并按拍回放 A/W/D',
       },
+      AssistCooking: {
+        label: '辅助做菜',
+        shortLabel: '做菜',
+        hint: '做菜时自动跳过烹饪过场并点掉获得物品结算页',
+      },
     },
   },
 
