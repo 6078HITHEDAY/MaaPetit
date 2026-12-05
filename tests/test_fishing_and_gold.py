@@ -821,6 +821,24 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         oc_sp[:, 420:] = 255
         self.assertEqual(len(cv_mod.detect_fish_shadows(surf_pocket, ocean_mask=oc_sp)), 0)
 
+        # 5. Isolated floating starlight specks and bright fish rim highlights must not get
+        #    punched out of the ocean mask by glow_surf while real large surf bands stay excluded;
+        #    neutral-hue dark fish shadows in dark-navy night ocean must also be detected.
+        night_star = np.zeros((720, 1280, 3), dtype=np.uint8)
+        night_star[:, :420] = (62, 68, 92)  # wet sand
+        night_star[:, 420:] = (84, 54, 14)  # deep navy night ocean (V=84, G=54)
+        # Real glowing blue surf ribbon near shore (large continuous band -> must be excluded).
+        cv_mod.cv2.rectangle(night_star, (440, 120), (470, 620), (190, 115, 22), -1)
+        # Small floating starlight speck in open ocean (must NOT punch a hole).
+        cv_mod.cv2.circle(night_star, (820, 310), 4, (220, 175, 110), -1)
+        # Neutral-hue dark night fish (V=60, G=38 -> 29% darker, same H ~ 104).
+        cv_mod.cv2.ellipse(night_star, (960, 360), (34, 16), 0, 0, 360, (60, 38, 10), -1)
+        oc_ns = cv_mod.segment_open_ocean(night_star)
+        self.assertEqual(int(oc_ns[360, 455]), 0)  # real glowing surf ribbon excluded
+        self.assertEqual(int(oc_ns[310, 820]), 255)  # floating starlight speck stays ocean
+        ns_fishes = cv_mod.detect_fish_shadows(night_star, ocean_mask=oc_ns)
+        self.assertTrue(any(abs(f.cx - 960) <= 20 and abs(f.cy - 360) <= 20 for f in ns_fishes))
+
 
 if __name__ == "__main__":
     unittest.main()

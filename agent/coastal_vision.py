@@ -556,11 +556,26 @@ def _segment_open_ocean_static(
             glow_surf = np.zeros((fh, fw), dtype=bool)
 
         if int(np.count_nonzero(glow_surf)) >= 400:
-            surf_u8 = cv2.dilate(
+            # Strip tiny 2-6px floating fireflies/starlight dots and isolated bright-rim fish
+            # highlights before dilating real glowing surf ribbons (large continuous bands).
+            surf_clean = cv2.morphologyEx(
                 glow_surf.astype(np.uint8) * 255,
-                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)),
+                cv2.MORPH_OPEN,
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)),
             )
-            not_surf = surf_u8 == 0
+            n_sf, lbl_sf, st_sf, _ = cv2.connectedComponentsWithStats(surf_clean)
+            surf_bands = np.zeros_like(surf_clean)
+            for s_lbl in range(1, n_sf):
+                if st_sf[s_lbl, cv2.CC_STAT_AREA] >= 250:
+                    surf_bands[lbl_sf == s_lbl] = 255
+            if np.any(surf_bands):
+                surf_u8 = cv2.dilate(
+                    surf_bands,
+                    cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)),
+                )
+                not_surf = surf_u8 == 0
+            else:
+                not_surf = np.ones((fh, fw), dtype=bool)
         else:
             not_surf = np.ones((fh, fw), dtype=bool)
 
@@ -1254,7 +1269,7 @@ def detect_fish_shadows(
         peak_dg = float(np.percentile(g_drop[y + ys, x + xs], 90))
         peak_rel = float(np.percentile(g_rel_drop[y + ys, x + xs], 90))
         med_dh = float(np.median(h_shift[y + ys, x + xs]))
-        if peak_dg < 11.0 * dark_scale * s_pri or peak_rel < 0.22 * s_pri or med_dh < 3.2:
+        if peak_dg < 11.0 * dark_scale * s_pri or peak_rel < 0.22 * s_pri or med_dh < 3.0:
             continue
         # A dark aquatic silhouette cannot sit inside a glowing surf/shallow pocket far
         # brighter than the open ocean itself.
@@ -1294,9 +1309,9 @@ def detect_fish_shadows(
         search_day[max_y:, :] = False
     day_px = (
         search_day
-        & (v_drop >= 16.0 * s_day)
+        & (v_drop >= 16.0 * dark_scale * s_day)
         & (v_rel_drop >= 0.15 * s_day)
-        & (g_drop >= 13.0 * s_day)
+        & (g_drop >= 10.0 * dark_scale * s_day)
         & (g_rel_drop >= 0.14 * s_day)
         & (hh >= 85.0)
         & (hh <= 130.0)
@@ -1336,7 +1351,13 @@ def detect_fish_shadows(
             ring_g_p25 = float(np.percentile(g[rys, rxs], 25))
             dv25 = ring_v_p25 - body_v
             dg25 = ring_g_p25 - body_g
-            if dv25 < 22.0 * s_day or dg25 < 20.0 * s_day or (dv25 / max(ring_v_p25, 1.0)) < 0.19 * s_day:
+            min_dg25 = min(20.0 * dark_scale, max(8.0, 0.17 * ring_g_p25)) * s_day
+            if (
+                dv25 < 22.0 * dark_scale * s_day
+                or dg25 < min_dg25
+                or (dv25 / max(ring_v_p25, 1.0)) < 0.19 * s_day
+                or (dg25 / max(ring_g_p25, 1.0)) < 0.17 * s_day
+            ):
                 continue
             if any(float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0 for existing in candidates):
                 continue
@@ -1594,7 +1615,7 @@ def detect_fish_shadows(
         rim_px = cv2.morphologyEx(
             rim_px, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         )
-        if int(np.count_nonzero(rim_px)) >= 65:
+        if int(np.count_nonzero(rim_px)) >= 25:
             rim_grouped = cv2.dilate(
                 rim_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
             )
@@ -1607,7 +1628,7 @@ def detect_fish_shadows(
                     rm_labels[y : y + bh, x : x + bw] == lbl
                 )
                 raw_px = int(np.sum(sub_raw))
-                if raw_px < 65 or raw_px > 3800:
+                if raw_px < 25 or raw_px > 3800:
                     continue
                 ys, xs = np.nonzero(sub_raw)
                 span_x = float(xs.max() - xs.min() + 1)
@@ -1624,7 +1645,10 @@ def detect_fish_shadows(
                 if peak_dv < 10.0 * s_rim or peak_db < 10.0 * s_rim:
                     continue
                 # Keep gradient floor strictly above smooth wave swells (< 22) even when loosened.
-                if float(np.percentile(v_grad[y + ys, x + xs], 90)) < 26.0 * max(0.86, s_rim):
+                grad_p90 = float(np.percentile(v_grad[y + ys, x + xs], 90))
+                if grad_p90 < 26.0 * max(0.86, s_rim):
+                    continue
+                if raw_px < 45 and (peak_dv < 16.0 * s_rim or grad_p90 < 50.0):
                     continue
                 if float(np.median(h_shift_rim[y + ys, x + xs])) > 1.0:
                     continue
@@ -1638,10 +1662,9 @@ def detect_fish_shadows(
                     continue
                 ring_v = vv[rys[oc_ring_mask], rxs[oc_ring_mask]]
                 ring_v_p75 = float(np.percentile(ring_v, 75))
-                ring_v_p90 = float(np.percentile(ring_v, 90))
                 body_v_p90 = float(np.percentile(vv[y + ys, x + xs], 90))
                 body_v_p50 = float(np.percentile(vv[y + ys, x + xs], 50))
-                if ring_v_p90 > ocean_v_med + 20.0:
+                if ring_v_p75 > ocean_v_med + 16.0:
                     continue
                 if (body_v_p90 - ring_v_p75) < 8.5 * s_rim or (body_v_p50 - float(np.median(ring_v))) < 4.5 * s_rim:
                     continue
