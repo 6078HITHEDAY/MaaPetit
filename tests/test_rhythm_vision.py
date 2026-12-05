@@ -141,6 +141,73 @@ class TestRhythmNoteParsing(unittest.TestCase):
         notes = rv.parse_listen_notes(_make_samples(spec, t0=t0), t0, t0 + bar_dur)
         self.assertEqual([n.key for n in notes], ["W", "D", "A"])
 
+    def test_27fps_rapid_same_key_repeat_with_prior_trough(self) -> None:
+        # Reproduces Hard 8th-note (272ms) consecutive identical notes at ~27 FPS (37ms/frame),
+        # where the wind-up dip occurs at j-1 (before min_retrig_gap) and the motion spike lands
+        # on the snap frame j.
+        t0 = 60.0
+        bar_dur = 2.18
+        spec = [
+            (0.11, "IDLE", 0.88, 4.0, 0.25),
+            (0.50, "IDLE", 0.86, 4.5, 0.25),
+            # 1st W at +0.55s
+            (0.55, "W", 0.76, 18.0, 0.20),
+            (0.587, "W", 0.91, 17.5, 0.30),
+            (0.624, "W", 0.95, 6.8, 0.35),   # single settled frame at +74ms!
+            # Rapid wind-up dip at +111..+148ms (before min_retrig_gap = 152ms)
+            (0.661, "W", 0.84, 9.0, 0.24),
+            (0.698, "W", 0.74, 10.1, 0.16),  # dip trough at j-1!
+            # Snap frame at +185ms (score already jumped back up to 0.88!)
+            (0.735, "W", 0.88, 15.8, 0.28),
+            (0.772, "W", 0.94, 8.2, 0.34),
+            (0.809, "W", 0.93, 5.5, 0.33),
+            # Followed quickly by D at +1.09s
+            (1.09, "D", 0.82, 17.0, 0.25),
+            (1.127, "D", 0.94, 7.0, 0.34),
+        ]
+        notes = rv.parse_listen_notes(_make_samples(spec, t0=t0), t0, t0 + bar_dur)
+        self.assertEqual([n.key for n in notes], ["W", "W", "D"])
+        self.assertEqual([n.kind for n in notes], ["POSE", "RETRIG", "POSE"])
+
+    def test_27fps_rapid_same_key_repeat_straddling_dip(self) -> None:
+        # Even if 37ms sampling straddles the wind-up dip trough so score stays >=0.80,
+        # a sharp snap impulse (>=12.5, prominence >=4.8) holding strong without IDLE triggers.
+        t0 = 70.0
+        bar_dur = 2.18
+        spec = [
+            (0.11, "IDLE", 0.88, 4.0, 0.25),
+            (0.55, "A", 0.78, 19.0, 0.24),
+            (0.587, "A", 0.93, 15.0, 0.34),
+            (0.624, "A", 0.95, 6.2, 0.36),
+            (0.661, "A", 0.91, 7.0, 0.32),
+            # Trough fell between 0.698 and 0.735; 0.735 catches sharp snap impulse
+            (0.698, "A", 0.86, 9.0, 0.27),
+            (0.735, "A", 0.87, 13.8, 0.28),
+            (0.772, "A", 0.94, 7.5, 0.34),
+            (0.809, "A", 0.95, 5.2, 0.35),
+        ]
+        notes = rv.parse_listen_notes(_make_samples(spec, t0=t0), t0, t0 + bar_dur)
+        self.assertEqual([n.key for n in notes], ["A", "A"])
+        self.assertEqual([n.kind for n in notes], ["POSE", "RETRIG"])
+
+    def test_bar_start_carryover_pose_suppressed_without_clipping_early_note(self) -> None:
+        # Host still holding previous PLAY bar's beat-3.5 pose D through +0.19s must NOT emit
+        # a fake D@0.19, while a genuine beat-0.5 pose A@0.28s after returning to IDLE IS detected.
+        t0 = 80.0
+        bar_dur = 2.18
+        spec = [
+            (0.11, "D", 0.85, 6.5, 0.25),
+            (0.15, "D", 0.80, 7.2, 0.20),
+            (0.19, "D", 0.72, 10.5, 0.12),
+            (0.23, "IDLE", 0.78, 11.0, 0.16),
+            (0.28, "A", 0.79, 18.0, 0.22),
+            (0.32, "A", 0.93, 12.0, 0.33),
+            (0.36, "A", 0.96, 5.5, 0.36),
+        ]
+        notes = rv.parse_listen_notes(_make_samples(spec, t0=t0), t0, t0 + bar_dur)
+        self.assertEqual([n.key for n in notes], ["A"])
+        self.assertAlmostEqual(notes[0].offset, 0.28, delta=0.01)
+
 
 class TestRhythmSessionScheduler(unittest.TestCase):
     def test_initial_ts_and_fast_split_key_execution(self) -> None:
