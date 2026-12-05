@@ -8,6 +8,8 @@ always masked via `diagnostics.diagnostic_image(frame, full_frame=True)` before 
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes
 import datetime
 import json
 import os
@@ -132,6 +134,208 @@ def _scene_lighting_metrics(bgr: np.ndarray) -> tuple[str, float, float]:
     return (bucket, mean_v, warm_diff)
 
 
+def _scene_shore_palette(bgr: np.ndarray) -> dict | None:
+    """Summarize non-blue land/shore color distribution to separate biomes (e.g. 禾夏草滩 / 塔法暖岸 / 雪岛)."""
+    h, w = bgr.shape[:2]
+    y0, y1 = int(h * 0.14), int(h * 0.86)
+    x0, x1 = int(w * 0.08), int(w * 0.92)
+    roi = bgr[y0:y1:4, x0:x1:4]
+    if roi.size == 0:
+        return None
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    hh = hsv[:, :, 0]
+    ss = hsv[:, :, 1]
+    vv = hsv[:, :, 2]
+    b = roi[:, :, 0].astype(np.int16)
+    g = roi[:, :, 1].astype(np.int16)
+    r = roi[:, :, 2].astype(np.int16)
+    # Exclude deep cyan-blue ocean pixels so stats reflect dry shore / terrain / foliage.
+    is_ocean_like = (hh >= 92) & (hh <= 122) & (ss >= 130) & ((b - g) >= 12) & (b > r + 25)
+    land = (~is_ocean_like) & (vv >= 25)
+    n_land = int(np.count_nonzero(land))
+    if n_land < 120:
+        return None
+    green_r = float(np.count_nonzero(land & (hh >= 35) & (hh <= 92) & (ss >= 55) & (g >= r - 8))) / n_land
+    warm_r = float(
+        np.count_nonzero(land & ((hh <= 28) | (hh >= 160)) & (ss >= 35) & (r >= b + 8))
+    ) / n_land
+    snow_r = float(np.count_nonzero(land & (ss <= 45) & (vv >= 185))) / n_land
+    return {
+        "green_r": round(green_r, 3),
+        "warm_r": round(warm_r, 3),
+        "snow_r": round(snow_r, 3),
+        "med_h": int(round(float(np.median(hh[land])))),
+        "med_s": int(round(float(np.median(ss[land])))),
+        "med_v": int(round(float(np.median(vv[land])))),
+    }
+
+
+def _decode_preset_flag(raw_val: int) -> tuple[int, bool]:
+    """Decode miHoYo/Unity bit-30 auto-default flag (`0x40000000 | tier`)."""
+    val = int(raw_val)
+    if val >= 0x40000000:
+        return (val & 0xFFFF, True)
+    return (val, False)
+
+
+def _read_game_graphics_settings() -> dict | None:
+    """Read strictly non-PII PC graphics/resolution preferences from 《星布谷地》 registry."""
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+    except Exception:
+        return None
+
+    out: dict = {}
+    res_w: int | None = None
+    res_h: int | None = None
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\miHoYo\星布谷地") as key:
+            idx = 0
+            while True:
+                try:
+                    name, val, _ = winreg.EnumValue(key, idx)
+                    idx += 1
+                except OSError:
+                    break
+                if name.startswith("GeneralLocalData_62_"):
+                    raw = val.rstrip(b"\x00").decode("utf-8", "ignore") if isinstance(val, bytes) else str(val)
+                    try:
+                        obj = json.loads(raw)
+                        if isinstance(obj, dict) and isinstance(obj.get("defaultGradeEnum"), int):
+                            out["default_grade"] = int(obj["defaultGradeEnum"])
+                    except Exception:
+                        pass
+                elif name.startswith("GeneralLocalData_22_v1_h"):
+                    raw = val.rstrip(b"\x00").decode("utf-8", "ignore") if isinstance(val, bytes) else str(val)
+                    try:
+                        obj = json.loads(raw)
+                        items = obj.get("SaveDataItems") if isinstance(obj, dict) else None
+                        if isinstance(items, list):
+                            gfx_items: dict[str, int | float | bool] = {}
+                            for item in items:
+                                if not isinstance(item, dict):
+                                    continue
+                                ik = item.get("key")
+                                iv = item.get("value")
+                                if ik == 2 and isinstance(iv, int) and not isinstance(iv, bool):
+                                    tier, is_auto = _decode_preset_flag(iv)
+                                    out["preset"] = tier
+                                    out["preset_auto"] = is_auto
+                                elif isinstance(ik, int) and 20 <= ik <= 39 and isinstance(iv, (int, float, bool)):
+                                    if isinstance(iv, int) and not isinstance(iv, bool) and iv >= 0x40000000:
+                                        gfx_items[str(ik)] = iv & 0xFFFF
+                                    else:
+                                        gfx_items[str(ik)] = iv
+                            if gfx_items:
+                                out["items"] = gfx_items
+                    except Exception:
+                        pass
+                elif name.startswith("UnityGraphicsQuality_h") and isinstance(val, int):
+                    out["unity_q"] = int(val)
+                elif name.startswith("Screenmanager Resolution Width_h") and isinstance(val, int):
+                    res_w = int(val)
+                elif name.startswith("Screenmanager Resolution Height_h") and isinstance(val, int):
+                    res_h = int(val)
+                elif name.startswith("Screenmanager Fullscreen mode_h") and isinstance(val, int):
+                    out["fs"] = int(val)
+    except Exception:
+        return None
+
+    if res_w is not None and res_h is not None and res_w > 0 and res_h > 0:
+        out["res"] = [res_w, res_h]
+    return out or None
+
+
+def _is_windows_hdr_enabled() -> bool | None:
+    """Return True if any active Windows display has HDR (Advanced Color) enabled."""
+    if os.name != "nt":
+        return None
+    try:
+        wt = ctypes.wintypes
+        user32 = ctypes.windll.user32
+        qdc_only_active = 2
+        info_get_advanced_color = 9
+
+        class _Luid(ctypes.Structure):
+            _fields_ = [("LowPart", wt.DWORD), ("HighPart", wt.LONG)]
+
+        class _PathSource(ctypes.Structure):
+            _fields_ = [
+                ("adapterId", _Luid),
+                ("id", wt.UINT),
+                ("modeInfoIdx", wt.UINT),
+                ("statusFlags", wt.UINT),
+            ]
+
+        class _Rational(ctypes.Structure):
+            _fields_ = [("Numerator", wt.UINT), ("Denominator", wt.UINT)]
+
+        class _PathTarget(ctypes.Structure):
+            _fields_ = [
+                ("adapterId", _Luid),
+                ("id", wt.UINT),
+                ("modeInfoIdx", wt.UINT),
+                ("outputTechnology", wt.UINT),
+                ("rotation", wt.UINT),
+                ("scaling", wt.UINT),
+                ("refreshRate", _Rational),
+                ("scanLineOrdering", wt.UINT),
+                ("targetAvailable", wt.BOOL),
+                ("statusFlags", wt.UINT),
+            ]
+
+        class _PathInfo(ctypes.Structure):
+            _fields_ = [("sourceInfo", _PathSource), ("targetInfo", _PathTarget), ("flags", wt.UINT)]
+
+        class _ModeInfo(ctypes.Structure):
+            _fields_ = [("infoType", wt.UINT), ("id", wt.UINT), ("adapterId", _Luid), ("pad", ctypes.c_byte * 48)]
+
+        class _DeviceInfoHeader(ctypes.Structure):
+            _fields_ = [("type", wt.UINT), ("size", wt.UINT), ("adapterId", _Luid), ("id", wt.UINT)]
+
+        class _AdvancedColorInfo(ctypes.Structure):
+            _fields_ = [
+                ("header", _DeviceInfoHeader),
+                ("value", wt.UINT),
+                ("colorEncoding", wt.UINT),
+                ("bitsPerColorChannel", wt.UINT),
+            ]
+
+        n_paths = wt.UINT(0)
+        n_modes = wt.UINT(0)
+        if user32.GetDisplayConfigBufferSizes(qdc_only_active, ctypes.byref(n_paths), ctypes.byref(n_modes)) != 0:
+            return None
+        paths = (_PathInfo * n_paths.value)()
+        modes = (_ModeInfo * n_modes.value)()
+        if user32.QueryDisplayConfig(qdc_only_active, ctypes.byref(n_paths), paths, ctypes.byref(n_modes), modes, None) != 0:
+            return None
+        for i in range(n_paths.value):
+            info = _AdvancedColorInfo()
+            info.header.type = info_get_advanced_color
+            info.header.size = ctypes.sizeof(info)
+            info.header.adapterId = paths[i].targetInfo.adapterId
+            info.header.id = paths[i].targetInfo.id
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) == 0 and bool(info.value & 0x2):
+                return True
+        return False
+    except Exception:
+        return None
+
+
+def collect_environment_metadata() -> dict:
+    """Collect compact, strictly PII-free graphics & display context for sample telemetry."""
+    out: dict = {}
+    gfx = _read_game_graphics_settings()
+    if gfx:
+        out["gfx"] = gfx
+    hdr = _is_windows_hdr_enabled()
+    if hdr is not None:
+        out["hdr"] = hdr
+    return out
+
+
 def _load_quota_state(path: Path) -> dict:
     today = datetime.date.today().isoformat()
     try:
@@ -173,6 +377,7 @@ def _upload_masked_frame(
     version: str,
     client_id: str,
     meta: dict | None = None,
+    env_cache: dict | None = None,
 ) -> None:
     try:
         masked, masked_box = diagnostic_image(frame, full_frame=True)
@@ -182,9 +387,33 @@ def _upload_masked_frame(
         if not ok:
             return
         payload = buf.tobytes()
+        fh, fw = frame.shape[:2]
+        _, mean_v, warm_diff = _scene_lighting_metrics(frame)
+        env_info: dict = {
+            "frame_wh": [int(fw), int(fh)],
+            "hour": int(datetime.datetime.now().hour),
+        }
+        base_env = env_cache if env_cache is not None else collect_environment_metadata()
+        if "hdr" in base_env:
+            env_info["hdr"] = bool(base_env["hdr"])
+        scene_info: dict = {
+            "mean_v": round(float(mean_v), 1),
+            "warm_diff": round(float(warm_diff), 1),
+        }
+        shore = _scene_shore_palette(frame)
+        if shore is not None:
+            scene_info["shore"] = shore
+        enriched: dict = {
+            "event": event,
+            "lighting": lighting,
+            "env": env_info,
+            "scene": scene_info,
+        }
+        if "gfx" in base_env:
+            enriched["gfx"] = base_env["gfx"]
         if meta:
-            enriched = {"event": event, "lighting": lighting, **meta}
-            payload = embed_sample_metadata(payload, enriched)
+            enriched.update(meta)
+        payload = embed_sample_metadata(payload, enriched)
         if not payload or len(payload) > 512 * 1024:
             return
         req = urllib.request.Request(
@@ -228,6 +457,7 @@ class CoastalSampleCollector:
         self._last_bucket: str | None = None
         self._last_v: float | None = None
         self._last_warm: float | None = None
+        self._env_cache: dict | None = None
 
     def submit(
         self,
@@ -284,11 +514,14 @@ class CoastalSampleCollector:
             self._last_v = mean_v
             self._last_warm = warm_diff
 
+        if self._env_cache is None:
+            self._env_cache = collect_environment_metadata()
         snapshot = frame.copy()
         meta_copy = dict(meta) if meta else None
+        env_copy = dict(self._env_cache)
         thread = threading.Thread(
             target=_upload_masked_frame,
-            args=(self.url, snapshot, event, bucket, self.version, client_id, meta_copy),
+            args=(self.url, snapshot, event, bucket, self.version, client_id, meta_copy, env_copy),
             name="maapetit-coastal-sample",
             daemon=True,
         )

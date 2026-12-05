@@ -830,6 +830,7 @@ class CoastalFishingAction(CustomAction):
                                     "area_px": int(best_fish.area_px),
                                     "source": str(aim_res.target_source or best_fish.source),
                                     "is_gold": bool(best_fish.is_gold),
+                                    "target_quality": target_quality,
                                     "drop_xy": [int(aim_res.drop_xy[0]), int(aim_res.drop_xy[1])]
                                     if aim_res.drop_xy is not None
                                     else None,

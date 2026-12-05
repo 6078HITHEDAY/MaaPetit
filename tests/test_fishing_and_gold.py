@@ -1109,6 +1109,34 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         for ev in ("reticle_hit", "reticle_miss", "reticle_timeout"):
             self.assertIn(ev, cs_mod._VALID_EVENTS)
 
+        # Decode miHoYo bit-30 auto-default graphics preset flag and test shore biome palette summary.
+        self.assertEqual(cs_mod._decode_preset_flag(0x40000002), (2, True))
+        self.assertEqual(cs_mod._decode_preset_flag(1), (1, False))
+
+        # Lush green coast (禾夏草滩-like) vs warm terracotta/sand coast (塔法/沙滩-like) vs snow.
+        green_shore = np.zeros((360, 640, 3), dtype=np.uint8)
+        green_shore[:, :320] = (170, 145, 20)   # deep ocean left
+        green_shore[:, 320:] = (75, 165, 90)    # lush green meadow right
+        p_green = cs_mod._scene_shore_palette(green_shore)
+        self.assertIsNotNone(p_green)
+        self.assertGreater(p_green["green_r"], 0.85)
+        self.assertLess(p_green["warm_r"], 0.1)
+
+        warm_shore = np.zeros((360, 640, 3), dtype=np.uint8)
+        warm_shore[:, :320] = (170, 145, 20)    # deep ocean left
+        warm_shore[:, 320:] = (70, 125, 185)    # warm ochre/terracotta sand right
+        p_warm = cs_mod._scene_shore_palette(warm_shore)
+        self.assertIsNotNone(p_warm)
+        self.assertGreater(p_warm["warm_r"], 0.85)
+        self.assertLess(p_warm["green_r"], 0.1)
+
+        snow_shore = np.zeros((360, 640, 3), dtype=np.uint8)
+        snow_shore[:, :320] = (170, 145, 20)    # deep ocean left
+        snow_shore[:, 320:] = (232, 226, 220)   # bright snow right
+        p_snow = cs_mod._scene_shore_palette(snow_shore)
+        self.assertIsNotNone(p_snow)
+        self.assertGreater(p_snow["snow_r"], 0.85)
+
     def test_night_reef_step_and_indigo_wave_lace_rejected_while_slate_sunset_fish_detected(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
             self.skipTest("requires real OpenCV runtime")
