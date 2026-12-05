@@ -617,17 +617,23 @@ def _segment_open_ocean_static(
                     if float(np.mean(~not_surf[lbl_h == lbl])) < 0.25:
                         ocean[lbl_h == lbl] = 255
 
-        # Reject moonlit teal-blue inland grass (H ~ 94, B-G ~ 11..18, textured grass blades)
-        # under cool night ambient lighting (no sunlit warm sand or sunlit green grass in the
-        # surrounding scene), while keeping daytime sunlit turquoise ocean (H ~ 93..95, surrounded
-        # by warm golden sand/green grass) and genuine deep-blue night ocean (H >= 98, B-G >= 24).
+        # Reject moonlit teal-blue inland grass (H ~ 94, B-G ~ 11..18, S ~ 198..223 reflecting
+        # ambient moonlight red, textured grass blades) under cool night ambient lighting (no
+        # sunlit warm sand or sunlit green grass in the surrounding scene), while keeping
+        # daytime sunlit turquoise ocean (surrounded by warm golden sand/green grass), genuine
+        # deep-blue night ocean (H >= 98, B-G >= 24), and shallow underwater night seagrass
+        # (water absorbs red light so S >= 235, R/B <= 0.08).
         num_c, lbl_c, st_c, _ = cv2.connectedComponentsWithStats(ocean)
         suspicious: list[int] = []
         for c_lbl in range(1, num_c):
             if st_c[c_lbl, cv2.CC_STAT_AREA] < 8000:
                 continue
             cm = lbl_c == c_lbl
-            if float(np.median(hh[cm])) < 98.0 and float(np.median(bg[cm])) < 20.0:
+            if (
+                float(np.median(hh[cm])) < 98.0
+                and float(np.median(bg[cm])) < 20.0
+                and float(np.median(ss[cm])) < 230.0
+            ):
                 suspicious.append(c_lbl)
         if suspicious:
             hud_m = build_hud_mask(fh, fw)
@@ -1419,6 +1425,14 @@ def detect_fish_shadows(
     search_gold[:105, :] = False
     if max_y < h:
         search_gold[max_y:, :] = False
+    # Exclude the player's own body and floating yellow overhead nameplate/title directly
+    # above player_xy (default (640, 420); nameplate sits around y ~ 285..310) when wading
+    # into shallow underwater seagrass surrounded by ocean_mask.
+    px_i, py_i = int(round(px0)), int(round(py0))
+    search_gold[
+        max(0, py_i - 145) : min(h, py_i + 45),
+        max(0, px_i - 48) : min(w, px_i + 48),
+    ] = False
     rb_diff = r - b
     gb_diff = g - b
     gold_px = (
@@ -1650,7 +1664,7 @@ def detect_fish_shadows(
         rim_px = cv2.morphologyEx(
             rim_px, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
         )
-        if int(np.count_nonzero(rim_px)) >= 25:
+        if int(np.count_nonzero(rim_px)) >= 45:
             rim_grouped = cv2.dilate(
                 rim_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
             )
@@ -1663,7 +1677,7 @@ def detect_fish_shadows(
                     rm_labels[y : y + bh, x : x + bw] == lbl
                 )
                 raw_px = int(np.sum(sub_raw))
-                if raw_px < 25 or raw_px > 3800:
+                if raw_px < 45 or raw_px > 3800:
                     continue
                 ys, xs = np.nonzero(sub_raw)
                 span_x = float(xs.max() - xs.min() + 1)
@@ -1679,11 +1693,13 @@ def detect_fish_shadows(
                 peak_db = float(np.percentile(b_boost[y + ys, x + xs], 90))
                 if peak_dv < 10.0 * s_rim or peak_db < 10.0 * s_rim:
                     continue
-                # Keep gradient floor strictly above smooth wave swells (< 22) even when loosened.
+                # Keep gradient floor strictly above smooth wave swells (< 22) even when loosened;
+                # sparse thin wave-ripple streaks (< 6% fill inside the dilated box) also lack the
+                # crisp Fresnel silhouette edge (>= 56) of a thin-rim underwater fish.
                 grad_p90 = float(np.percentile(v_grad[y + ys, x + xs], 90))
                 if grad_p90 < 26.0 * max(0.86, s_rim):
                     continue
-                if raw_px < 45 and (peak_dv < 16.0 * s_rim or grad_p90 < 50.0):
+                if (raw_px / max(float(bw * bh), 1.0)) < 0.06 and grad_p90 < 56.0:
                     continue
                 if float(np.median(h_shift_rim[y + ys, x + xs])) > 1.0:
                     continue

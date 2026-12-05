@@ -937,6 +937,56 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(int(oc_dt[360, 960]), 255)
         self.assertGreater(int(np.count_nonzero(oc_dt)), 400000)
 
+        # 3. Shallow underwater night seagrass (H ~ 96, B-G ~ 18, textured blades, next to cool
+        #    night sand, yet water absorbs red so R ~ 1 and S ~ 252) must stay segmented as ocean.
+        night_seagrass = np.zeros((720, 1280, 3), dtype=np.uint8)
+        night_seagrass[:, :600] = (145, 118, 124)  # cool purple-mauve night sand
+        sg_noise = rng.integers(-6, 7, size=(720, 680), dtype=np.int16)
+        night_seagrass[:, 600:, 0] = np.clip(108 + sg_noise, 0, 255).astype(np.uint8)
+        night_seagrass[:, 600:, 1] = np.clip(90 + sg_noise, 0, 255).astype(np.uint8)
+        night_seagrass[:, 600:, 2] = 1  # underwater red absorption -> S ~ 253, R/B ~ 0.01
+        oc_sg = cv_mod.segment_open_ocean(night_seagrass)
+        self.assertEqual(int(oc_sg[360, 960]), 255)
+        self.assertGreater(int(np.count_nonzero(oc_sg)), 400000)
+
+    def test_gold_branch_excludes_player_overhead_nameplate_and_night_rim_rejects_fireflies(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # Deep-night ocean covering the upper-right/center where the player wades in shallow water.
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[:, :] = (80, 52, 14)  # calm dark night ocean (V=80, S=210, H=104)
+        oc = np.full((720, 1280), 255, dtype=np.uint8)
+
+        # 1. Yellow floating overhead nameplate directly above player_xy=(640, 420) at (640, 298)
+        #    must NOT trigger a false gold fish, while a real gold fish at (920, 220) MUST trigger.
+        cv_mod.cv2.rectangle(frame, (628, 290), (652, 306), (170, 236, 220), -1)
+        cv_mod.cv2.ellipse(frame, (920, 220), (26, 14), 0, 0, 360, (165, 224, 204), 3)
+
+        # 2. Tiny isolated glowing firefly speck (< 45 px) at (320, 340) must NOT trigger night_rim.
+        cv_mod.cv2.circle(frame, (320, 340), 3, (112, 82, 24), -1)
+
+        # 3. Real crisp night_rim fish silhouette at (420, 240) must still be detected.
+        cv_mod.cv2.ellipse(frame, (420, 240), (28, 12), 0, 0, 360, (108, 76, 22), 4)
+
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=oc)
+        self.assertFalse(
+            any(abs(f.cx - 640) <= 45 and abs(f.cy - 298) <= 30 for f in fishes),
+            f"player nameplate falsely detected as fish: {fishes}",
+        )
+        self.assertTrue(
+            any(f.is_gold and abs(f.cx - 920) <= 25 and abs(f.cy - 220) <= 25 for f in fishes),
+            f"real gold fish missed: {fishes}",
+        )
+        self.assertFalse(
+            any(abs(f.cx - 320) <= 20 and abs(f.cy - 340) <= 20 for f in fishes),
+            f"tiny firefly speck falsely detected as night_rim fish: {fishes}",
+        )
+        self.assertTrue(
+            any(f.source == "night_rim" and abs(f.cx - 420) <= 25 and abs(f.cy - 240) <= 25 for f in fishes),
+            f"real night_rim fish missed: {fishes}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
