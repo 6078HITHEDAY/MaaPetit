@@ -180,7 +180,13 @@ def release_notes(version: str, tag: str, sha: str) -> str:
     # Relative links in repository documentation need a commit URL on Releases.
     body = match[1].strip()
     base = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ['GITHUB_REPOSITORY']}/blob/{sha}/"
-    return re.sub(r"(\]\()(docs/[^)]+)(\))", lambda m: m[1] + base + m[2] + m[3], body)
+    body = re.sub(r"(\]\()(docs/[^)]+)(\))", lambda m: m[1] + base + m[2] + m[3], body)
+    download_notice = (
+        "> [!IMPORTANT]\n"
+        f"> **下载指引**：首次使用或手动安装请下载完整包 **`MaaPetit-v{version}-win-x86_64.zip`** 并完整解压到独立文件夹运行。\n"
+        "> 带 `*.patch.zip`、`*-update.json` 后缀的文件仅供软件内自动更新使用，**请勿手动下载直接解压**。\n\n"
+    )
+    return download_notice + body
 
 
 def write_outputs(**values: str):

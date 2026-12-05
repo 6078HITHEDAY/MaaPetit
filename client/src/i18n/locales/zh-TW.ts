@@ -891,12 +891,26 @@ export default {
   // 程式路徑問題提示
   badPath: {
     title: '程式位置不對',
+    patchHeader: '下載成了增量更新包',
+    incompleteHeader: '執行檔案不完整',
     rootTitle: '別把程式放在磁碟根目錄啦！',
     rootDescription:
       '程式放在 C盤、D盤 這種根目錄下會出問題的。找個資料夾放進去再用吧，比如「D:\\MyApps\\」之類的。',
     tempTitle: '你好像直接雙擊壓縮檔裡的程式了',
     tempDescription:
       '程式現在在暫存目錄裡跑著呢，一關掉可能就沒了。先把壓縮檔解壓到一個資料夾裡，再開啟裡面的程式吧。',
+    patchTitle: '目前目錄是增量更新包，無法直接執行',
+    patchDescription:
+      '增量包（.patch.zip）僅包含版本差異檔案，缺少核心框架與 Python 執行環境，直接解壓會無法連接遊戲視窗。請改下載完整包並完整解壓後再執行。',
+    incompleteTitle: '缺少核心框架或執行環境檔案',
+    incompleteDescription:
+      '未在程式目錄找到完整的核心框架（maafw）或內建 Python 執行環境，可能是只解壓了一部分、單獨移出了主程式，或被防毒軟體誤刪隔離。請重新下載完整包解壓至獨立資料夾。',
+    packageGuideTitle: '請認準正確的檔案名稱：',
+    packageFullLine: '✅ 完整包：MaaPetit-vX.X.X-win-x86_64.zip（首次或重裝請下載這個）',
+    packagePatchLine: '❌ 增量包：*-from-v*.patch.zip（僅供軟體內自動更新，無需手動下載）',
+    patchOverlayToast:
+      '偵測到目錄殘留增量包檔案（changes.json），建議使用軟體內自動更新或覆蓋完整包，避免檔案錯亂。',
+    downloadFull: '前往下載完整包',
     hint: '小提示：建議解壓到一個專門的資料夾，比如「D:\\MaaXXX」，别放桌面或者下載資料夾，那樣更方便管理。',
     exit: '退出程式',
   },

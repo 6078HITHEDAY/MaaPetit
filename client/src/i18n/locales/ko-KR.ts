@@ -910,12 +910,26 @@ export default {
   // 경로 경고
   badPath: {
     title: '프로그램 위치가 잘못되었습니다',
+    patchHeader: '증분 업데이트 패치를 다운로드했습니다',
+    incompleteHeader: '실행 파일이 불완전합니다',
     rootTitle: '디스크 루트에 프로그램을 두지 마세요!',
     rootDescription:
       '드라이브 루트(C:\\ 또는 D:\\ 등)에서 실행하면 문제가 발생할 수 있습니다. "D:\\MyApps\\"와 같은 폴더로 이동하세요.',
     tempTitle: '압축 파일에서 직접 실행한 것 같습니다',
     tempDescription:
       '프로그램이 임시 폴더에서 실행 중입니다. 닫으면 사라질 수 있습니다. 먼저 압축 파일을 폴더에 풀고 거기서 프로그램을 실행하세요.',
+    patchTitle: '증분 패치(.patch.zip)는 단독으로 실행할 수 없습니다',
+    patchDescription:
+      '증분 패치에는 핵심 프레임워크와 Python 런타임이 포함되어 있지 않아 바로 압축을 풀면 게임 창에 연결할 수 없습니다. 전체 패키지를 다운로드해 압축을 풀어 실행하세요.',
+    incompleteTitle: '핵심 프레임워크 또는 런타임 파일이 누락되었습니다',
+    incompleteDescription:
+      '프로그램 폴더에서 maafw 또는 내장 Python 런타임을 찾을 수 없습니다. 압축이 일부만 풀렸거나 실행 파일만 옮겼거나 백신에 격리되었을 수 있습니다. 전체 패키지를 다시 다운로드하세요.',
+    packageGuideTitle: '올바른 파일 이름을 확인하세요:',
+    packageFullLine: '✅ 전체 패키지: MaaPetit-vX.X.X-win-x86_64.zip',
+    packagePatchLine: '❌ 증분 패치: *-from-v*.patch.zip (앱 내 자동 업데이트 전용)',
+    patchOverlayToast:
+      '폴더에 증분 패치 파일(changes.json)이 남아 있습니다. 파일 불일치를 방지하려면 앱 내 자동 업데이트나 전체 패키지로 덮어쓰세요.',
+    downloadFull: '전체 패키지 다운로드',
     hint: '팁: "D:\\MaaXXX"와 같은 전용 폴더에 압축을 푸는 것이 좋습니다. 관리하기 쉽도록 바탕화면이나 다운로드 폴더는 피하세요.',
     exit: '종료',
   },

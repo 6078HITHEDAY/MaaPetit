@@ -122,6 +122,21 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
         self.assertGreaterEqual(len(matches), 1)
         self.assertTrue(publish_release.has_notes(matches[0][3]))
 
+    def test_release_notes_prepend_full_package_download_guidance(self) -> None:
+        import os
+
+        prev_repo = os.environ.get("GITHUB_REPOSITORY")
+        os.environ["GITHUB_REPOSITORY"] = "architect9331/MaaPetit"
+        try:
+            notes = publish_release.release_notes("0.1.11", "v0.1.11", "deadbeef")
+        finally:
+            if prev_repo is None:
+                os.environ.pop("GITHUB_REPOSITORY", None)
+            else:
+                os.environ["GITHUB_REPOSITORY"] = prev_repo
+        self.assertIn("MaaPetit-v0.1.11-win-x86_64.zip", notes)
+        self.assertIn(".patch.zip", notes)
+
 
 if __name__ == "__main__":
     unittest.main()

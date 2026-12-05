@@ -923,12 +923,26 @@ export default {
   // Bad path warning
   badPath: {
     title: 'Wrong Location',
+    patchHeader: 'Incremental Patch Downloaded by Mistake',
+    incompleteHeader: 'Incomplete Installation',
     rootTitle: "Don't put the program in the disk root!",
     rootDescription:
       'Running from the root of a drive (like C:\\ or D:\\) can cause issues. Please move it to a folder, like "D:\\MyApps\\".',
     tempTitle: 'Looks like you ran it directly from the archive',
     tempDescription:
       'The program is running from a temporary folder. It may disappear when closed. Please extract the archive to a folder first, then run the program from there.',
+    patchTitle: 'This folder is an incremental update patch and cannot run standalone',
+    patchDescription:
+      'Patch archives (.patch.zip) only contain changed files without the core framework or Python runtime, so extracting one directly cannot connect to the game window. Please download and extract the full portable package instead.',
+    incompleteTitle: 'Missing core framework or runtime files',
+    incompleteDescription:
+      'The core framework (maafw) or bundled Python runtime is missing from this folder. This usually happens if the archive was only partially extracted, the exe was moved out alone, or antivirus quarantined files. Please download and extract the full package to a dedicated folder.',
+    packageGuideTitle: 'Choose the right download file:',
+    packageFullLine: '✅ Full package: MaaPetit-vX.X.X-win-x86_64.zip (use this for fresh install)',
+    packagePatchLine: '❌ Patch file: *-from-v*.patch.zip (for built-in auto-updater only)',
+    patchOverlayToast:
+      'Leftover incremental patch file (changes.json) detected. Use the built-in updater or extract a full package to avoid mismatched files.',
+    downloadFull: 'Download Full Package',
     hint: 'Tip: We recommend extracting to a dedicated folder like "D:\\MaaXXX". Avoid Desktop or Downloads for easier management.',
     exit: 'Exit',
   },
