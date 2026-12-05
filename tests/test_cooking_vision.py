@@ -92,6 +92,8 @@ class TestCookingVision(unittest.TestCase):
         self.assertEqual(hit.kind, "reward")
         self.assertTrue(625 <= hit.click_point[0] <= 660)
         self.assertTrue(648 <= hit.click_point[1] <= 672)
+        # Disarmed reward detection must stay quiet outside the post-cutscene window.
+        self.assertIsNone(self.vision.detect(frame, allow_reward=False))
 
     def test_reward_rejects_monochrome_title_or_missing_continue(self) -> None:
         # Title without `点击屏幕继续` must not trigger.

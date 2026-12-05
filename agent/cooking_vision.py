@@ -275,11 +275,13 @@ class CookingVision:
             box=(abs_cx, abs_cy, tpl_w, tpl_h),
         )
 
-    def detect(self, frame: np.ndarray | None) -> CookingHit | None:
-        """Return a `CookingHit` for either the cooking skip screen or item reward screen."""
+    def detect(self, frame: np.ndarray | None, *, allow_reward: bool = True) -> CookingHit | None:
+        """Return a `CookingHit` for the cooking skip screen or (when armed) item reward screen."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         hit = self.detect_skip(frame)
         if hit is not None:
             return hit
+        if not allow_reward:
+            return None
         return self.detect_reward(frame)
