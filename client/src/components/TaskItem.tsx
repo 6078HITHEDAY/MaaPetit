@@ -447,7 +447,7 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
       reasons.push(t('taskItem.incompatibleResource'));
     }
     if (isBackgroundIncompatible) {
-      reasons.push('仅支持前台模式');
+      reasons.push(t('taskRuntime.foregroundOnly'));
     }
     return reasons.join(', ');
   }, [
@@ -469,9 +469,7 @@ export function TaskItem({ instanceId, task }: TaskItemProps) {
       hints.push(t('taskItem.supportedControllers', { controllers: labels.join(', ') }));
     }
     if (isBackgroundIncompatible) {
-      hints.push(
-        '当前处于「后台运行」模式，该任务需要前台键鼠/视角控制；请在设置中将「游戏离开前台时」切回「自动暂停」或「回到游戏」后使用。',
-      );
+      hints.push(t('taskRuntime.foregroundOnlyDetailHint'));
     }
     return hints.join('；');
   }, [

@@ -625,6 +625,19 @@ function App() {
     }
   }, [projectInterface, language, interfaceTranslations]);
 
+  // 同步托盘右键菜单文案到当前语言
+  useEffect(() => {
+    if (!isTauri()) return;
+    invoke('update_tray_menu', {
+      show: t('tray.showWindow'),
+      start: t('tray.startTasks'),
+      stop: t('tray.stopTasks'),
+      quit: t('tray.quit'),
+    }).catch((err) => {
+      log.warn('更新托盘菜单语言失败:', err);
+    });
+  }, [language, t]);
+
   // 设置窗口图标（根据 ProjectInterface V2 协议）
   useEffect(() => {
     if (!projectInterface?.icon) return;
@@ -1181,7 +1194,7 @@ function App() {
       dispatchPendingAutoStartTasks();
     } catch (err) {
       log.error('加载 interface.json 失败:', err);
-      setErrorMessage(err instanceof Error ? err.message : '加载失败');
+      setErrorMessage(err instanceof Error ? err.message : t('taskRuntime.loadFailed'));
       setLoadingState('error');
       // 加载失败时保持禁用自动持久化，防止错误状态覆盖用户配置
       setConfigPersistenceReady(false);
@@ -1694,7 +1707,7 @@ function App() {
         if (next) {
           const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
           if (!hasAny) {
-            toast.warning('尚未勾选任何常驻辅助项，请先在右侧「配置」中勾选', {
+            toast.warning(t('residentAssist.toastNoneSelected'), {
               id: 'dialogue-hotkey-toggle',
             });
             return;
@@ -1703,9 +1716,14 @@ function App() {
         } else {
           setExplorationEnabled(false);
         }
-        toast.info(next ? `常驻辅助已开启（${toggleDialogueKey}）` : `常驻辅助已暂停（${toggleDialogueKey}）`, {
-          id: 'dialogue-hotkey-toggle',
-        });
+        toast.info(
+          next
+            ? t('residentAssist.toastEnabled', { hotkey: toggleDialogueKey })
+            : t('residentAssist.toastPaused', { hotkey: toggleDialogueKey }),
+          {
+            id: 'dialogue-hotkey-toggle',
+          },
+        );
         return;
       }
 
@@ -1742,7 +1760,13 @@ function App() {
       MouseX2: 0x06,
     };
     const formatHotkeyLabel = (k: string) =>
-      k === 'MouseX1' ? '侧键1' : k === 'MouseX2' ? '侧键2' : k === 'MouseMiddle' ? '中键' : k;
+      k === 'MouseX1'
+        ? t('mouseKey.x1')
+        : k === 'MouseX2'
+          ? t('mouseKey.x2')
+          : k === 'MouseMiddle'
+            ? t('mouseKey.middle')
+            : k;
 
     // Ctrl -> CommandOrControl
     const toTauriKey = (k: string) => k.replace(/^Ctrl\+/i, 'CommandOrControl+');
@@ -1780,7 +1804,7 @@ function App() {
         if (next) {
           const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
           if (!hasAny) {
-            toast.warning('尚未勾选任何常驻辅助项，请先在右侧「配置」中勾选', {
+            toast.warning(t('residentAssist.toastNoneSelected'), {
               id: 'dialogue-hotkey-toggle',
             });
             return;
@@ -1789,9 +1813,14 @@ function App() {
         } else {
           setExplorationEnabled(false);
         }
-        toast.info(next ? `常驻辅助已开启（${label}）` : `常驻辅助已暂停（${label}）`, {
-          id: 'dialogue-hotkey-toggle',
-        });
+        toast.info(
+          next
+            ? t('residentAssist.toastEnabled', { hotkey: label })
+            : t('residentAssist.toastPaused', { hotkey: label }),
+          {
+            id: 'dialogue-hotkey-toggle',
+          },
+        );
       }
     };
 

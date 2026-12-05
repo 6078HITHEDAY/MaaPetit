@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
   AlertTriangle,
@@ -28,8 +29,9 @@ import {
   getAllBaseFlowerKeys,
   getColorName,
   getFamilyColorTiers,
-  getFamilyDef,
+  getFamilyName,
   getFamilyRecipes,
+  getFlowerCategoryLabel,
   getFlowerDisplayName,
   getNextUnlockableRecipes,
   type BreedingTreeNode,
@@ -112,6 +114,7 @@ function BreedingTreeView({
   onSimulateRecipe: (recipe: FlowerRecipe) => void;
   depth?: number;
 }) {
+  const { t } = useTranslation();
   const isOwned = owned.has(flowerKey(node.family, node.color));
   return (
     <div className={clsx('space-y-2.5', depth > 0 && 'ml-4 pl-4 border-l-2 border-accent/25')}>
@@ -123,12 +126,12 @@ function BreedingTreeView({
           showFamily={depth === 0}
         />
         <span className="rounded-md bg-bg-tertiary px-2 py-0.5 text-xs font-medium text-text-secondary">
-          {node.isBase ? '基础花种' : '杂交花色'}
+          {node.isBase ? t('flowerWorkbench.baseSeed') : t('flowerWorkbench.hybridColor')}
         </span>
         {isOwned && (
           <span className="inline-flex items-center gap-1 rounded-md bg-success/15 px-2 py-0.5 text-xs font-semibold text-success">
             <Check className="h-3.5 w-3.5" />
-            已拥有
+            {t('flowerWorkbench.owned')}
           </span>
         )}
       </div>
@@ -151,7 +154,7 @@ function BreedingTreeView({
               className="inline-flex items-center gap-1.5 rounded-lg border border-accent/45 bg-accent/12 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/20 transition-colors"
             >
               <Wand2 className="h-3.5 w-3.5" />
-              一键摆最优阵
+              {t('flowerWorkbench.oneClickLayout')}
             </button>
           </div>
           {(!parentA.isBase || !parentB.isBase) && (
@@ -181,6 +184,7 @@ function BreedingTreeView({
 }
 
 export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProps) {
+  const { t } = useTranslation();
   const [tab, setTab] = useState<WorkbenchTab>('recipes');
   const [category, setCategory] = useState<FlowerCategoryId | 'all'>('all');
   const [collectionCategory, setCollectionCategory] = useState<FlowerCategoryId | 'all'>('all');
@@ -350,10 +354,10 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
             </div>
             <div className="min-w-0">
               <h2 className="text-lg font-bold tracking-tight text-text-primary">
-                花朵杂交工作台
+                {t('flowerWorkbench.title')}
               </h2>
               <p className="mt-0.5 text-xs text-text-secondary truncate">
-                全花系多代配方反查 · 十字空位与九宫格判定模拟 · 收集图鉴追踪
+                {t('flowerWorkbench.subtitle')}
               </p>
             </div>
           </div>
@@ -362,11 +366,11 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
             <div className="flex items-center gap-1 rounded-xl border border-border/80 bg-bg-tertiary/70 p-1">
               {(
                 [
-                  { id: 'recipes', label: '配方与反查', icon: BookOpen },
-                  { id: 'simulator', label: '花田模拟器', icon: Grid3X3 },
+                  { id: 'recipes', label: t('flowerWorkbench.tabRecipes'), icon: BookOpen },
+                  { id: 'simulator', label: t('flowerWorkbench.tabSimulator'), icon: Grid3X3 },
                   {
                     id: 'collection',
-                    label: '收集进度',
+                    label: t('flowerWorkbench.tabCollection'),
                     badge: `${owned.size}/${totalCatalogColors}`,
                     icon: Sparkles,
                   },
@@ -408,7 +412,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
               type="button"
               onClick={onClose}
               className="rounded-xl border border-transparent p-2 text-text-muted hover:border-border hover:bg-bg-hover hover:text-text-primary transition-colors"
-              aria-label="关闭花朵杂交工作台"
+              aria-label={t('flowerWorkbench.closeAria')}
             >
               <X className="h-5 w-5" />
             </button>
@@ -445,12 +449,12 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                             : 'bg-bg-secondary text-text-secondary border-border/60 hover:bg-bg-hover hover:text-text-primary',
                         )}
                       >
-                        {cat.label}
+                        {getFlowerCategoryLabel(cat.id)}
                       </button>
                     ))}
                   </div>
                   <span className="text-xs text-text-secondary">
-                    共 {filteredFamilies.length} 个花系 · 点击花系查看配方与繁育路线
+                    {t('flowerWorkbench.familyCountHint', { count: filteredFamilies.length })}
                   </span>
                 </div>
 
@@ -458,7 +462,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                   {filteredFamilies.map((fam) => {
                     const active = fam.id === selectedFamily;
                     const tiers = getFamilyColorTiers(fam.id);
-                    const famOwned = tiers.filter((t) => owned.has(flowerKey(fam.id, t.color))).length;
+                    const famOwned = tiers.filter((item) => owned.has(flowerKey(fam.id, item.color))).length;
                     return (
                       <button
                         key={fam.id}
@@ -471,7 +475,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                             : 'border-border bg-bg-secondary text-text-primary hover:border-accent/45 hover:bg-bg-hover',
                         )}
                       >
-                        <span>{fam.name}</span>
+                        <span>{getFamilyName(fam.id)}</span>
                         <span
                           className={clsx(
                             'rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
@@ -496,10 +500,12 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                   <div className="rounded-2xl border border-border bg-bg-primary p-5 space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-base font-semibold text-text-primary">
-                        {getFamilyDef(selectedFamily).name} · 选择目标花色
+                        {t('flowerWorkbench.selectTargetTitle', {
+                          family: getFamilyName(selectedFamily),
+                        })}
                       </h3>
                       <span className="rounded-full bg-bg-tertiary px-2.5 py-0.5 text-xs font-medium text-text-secondary">
-                        共 {familyTiers.length} 色
+                        {t('flowerWorkbench.totalColors', { count: familyTiers.length })}
                       </span>
                     </div>
 
@@ -522,7 +528,9 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                             <ColorChip family={selectedFamily} color={color} size="sm" />
                             <div className="flex items-center gap-1.5 shrink-0">
                               <span className="text-xs font-medium text-text-secondary">
-                                {generation === 0 ? '基础' : `${generation}代`}
+                                {generation === 0
+                                  ? t('flowerWorkbench.genBase')
+                                  : t('flowerWorkbench.genN', { n: generation })}
                               </span>
                               {isColorOwned && <Check className="h-3.5 w-3.5 text-success" />}
                             </div>
@@ -534,9 +542,11 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
 
                   <div className="rounded-2xl border border-border bg-bg-primary p-5 space-y-3.5">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-base font-semibold text-text-primary">该花系全部配方</h3>
+                      <h3 className="text-base font-semibold text-text-primary">
+                        {t('flowerWorkbench.allFamilyRecipes')}
+                      </h3>
                       <span className="text-xs text-text-secondary">
-                        {familyRecipes.length} 条公式
+                        {t('flowerWorkbench.formulaCount', { count: familyRecipes.length })}
                       </span>
                     </div>
                     <div className="space-y-2.5">
@@ -557,7 +567,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                             onClick={() => handleSimulateRecipe(recipe)}
                             className="shrink-0 rounded-lg border border-accent/35 bg-accent/10 px-2.5 py-1 text-xs font-semibold text-accent hover:bg-accent/20 transition-colors"
                           >
-                            排阵
+                            {t('flowerWorkbench.layoutShort')}
                           </button>
                         </div>
                       ))}
@@ -570,7 +580,9 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                   <div className="rounded-2xl border border-border bg-bg-primary p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3.5">
                       <div className="flex items-center gap-2.5">
-                        <h3 className="text-base font-bold text-text-primary">多代繁育路线树</h3>
+                        <h3 className="text-base font-bold text-text-primary">
+                          {t('flowerWorkbench.breedingTreeTitle')}
+                        </h3>
                         <span className="text-text-muted">·</span>
                         <span className="text-base font-semibold text-accent">
                           {getFlowerDisplayName(selectedFamily, selectedTargetColor)}
@@ -587,7 +599,9 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                         )}
                       >
                         <Check className="h-3.5 w-3.5" />
-                        {selectedTargetOwned ? '已标记拥有' : '标记为已拥有'}
+                        {selectedTargetOwned
+                          ? t('flowerWorkbench.markedOwned')
+                          : t('flowerWorkbench.markOwned')}
                       </button>
                     </div>
 
@@ -603,19 +617,23 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                     <div className="flex items-center gap-2">
                       <Droplets className="h-4.5 w-4.5 text-accent" />
                       <h3 className="text-base font-semibold text-text-primary">
-                        浇水杂交加成速查
+                        {t('flowerWorkbench.waterBonusTitle')}
                       </h3>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div className="rounded-xl border border-border/70 bg-bg-secondary/75 p-3.5 space-y-2">
-                        <p className="text-sm font-semibold text-text-primary">好友帮浇水</p>
+                        <p className="text-sm font-semibold text-text-primary">
+                          {t('flowerWorkbench.friendWater')}
+                        </p>
                         <div className="grid grid-cols-4 gap-1.5">
                           {WATER_BONUS_INFO.guest.map((g) => (
                             <div
                               key={g.count}
                               className="rounded-lg bg-bg-primary px-2 py-1.5 text-center border border-border/60"
                             >
-                              <div className="text-xs text-text-secondary">{g.count}次</div>
+                              <div className="text-xs text-text-secondary">
+                                {t('flowerWorkbench.waterCount', { count: g.count })}
+                              </div>
                               <div className="text-sm font-bold text-accent tabular-nums">
                                 +{g.percent}%
                               </div>
@@ -624,14 +642,18 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                         </div>
                       </div>
                       <div className="rounded-xl border border-border/70 bg-bg-secondary/75 p-3.5 space-y-2">
-                        <p className="text-sm font-semibold text-text-primary">友邻 (NPC) 帮浇水</p>
+                        <p className="text-sm font-semibold text-text-primary">
+                          {t('flowerWorkbench.npcWater')}
+                        </p>
                         <div className="grid grid-cols-4 gap-1.5">
                           {WATER_BONUS_INFO.npc.map((n) => (
                             <div
                               key={n.count}
                               className="rounded-lg bg-bg-primary px-2 py-1.5 text-center border border-border/60"
                             >
-                              <div className="text-xs text-text-secondary">{n.count}次</div>
+                              <div className="text-xs text-text-secondary">
+                                {t('flowerWorkbench.waterCount', { count: n.count })}
+                              </div>
                               <div className="text-sm font-bold text-accent tabular-nums">
                                 +{n.percent}%
                               </div>
@@ -654,7 +676,9 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                 {/* 尺寸快捷预设与自定义 */}
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-bg-primary px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2.5 text-sm">
-                    <span className="font-semibold text-text-primary">花田尺寸</span>
+                    <span className="font-semibold text-text-primary">
+                      {t('flowerWorkbench.gardenSize')}
+                    </span>
                     <div className="flex items-center gap-1">
                       {GARDEN_SIZE_PRESETS.map((preset) => {
                         const active = rows === preset.rows && cols === preset.cols;
@@ -683,7 +707,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                       >
                         {[3, 4, 5, 6, 7, 8, 9].map((n) => (
                           <option key={n} value={n}>
-                            {n} 行
+                            {t('flowerWorkbench.rowsN', { n })}
                           </option>
                         ))}
                       </select>
@@ -695,7 +719,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                       >
                         {[3, 4, 5, 6, 7, 8, 9].map((n) => (
                           <option key={n} value={n}>
-                            {n} 列
+                            {t('flowerWorkbench.colsN', { n })}
                           </option>
                         ))}
                       </select>
@@ -707,7 +731,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-secondary px-3 py-1.5 text-sm font-medium text-text-secondary hover:border-error/40 hover:bg-error/10 hover:text-error transition-colors"
                   >
                     <Trash2 className="h-4 w-4" />
-                    清空花田
+                    {t('flowerWorkbench.clearGarden')}
                   </button>
                 </div>
 
@@ -741,12 +765,15 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                           }}
                           title={
                             cell
-                              ? `${getFlowerDisplayName(cell.family, cell.color)}：${
-                                  info?.blocked
-                                    ? '十字 4 格无空位，无法参与杂交判定！'
-                                    : `有效杂交判定 ${info?.judgments ?? 0} 次`
-                                }`
-                              : '空地（可为周围十字花朵提供杂交生长位，点击种植）'
+                              ? info?.blocked
+                                ? t('flowerWorkbench.cellBlockedTooltip', {
+                                    name: getFlowerDisplayName(cell.family, cell.color),
+                                  })
+                                : t('flowerWorkbench.cellActiveTooltip', {
+                                    name: getFlowerDisplayName(cell.family, cell.color),
+                                    count: info?.judgments ?? 0,
+                                  })
+                              : t('flowerWorkbench.emptyCellTooltip')
                           }
                           className={clsx(
                             'relative aspect-square rounded-xl border-2 transition-all flex flex-col items-center justify-center p-1.5 text-center',
@@ -779,7 +806,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                               </span>
                               {info?.blocked ? (
                                 <span className="mt-1 rounded-md bg-error px-1.5 py-0.5 text-xs font-semibold text-white leading-none">
-                                  受阻
+                                  {t('flowerWorkbench.blockedBadge')}
                                 </span>
                               ) : (
                                 <span className="mt-1 rounded-md bg-black/22 px-1.5 py-0.5 text-xs font-mono font-semibold leading-none">
@@ -788,27 +815,33 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                               )}
                             </>
                           ) : (
-                            <span className="text-xs font-medium text-text-muted/75">空位</span>
+                            <span className="text-xs font-medium text-text-muted/75">
+                              {t('flowerWorkbench.emptyBadge')}
+                            </span>
                           )}
                         </button>
                       );
                     })}
                   </div>
                   <p className="mt-4 text-center text-xs text-text-secondary">
-                    左键点击或拖动种植当前画笔花色 · 右键直接擦除为空位
+                    {t('flowerWorkbench.paintHint')}
                   </p>
                 </div>
 
                 {/* 实时统计摘要 */}
                 <div className="grid grid-cols-3 gap-3">
                   <div className="rounded-2xl border border-border bg-bg-primary px-4 py-3.5">
-                    <p className="text-xs font-medium text-text-secondary">总杂交判定次数</p>
+                    <p className="text-xs font-medium text-text-secondary">
+                      {t('flowerWorkbench.totalJudgments')}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-accent tabular-nums">
                       {evaluation.totalJudgments}
                     </p>
                   </div>
                   <div className="rounded-2xl border border-border bg-bg-primary px-4 py-3.5">
-                    <p className="text-xs font-medium text-text-secondary">已种株数 / 空位</p>
+                    <p className="text-xs font-medium text-text-secondary">
+                      {t('flowerWorkbench.plantedVsEmpty')}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-text-primary tabular-nums">
                       {evaluation.plantedCount}{' '}
                       <span className="text-sm font-medium text-text-muted">
@@ -817,7 +850,9 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                     </p>
                   </div>
                   <div className="rounded-2xl border border-border bg-bg-primary px-4 py-3.5">
-                    <p className="text-xs font-medium text-text-secondary">无十字空位受阻</p>
+                    <p className="text-xs font-medium text-text-secondary">
+                      {t('flowerWorkbench.blockedCount')}
+                    </p>
                     <p
                       className={clsx(
                         'mt-1 text-2xl font-bold tabular-nums',
@@ -832,7 +867,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                 {evaluation.outcomeCounts.length > 0 && (
                   <div className="rounded-2xl border border-border bg-bg-primary p-4 space-y-3">
                     <h3 className="text-base font-semibold text-text-primary">
-                      本阵型可触发杂交产出分布
+                      {t('flowerWorkbench.outcomesTitle')}
                     </h3>
                     <div className="flex flex-wrap gap-2.5">
                       {evaluation.outcomeCounts.map((item) => (
@@ -842,7 +877,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                         >
                           <ColorChip family={item.family} color={item.color} size="sm" showFamily />
                           <span className="font-mono font-bold text-accent tabular-nums">
-                            {item.judgments} 次判定
+                            {t('flowerWorkbench.judgmentsCount', { count: item.judgments })}
                           </span>
                         </div>
                       ))}
@@ -855,7 +890,9 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
               <div className="lg:col-span-5 space-y-4">
                 <div className="rounded-2xl border border-border bg-bg-primary p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-semibold text-text-primary">种植花系与画笔</h3>
+                    <h3 className="text-base font-semibold text-text-primary">
+                      {t('flowerWorkbench.brushSectionTitle')}
+                    </h3>
                     <select
                       value={simFamily}
                       onChange={(e) => {
@@ -868,7 +905,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                     >
                       {FLOWER_FAMILIES.map((f) => (
                         <option key={f.id} value={f.id}>
-                          {f.name}
+                          {getFamilyName(f.id)}
                         </option>
                       ))}
                     </select>
@@ -886,7 +923,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                       )}
                     >
                       <Eraser className="h-4 w-4" />
-                      空位橡皮
+                      {t('flowerWorkbench.eraser')}
                     </button>
                     {simTiers.map(({ color }) => (
                       <button
@@ -911,11 +948,11 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                   <div className="flex items-center gap-2">
                     <Wand2 className="h-4.5 w-4.5 text-accent" />
                     <h3 className="text-base font-semibold text-text-primary">
-                      一键生成 {rows}×{cols} 最优高判定阵型
+                      {t('flowerWorkbench.optimalTitle', { rows, cols })}
                     </h3>
                   </div>
                   <p className="text-xs text-text-secondary leading-relaxed">
-                    自动采用稀疏十字空位晶格 + 局部搜索，兼顾「每株保留十字空位」与「最大化九宫格配对数」，比传统棋盘摆法判定次数更高。
+                    {t('flowerWorkbench.optimalDesc')}
                   </p>
                   <div className="space-y-2.5">
                     {simRecipes.map((recipe) => (
@@ -943,7 +980,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                           <ColorChip family={recipe.family} color={recipe.result} size="sm" />
                         </div>
                         <span className="shrink-0 rounded-lg bg-accent/12 px-2.5 py-1 text-xs font-semibold text-accent">
-                          生成
+                          {t('flowerWorkbench.generate')}
                         </span>
                       </button>
                     ))}
@@ -952,7 +989,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                     <div className="flex items-start gap-2 rounded-xl border border-error/35 bg-error/10 p-3 text-xs text-error leading-relaxed">
                       <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                       <span>
-                        当前有 {evaluation.blockedCount} 株花四周（上下左右）没有空位，它们当天不会参与杂交判定。
+                        {t('flowerWorkbench.blockedWarning', { count: evaluation.blockedCount })}
                       </span>
                     </div>
                   )}
@@ -968,9 +1005,11 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
               <div className="rounded-2xl border border-border bg-bg-primary p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-base font-bold text-text-primary">全花系图鉴收集进度</h3>
+                    <h3 className="text-base font-bold text-text-primary">
+                      {t('flowerWorkbench.collectionTitle')}
+                    </h3>
                     <p className="mt-0.5 text-xs text-text-secondary">
-                      勾选你已拥有的花色，下方会自动推荐当前可直接杂交出的新花色。
+                      {t('flowerWorkbench.collectionDesc')}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
@@ -986,7 +1025,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                       className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
-                      重置为仅基础色
+                      {t('flowerWorkbench.resetToBase')}
                     </button>
                   </div>
                 </div>
@@ -1003,7 +1042,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4.5 w-4.5 text-accent" />
                   <h3 className="text-base font-semibold text-text-primary">
-                    当前可直接一步杂交出的未解锁新花（{nextUnlockables.length} 种）
+                    {t('flowerWorkbench.nextUnlockablesTitle', { count: nextUnlockables.length })}
                   </h3>
                 </div>
                 {nextUnlockables.length > 0 ? (
@@ -1015,7 +1054,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                       >
                         <div className="flex flex-wrap items-center gap-1.5 text-sm">
                           <span className="font-semibold text-text-primary mr-1">
-                            {getFamilyDef(recipe.family).name}
+                            {getFamilyName(recipe.family)}
                           </span>
                           <ColorChip family={recipe.family} color={recipe.parentA} size="sm" />
                           <span className="text-text-muted font-bold">+</span>
@@ -1029,14 +1068,14 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                           className="shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/25 transition-colors"
                         >
                           <Wand2 className="h-3.5 w-3.5" />
-                          去排阵
+                          {t('flowerWorkbench.goLayout')}
                         </button>
                       </div>
                     ))}
                   </div>
                 ) : (
                   <p className="text-sm text-text-secondary">
-                    当前暂无可直接一步解锁的新花色（请先勾选你已拥有的基础花色，或你已全图鉴毕业！）。
+                    {t('flowerWorkbench.noNextUnlockables')}
                   </p>
                 )}
               </div>
@@ -1056,7 +1095,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                           : 'bg-bg-primary text-text-secondary border-border hover:bg-bg-hover hover:text-text-primary',
                       )}
                     >
-                      {cat.label}
+                      {getFlowerCategoryLabel(cat.id)}
                     </button>
                   ))}
                 </div>
@@ -1064,7 +1103,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   {collectionFamilies.map((fam) => {
                     const tiers = getFamilyColorTiers(fam.id);
-                    const famOwned = tiers.filter((t) => owned.has(flowerKey(fam.id, t.color))).length;
+                    const famOwned = tiers.filter((item) => owned.has(flowerKey(fam.id, item.color))).length;
                     const allOwned = famOwned === tiers.length;
                     const famPct = Math.round((famOwned / Math.max(1, tiers.length)) * 100);
                     return (
@@ -1075,7 +1114,7 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
                             <span className="text-base font-semibold text-text-primary">
-                              {fam.name}
+                              {getFamilyName(fam.id)}
                             </span>
                             <span
                               className={clsx(
@@ -1093,7 +1132,9 @@ export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProp
                             onClick={() => setFamilyOwnedAll(fam.id, !allOwned)}
                             className="text-xs font-semibold text-accent hover:underline"
                           >
-                            {allOwned ? '仅保留基础' : '全选本花系'}
+                            {allOwned
+                              ? t('flowerWorkbench.keepBaseOnly')
+                              : t('flowerWorkbench.selectAllFamily')}
                           </button>
                         </div>
 

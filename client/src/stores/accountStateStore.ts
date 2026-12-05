@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from '@/utils/paths';
 import { apiGet } from '@/utils/backendApi';
+import i18n from '@/i18n';
 import type { OptionValue } from '@/types/interface';
 
 export interface CollectionKey { name: string; slot: string; color: string }
@@ -97,7 +98,9 @@ export function formatCountdownMs(ms: number): string {
   const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return hours > 0 ? `${hours}时${String(minutes).padStart(2, '0')}分` : `${minutes}分`;
+  return hours > 0
+    ? i18n.t('quickAssist.countdownHM', { hours, minutes: String(minutes).padStart(2, '0') })
+    : i18n.t('quickAssist.countdownM', { minutes });
 }
 
 export function nextDailyResetCountdown(now = Date.now()): string {
@@ -117,16 +120,28 @@ export function cropMarketWindowInfo(now = Date.now()): { label: string; nextLab
     const next = new Date(date);
     next.setHours(PETIT_DAILY_RESET_HOUR, 0, 0, 0);
     if (hour >= 20) next.setDate(next.getDate() + 1);
-    return { label: '晚市', nextLabel: '06:00 早市', countdown: formatCountdownMs(next.getTime() - now) };
+    return {
+      label: i18n.t('quickAssist.marketEvening'),
+      nextLabel: i18n.t('quickAssist.marketNextMorning'),
+      countdown: formatCountdownMs(next.getTime() - now),
+    };
   }
   if (hour >= 12) {
     const next = new Date(date);
     next.setHours(20, 0, 0, 0);
-    return { label: '午市', nextLabel: '20:00 晚市', countdown: formatCountdownMs(next.getTime() - now) };
+    return {
+      label: i18n.t('quickAssist.marketMidday'),
+      nextLabel: i18n.t('quickAssist.marketNextEvening'),
+      countdown: formatCountdownMs(next.getTime() - now),
+    };
   }
   const next = new Date(date);
   next.setHours(12, 0, 0, 0);
-  return { label: '早市', nextLabel: '12:00 午市', countdown: formatCountdownMs(next.getTime() - now) };
+  return {
+    label: i18n.t('quickAssist.marketMorning'),
+    nextLabel: i18n.t('quickAssist.marketNextMidday'),
+    countdown: formatCountdownMs(next.getTime() - now),
+  };
 }
 
 export function petitDailyProgress(

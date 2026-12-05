@@ -317,6 +317,7 @@ pub fn run() {
             commands::tray::set_minimize_to_tray,
             commands::tray::update_tray_icon,
             commands::tray::update_tray_tooltip,
+            commands::tray::update_tray_menu,
             // 配置同步命令（WebUI 实时同步）
             commands::app_config::notify_config_changed,
             commands::app_config::take_config_recovery_notice,

@@ -114,7 +114,7 @@ async function resolveFocusContent(
       const imageDataUrl = await withTimeout(
         maaService.getCachedImage(instanceId),
         5000,
-        '获取截图超时',
+        i18n.t('taskRuntime.screencapTimeout'),
       );
       if (imageDataUrl) {
         // 直接替换为 data URL，用户可自行组装到 Markdown/HTML 中

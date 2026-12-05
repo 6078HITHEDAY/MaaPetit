@@ -9,6 +9,8 @@
  *   友邻(NPC)帮浇水 1~4 次：+15% / +25% / +35% / +50%
  */
 
+import i18n from '@/i18n';
+
 export type FlowerCategoryId = 'permanent' | 'starsea' | 'seasonal';
 
 export type FlowerFamilyId =
@@ -312,15 +314,106 @@ export function flowerKey(family: FlowerFamilyId, color: FlowerColorId): string 
   return `${family}:${color}`;
 }
 
+const EN_FLOWER_CATEGORIES: Record<FlowerCategoryId | 'all', string> = {
+  all: 'All Families',
+  permanent: 'Permanent',
+  starsea: 'Starsea',
+  seasonal: 'Seasonal',
+};
+
+const EN_FLOWER_FAMILY_NAMES: Record<FlowerFamilyId, string> = {
+  daisy: 'Daisy',
+  moon_rose: 'Moon Rose',
+  lily: 'Lily',
+  sunflower: 'Sunflower',
+  king_protea: 'King Protea',
+  amaryllis: 'Amaryllis',
+  dahlia: 'Dahlia',
+  bellflower: 'Bellflower',
+  violet: 'Violet',
+  canna: 'Canna',
+  portulaca: 'Portulaca',
+  agapanthus: 'Agapanthus',
+  winter_adonis: 'Winter Adonis',
+};
+
+const EN_FAMILY_COLOR_NAMES: Partial<Record<FlowerFamilyId, Partial<Record<FlowerColorId, string>>>> = {
+  bellflower: { coral: 'Soft Pink', sky_blue: 'Pale Blue', rose_pink: 'Rose Pink', starlace: 'Starlace' },
+  amaryllis: { orange: 'Tangerine' },
+  winter_adonis: { sky_blue: 'Ice Blue' },
+  agapanthus: { baby_blue: 'Cradle Blue' },
+  violet: { fuchsia: 'Fuchsia', primrose: 'Primrose', twilight: 'Twilight' },
+};
+
+const EN_COLOR_NAMES: Record<FlowerColorId, string> = {
+  white: 'White',
+  yellow: 'Yellow',
+  teal: 'Teal',
+  champagne: 'Champagne',
+  lime: 'Lime',
+  deep_violet: 'Deep Violet',
+  pink: 'Pink',
+  blue: 'Blue',
+  mauve: 'Mauve',
+  cream: 'Cream',
+  black_velvet: 'Black Velvet',
+  golden_yellow: 'Golden',
+  red: 'Red',
+  tangerine: 'Tangerine',
+  green: 'Green',
+  pastel_pink: 'Pastel Pink',
+  purple: 'Purple',
+  blush: 'Blush Peach',
+  russet: 'Russet',
+  sunset: 'Sunset',
+  orange: 'Orange',
+  canary: 'Canary',
+  amethyst: 'Amethyst',
+  coral: 'Coral',
+  sky_blue: 'Sky Blue',
+  rose_pink: 'Rose Pink',
+  starlace: 'Starlace',
+  fuchsia: 'Fuchsia',
+  primrose: 'Primrose',
+  twilight: 'Twilight',
+  night_star: 'Night Star',
+  saffron: 'Saffron',
+  blue_and_white: 'Blue & White',
+  baby_blue: 'Sapphire',
+  frostwhite: 'Frostwhite',
+  jade_gold: 'Jade Gold',
+  pink_sunset: 'Pink Sunset',
+};
+
+function isZhLocale(): boolean {
+  return (i18n.language || '').toLowerCase().startsWith('zh');
+}
+
+export function getFlowerCategoryLabel(id: FlowerCategoryId | 'all'): string {
+  if (!isZhLocale()) return EN_FLOWER_CATEGORIES[id];
+  return FLOWER_CATEGORIES.find((c) => c.id === id)?.label ?? id;
+}
+
 export function getFamilyDef(family: FlowerFamilyId): FlowerFamilyDef {
   return FLOWER_FAMILIES.find((f) => f.id === family) ?? FLOWER_FAMILIES[0];
 }
 
+export function getFamilyName(family: FlowerFamilyId): string {
+  if (!isZhLocale()) return EN_FLOWER_FAMILY_NAMES[family] ?? family;
+  return getFamilyDef(family).name;
+}
+
 export function getColorName(family: FlowerFamilyId, color: FlowerColorId): string {
+  if (!isZhLocale()) {
+    return EN_FAMILY_COLOR_NAMES[family]?.[color] ?? EN_COLOR_NAMES[color];
+  }
   return FAMILY_COLOR_NAMES[family]?.[color] ?? COLOR_NAMES[color];
 }
 
 export function getFlowerDisplayName(family: FlowerFamilyId, color: FlowerColorId): string {
+  if (!isZhLocale()) {
+    return `${getColorName(family, color)} ${getFamilyName(family)}`;
+  }
   return `${getColorName(family, color)}${getFamilyDef(family).name}`;
 }
 

@@ -20,3 +20,15 @@ pub fn update_tray_icon(icon_path: String) -> Result<(), String> {
 pub fn update_tray_tooltip(tooltip: String) -> Result<(), String> {
     tray::update_tray_tooltip(&tooltip)
 }
+
+/// 更新托盘菜单文案
+#[tauri::command]
+pub fn update_tray_menu(
+    app: tauri::AppHandle,
+    show: String,
+    start: String,
+    stop: String,
+    quit: String,
+) -> Result<(), String> {
+    tray::update_tray_menu(&app, &show, &start, &stop, &quit)
+}

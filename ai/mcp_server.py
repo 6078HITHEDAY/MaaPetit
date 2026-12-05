@@ -38,6 +38,33 @@ def read_json(path):
 
 def load_interface():
     data = read_json(ROOT / "interface.json")
+    translations = {}
+    languages = data.get("languages") or {}
+    for lang_key in ("zh_cn", "en_us"):
+        rel = languages.get(lang_key)
+        if rel and (ROOT / rel).is_file():
+            translations = read_json(ROOT / rel)
+            break
+
+    def resolve(value):
+        if isinstance(value, str) and value.startswith("$"):
+            return translations.get(value[1:], value[1:])
+        if isinstance(value, list):
+            return [resolve(item) for item in value]
+        if isinstance(value, dict):
+            return {k: (resolve(v) if k in ("label", "description", "pattern_msg") else v) for k, v in value.items()}
+        return value
+
+    def resolve_tree(obj):
+        if isinstance(obj, list):
+            return [resolve_tree(item) for item in obj]
+        if isinstance(obj, dict):
+            return {
+                k: (resolve(v) if k in ("label", "description", "pattern_msg") else resolve_tree(v))
+                for k, v in obj.items()
+            }
+        return obj
+
     tasks, options, presets, pretasks, global_options = (
         list(data.get("task", [])), dict(data.get("option", {})), list(data.get("preset", [])),
         list(data.get("pretask", [])), list(data.get("global_option", [])))
@@ -48,8 +75,14 @@ def load_interface():
         presets += part.get("preset", [])
         pretasks += part.get("pretask", [])
         global_options += part.get("global_option", [])
-    return {"version": data.get("version"), "tasks": tasks, "options": options, "presets": presets,
-            "pretasks": pretasks, "global_options": global_options}
+    return {
+        "version": data.get("version"),
+        "tasks": resolve_tree(tasks),
+        "options": resolve_tree(options),
+        "presets": resolve_tree(presets),
+        "pretasks": resolve_tree(pretasks),
+        "global_options": global_options,
+    }
 
 
 def visible(task):

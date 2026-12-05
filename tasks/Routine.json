@@ -2,13 +2,13 @@
   "option": {
     "Mail_DeleteRead": {
       "type": "select",
-      "label": "领完后删除已读飞件",
-      "description": "默认仅点击「领取全部」保留记录；开启后会在领完后顺带点击「删除已读」。",
+      "label": "$option.Mail_DeleteRead.label",
+      "description": "$option.Mail_DeleteRead.description",
       "default_case": "keep",
       "cases": [
         {
           "name": "keep",
-          "label": "保留已读飞件（推荐）",
+          "label": "$option.Mail_DeleteRead.case.keep",
           "pipeline_override": {
             "MaaPetit_ClaimMail": {
               "custom_action_param": {
@@ -19,7 +19,7 @@
         },
         {
           "name": "delete",
-          "label": "领完后删除已读",
+          "label": "$option.Mail_DeleteRead.case.delete",
           "pipeline_override": {
             "MaaPetit_ClaimMail": {
               "custom_action_param": {
@@ -32,13 +32,13 @@
     },
     "Redeem_UseBuiltin": {
       "type": "switch",
-      "label": "使用内置公测兑换码",
-      "description": "自动尝试内置的 11 个公测兑换码，已兑换过或失效的码会自动记录并跳过。",
+      "label": "$option.Redeem_UseBuiltin.label",
+      "description": "$option.Redeem_UseBuiltin.description",
       "default_case": "Yes",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启（推荐）",
+          "label": "$option.common.on_recommended",
           "pipeline_override": {
             "MaaPetit_RedeemCodes": {
               "custom_action_param": {
@@ -49,7 +49,7 @@
         },
         {
           "name": "No",
-          "label": "仅兑换自定义码",
+          "label": "$option.Redeem_UseBuiltin.case.No",
           "pipeline_override": {
             "MaaPetit_RedeemCodes": {
               "custom_action_param": {
@@ -62,12 +62,12 @@
     },
     "Redeem_Codes": {
       "type": "input",
-      "label": "自定义补充兑换码",
-      "description": "可选；支持一次填入多个兑换码（空格或逗号分隔），将与内置码一并兑换。",
+      "label": "$option.Redeem_Codes.label",
+      "description": "$option.Redeem_Codes.description",
       "inputs": [
         {
           "name": "codes",
-          "label": "兑换码",
+          "label": "$option.Redeem_Codes.input.codes.label",
           "default": ""
         }
       ],
@@ -81,13 +81,13 @@
     },
     "Nav_Mode": {
       "type": "select",
-      "label": "寻路目标",
-      "description": "默认自动打开地图追踪艾莎莎尼、跑向海边栈桥并对话传送到星空街市；也可仅寻路到指定友邻。",
+      "label": "$option.Nav_Mode.label",
+      "description": "$option.Nav_Mode.description",
       "default_case": "bazaar",
       "cases": [
         {
           "name": "bazaar",
-          "label": "前往星空街市（找艾莎莎尼传送）",
+          "label": "$option.Nav_Mode.case.bazaar",
           "pipeline_override": {
             "MaaPetit_AutoNavigate": {
               "custom_action_param": {
@@ -98,7 +98,7 @@
         },
         {
           "name": "aisashani",
-          "label": "仅寻路找到艾莎莎尼",
+          "label": "$option.Nav_Mode.case.aisashani",
           "pipeline_override": {
             "MaaPetit_AutoNavigate": {
               "custom_action_param": {
@@ -109,7 +109,7 @@
         },
         {
           "name": "custom",
-          "label": "寻路找指定友邻（下方填名字）",
+          "label": "$option.Nav_Mode.case.custom",
           "pipeline_override": {
             "MaaPetit_AutoNavigate": {
               "custom_action_param": {
@@ -122,12 +122,12 @@
     },
     "Nav_CustomNpc": {
       "type": "input",
-      "label": "指定友邻名称",
-      "description": "当寻路目标选择「寻路找指定友邻」时生效（如：云果、莫白、格连、热贝尔）。",
+      "label": "$option.Nav_CustomNpc.label",
+      "description": "$option.Nav_CustomNpc.description",
       "inputs": [
         {
           "name": "npc_name",
-          "label": "友邻名称",
+          "label": "$option.Nav_CustomNpc.input.npc_name.label",
           "default": "艾莎莎尼"
         }
       ],
@@ -143,8 +143,8 @@
   "task": [
     {
       "name": "claim_mail",
-      "label": "领取飞件箱",
-      "description": "通过手机底部栏打开飞件箱，自动切换「日常飞件」与「系统飞件」并点击「领取全部」（支持可选清理已读）。",
+      "label": "$task.claim_mail.label",
+      "description": "$task.claim_mail.description",
       "group": [
         "routine"
       ],
@@ -159,8 +159,8 @@
     },
     {
       "name": "claim_events",
-      "label": "活动中心签到与领奖",
-      "description": "通过手机打开活动中心，自动处理「树下七日七盏茶」签到并安全领取其他带红点活动页的可领奖励（绝不点击购买或前往）。",
+      "label": "$task.claim_events.label",
+      "description": "$task.claim_events.description",
       "group": [
         "routine"
       ],
@@ -172,8 +172,8 @@
     },
     {
       "name": "claim_footprints",
-      "label": "领取足迹手册",
-      "description": "按 L（或从手机打开络米足迹）进入足迹手册，依次领完「常驻」页面中所有已达成的足迹奖励，若已解锁「每日」页签也会自动切换并领完攒满的绕星球圈数奖励。",
+      "label": "$task.claim_footprints.label",
+      "description": "$task.claim_footprints.description",
       "group": [
         "routine"
       ],
@@ -185,8 +185,8 @@
     },
     {
       "name": "claim_encyclopedia",
-      "label": "领取万象收藏",
-      "description": "从手机打开万象收藏，自动识别带橙色礼物角标的分类、子标签、底部收集度里程碑与当前收藏值，点击对应按钮中心安全领取全部奖励。",
+      "label": "$task.claim_encyclopedia.label",
+      "description": "$task.claim_encyclopedia.description",
       "group": [
         "routine"
       ],
@@ -198,8 +198,8 @@
     },
     {
       "name": "claim_bazaar_daily",
-      "label": "星空街市 · 每日交游领奖",
-      "description": "若当前在本星，自动寻路找艾莎莎尼传送到星空街市，再打开「街市导览」领取「每日交游」下所有街乐果冻奖励。",
+      "label": "$task.claim_bazaar_daily.label",
+      "description": "$task.claim_bazaar_daily.description",
       "group": [
         "routine"
       ],
@@ -211,8 +211,8 @@
     },
     {
       "name": "auto_navigate",
-      "label": "自动寻路（前往星空街市 / 找友邻）",
-      "description": "通过地图开启追踪信标，自动转向、冲刺、跳过障碍并绕上栈桥台阶，支持自动找艾莎莎尼传送至星空街市或寻找任意指定友邻。",
+      "label": "$task.auto_navigate.label",
+      "description": "$task.auto_navigate.description",
       "group": [
         "routine"
       ],
@@ -228,8 +228,8 @@
     },
     {
       "name": "redeem_codes",
-      "label": "兑换码兑换",
-      "description": "自动进入 手机 → 设置 → 账号 → 前往兑换，通过内置粘贴按钮批量兑换输入的兑换码并自动确认提示。",
+      "label": "$task.redeem_codes.label",
+      "description": "$task.redeem_codes.description",
       "group": [
         "routine"
       ],

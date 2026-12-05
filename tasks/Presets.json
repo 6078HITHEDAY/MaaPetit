@@ -2,8 +2,8 @@
   "preset": [
     {
       "name": "DailyClaims",
-      "label": "日常领奖",
-      "description": "拆分的独立日常任务：领取飞件箱、活动中心签到与领奖（可按需勾选关闭游戏）。",
+      "label": "$preset.DailyClaims.label",
+      "description": "$preset.DailyClaims.description",
       "icon": "Gift",
       "task": [
         {
@@ -30,8 +30,8 @@
     },
     {
       "name": "Fishing",
-      "label": "定点自动钓鱼",
-      "description": "面向水面手持鱼竿即可开始自动钓鱼。",
+      "label": "$preset.Fishing.label",
+      "description": "$preset.Fishing.description",
       "icon": "Fish",
       "task": [
         {
@@ -46,8 +46,8 @@
     },
     {
       "name": "CoastalFishing",
-      "label": "海岸巡逻自动钓鱼",
-      "description": "站在海边沙滩或浅滩即可启动：自动沿海岸往返巡逻、瞄准鱼影抛竿收线并在遇礁石或栈桥尽头时掉头续跑。",
+      "label": "$preset.CoastalFishing.label",
+      "description": "$preset.CoastalFishing.description",
       "icon": "Compass",
       "task": [
         {
@@ -62,8 +62,8 @@
     },
     {
       "name": "BazaarBridgeFishing",
-      "label": "星空街市绕桥自动钓鱼",
-      "description": "站在星空街市拱桥入口或任一桥角附近启动：自动切钓竿并按 H 形路线在四个桥角间巡航钓鱼。",
+      "label": "$preset.BazaarBridgeFishing.label",
+      "description": "$preset.BazaarBridgeFishing.description",
       "icon": "Compass",
       "task": [
         {

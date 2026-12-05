@@ -434,11 +434,10 @@ export function GeneralSection() {
         <div className="bg-bg-secondary rounded-xl p-4 border border-border">
           <label htmlFor="run-result-webhook" className="flex items-center gap-3">
             <Bell className="w-5 h-5 text-accent" />
-            <span className="font-medium text-text-primary">运行结果推送</span>
+            <span className="font-medium text-text-primary">{t('extraSettings.runResultWebhook')}</span>
           </label>
           <p className="text-xs text-text-muted mt-1 ml-8 leading-5">
-            运行结束后向此地址发送 GET 请求，手动停止时不发送。可用 {'{title}'} 和 {'{content}'} 代表标题和内容，例如 Server酱：
-            https://sctapi.ftqq.com/密钥.send?title={'{title}'}&amp;desp={'{content}'}；Bark：https://api.day.app/密钥/{'{title}'}/{'{content}'}。留空则不推送。
+            {t('extraSettings.runResultWebhookHint')}
           </p>
           <input
             id="run-result-webhook"

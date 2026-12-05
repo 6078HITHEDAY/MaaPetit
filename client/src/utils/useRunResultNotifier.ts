@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import i18n from '@/i18n';
 import { maaService } from '@/services/maaService';
 import { useAppStore } from '@/stores/appStore';
 import { loggers } from '@/utils/logger';
@@ -48,9 +49,20 @@ export function useRunResultNotifier(): void {
         const { runResultWebhook, instanceTaskStatus } = useAppStore.getState();
         const url = runResultWebhook.trim();
         if (!url || !result || instanceTaskStatus[instance.id] === null) continue;
-        const title = result.failed.length ? `MaaPetit：${result.failed.length} 个任务未完成` : 'MaaPetit：任务已完成';
-        const content = [`配置：${instance.name}`, `完成 ${result.succeeded.length} 个`,
-          ...result.failed.length ? [`未完成：${result.failed.join('、')}`] : []].join('\n');
+        const title = result.failed.length
+          ? i18n.t('taskRuntime.notifyFailedTitle', { count: result.failed.length })
+          : i18n.t('taskRuntime.notifySuccessTitle');
+        const content = [
+          i18n.t('taskRuntime.notifyConfig', { name: instance.name }),
+          i18n.t('taskRuntime.notifySucceeded', { count: result.succeeded.length }),
+          ...(result.failed.length
+            ? [
+                i18n.t('taskRuntime.notifyFailedList', {
+                  tasks: result.failed.join(i18n.t('residentAssist.itemSeparator')),
+                }),
+              ]
+            : []),
+        ].join('\n');
         void invoke('send_run_webhook', { url: runResultUrl(url, title, content) })
           .catch((error) => log.warn('运行结果推送失败:', error));
       }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
   Bug,
@@ -27,7 +28,7 @@ import {
 } from '@/stores/accountStateStore';
 import { useAppStore } from '@/stores/appStore';
 import {
-  explorationStatusLabels,
+  getExplorationStatusLabel,
   setExplorationEnabled,
   useExplorationStore,
 } from '@/services/explorationService';
@@ -43,81 +44,31 @@ export interface AccountStatusActionsProps {
 
 interface AssistItemMeta {
   key: ExplorationFeature;
-  label: string;
-  shortLabel: string;
-  hint: string;
   icon: LucideIcon;
 }
 
 const ASSIST_ITEMS: readonly AssistItemMeta[] = [
-  {
-    key: 'AssistDialogue',
-    label: '自动对话',
-    shortLabel: '对话',
-    hint: '对白中自动加速推进，按设置处理选项',
-    icon: MessageSquareMore,
-  },
-  {
-    key: 'AssistPickup',
-    label: '自动拾取',
-    shortLabel: '拾取',
-    hint: '识别「[F] 拾取 / 采集 / 收获」自动按 F，不误触 NPC',
-    icon: Hand,
-  },
-  {
-    key: 'AssistFishing',
-    label: '自动提竿',
-    shortLabel: '提竿',
-    hint: '手动抛竿后咬钩自动收线，支持后台与红线防断线',
-    icon: Fish,
-  },
-  {
-    key: 'AssistAutoEat',
-    label: '自动吃食物',
-    shortLabel: '吃食',
-    hint: '饥饿值为 0 且已配食物时自动按 Z，空槽位自动跳过',
-    icon: Utensils,
-  },
-  {
-    key: 'AssistAutoJump',
-    label: '自动跳跃',
-    shortLabel: '跳跃',
-    hint: '遇到右侧黄色跳跃提示自动按空格翻越障碍',
-    icon: ChevronsUp,
-  },
-  {
-    key: 'AssistAutoCatch',
-    label: '自动赶海',
-    shortLabel: '赶海',
-    hint: '手持赶海钳且出现黄色捕捉提示时自动按左键',
-    icon: Shell,
-  },
-  {
-    key: 'AssistAutoBug',
-    label: '自动捕虫',
-    shortLabel: '捕虫',
-    hint: '手持捕虫网且出现黄色蝴蝶提示时自动按左键',
-    icon: Bug,
-  },
-  {
-    key: 'AssistRhythm',
-    label: '自动节奏挑战',
-    shortLabel: '节奏',
-    hint: '阿莱舞台节奏挑战中纯视觉识别动作并按拍回放 A/W/D',
-    icon: Music,
-  },
+  { key: 'AssistDialogue', icon: MessageSquareMore },
+  { key: 'AssistPickup', icon: Hand },
+  { key: 'AssistFishing', icon: Fish },
+  { key: 'AssistAutoEat', icon: Utensils },
+  { key: 'AssistAutoJump', icon: ChevronsUp },
+  { key: 'AssistAutoCatch', icon: Shell },
+  { key: 'AssistAutoBug', icon: Bug },
+  { key: 'AssistRhythm', icon: Music },
 ];
 
 export function AccountStatusActions({ compact = false }: AccountStatusActionsProps) {
+  const { t } = useTranslation();
   const rawDialogueHotkey = useAppStore((state) => state.hotkeys?.toggleDialogue || 'F9');
   const explorationSettings = useAppStore((state) => state.explorationSettings);
   const dialogueHotkey =
     rawDialogueHotkey === 'MouseX1'
-      ? '侧键1'
+      ? t('mouseKey.x1')
       : rawDialogueHotkey === 'MouseX2'
-        ? '侧键2'
+        ? t('mouseKey.x2')
         : rawDialogueHotkey === 'MouseMiddle'
-          ? '中键'
+          ? t('mouseKey.middle')
           : rawDialogueHotkey;
   const { enabled: assistEnabled, status: assistStatus, error: assistError } = useExplorationStore();
   const [now, setNow] = useState(() => Date.now());
@@ -223,10 +174,12 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         const Icon = item.icon;
         const checked = !!explorationSettings[item.key];
         const isLive = assistEnabled && checked;
+        const itemLabel = t(`residentAssist.features.${item.key}.label`);
+        const itemHint = t(`residentAssist.features.${item.key}.hint`);
         return (
           <label
             key={item.key}
-            title={item.hint}
+            title={itemHint}
             className={clsx(
               'flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2 py-1.5 transition-colors',
               checked
@@ -249,9 +202,9 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[13px] font-medium text-text-primary">{item.label}</span>
+                  <span className="text-[13px] font-medium text-text-primary">{itemLabel}</span>
                 </div>
-                <p className="truncate text-xs text-text-muted">{item.hint}</p>
+                <p className="truncate text-xs text-text-muted">{itemHint}</p>
               </div>
             </div>
             <input
@@ -273,28 +226,28 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       <div className="flex items-center gap-1.5 px-1">
         <span
           className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs text-text-secondary tabular-nums"
-          title={`游戏日 ${dayKey}（06:00 重置），距下次日切 ${resetCountdown}`}
+          title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
         >
           <Clock className="h-3.5 w-3.5 text-accent" />
-          日切 {resetCountdown}
+          {t('quickAssist.resetCompact', { countdown: resetCountdown })}
         </span>
         <button
           type="button"
           onClick={() => setFlowerOpen(true)}
           className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent"
-          title="打开花朵杂交工作台：全花系多代配方反查、花田模拟与收集进度"
+          title={t('quickAssist.flowerWorkbenchTooltip')}
         >
           <Flower2 className="h-3.5 w-3.5 text-accent" />
-          花朵工作台
+          {t('quickAssist.flowerWorkbenchShort')}
         </button>
         <button
           type="button"
           onClick={() => setCookingOpen(true)}
           className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent"
-          title="打开料理食谱工作台：全 104 道料理体力与 Buff 速查、手头食材反查与图鉴收集进度"
+          title={t('quickAssist.cookingWorkbenchTooltip')}
         >
           <ChefHat className="h-3.5 w-3.5 text-accent" />
-          料理工作台
+          {t('quickAssist.cookingWorkbenchShort')}
         </button>
         {isTauri() && (
           <>
@@ -312,16 +265,22 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               title={
                 assistError ||
                 (selectedCount > 0
-                  ? `常驻辅助（${explorationStatusLabels[assistStatus]}，快捷键 ${dialogueHotkey}）：${enabledItems.map((i) => i.label).join('、')}`
-                  : `常驻辅助（快捷键 ${dialogueHotkey}，点击右侧配置按钮勾选需要启用的功能）`)
+                  ? t('residentAssist.compactTooltipSelected', {
+                      status: getExplorationStatusLabel(assistStatus),
+                      hotkey: dialogueHotkey,
+                      items: enabledItems
+                        .map((i) => t(`residentAssist.features.${i.key}.label`))
+                        .join(t('residentAssist.itemSeparator')),
+                    })
+                  : t('residentAssist.compactTooltipEmpty', { hotkey: dialogueHotkey }))
               }
             >
               <Sparkles className="h-3.5 w-3.5" />
               {assistEnabled
-                ? `常驻辅助·开 (${selectedCount})`
+                ? t('residentAssist.compactOn', { count: selectedCount })
                 : selectedCount > 0
-                  ? `常驻辅助 (${selectedCount})`
-                  : '常驻辅助'}
+                  ? t('residentAssist.compactWithCount', { count: selectedCount })
+                  : t('residentAssist.title')}
             </button>
             <button
               ref={configBtnRef}
@@ -333,7 +292,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   ? 'border-accent/50 bg-accent/15 text-accent'
                   : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
-              title="配置常驻辅助启用项"
+              title={t('residentAssist.configTooltip')}
               aria-expanded={menuOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -350,22 +309,23 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                     <div className="flex items-center gap-1.5">
                       <SlidersHorizontal className="h-4 w-4 text-accent" />
                       <span className="text-[13px] font-semibold text-text-primary">
-                        常驻辅助配置（{selectedCount}/{totalCount}）
+                        {t('residentAssist.configTitle', {
+                          selected: selectedCount,
+                          total: totalCount,
+                        })}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setMenuOpen(false)}
                       className="rounded p-1 text-text-muted hover:bg-bg-hover hover:text-text-primary"
-                      aria-label="关闭配置"
+                      aria-label={t('residentAssist.closeConfig')}
                     >
                       <X className="h-4 w-4" />
                     </button>
                   </div>
                   {renderFeatureChecklist()}
-                  <p className="text-xs text-text-muted">
-                    勾选后自动保存配置，点击总开关一键启停所选项。
-                  </p>
+                  <p className="text-xs text-text-muted">{t('residentAssist.compactSaveHint')}</p>
                 </div>,
                 document.body,
               )}
@@ -382,13 +342,15 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-semibold text-text-primary">星布谷地 · 快捷辅助</span>
+            <span className="text-[13px] font-semibold text-text-primary">
+              {t('quickAssist.title')}
+            </span>
             <span className="rounded bg-accent/12 px-1.5 py-0.5 text-xs font-medium text-accent tabular-nums">
               {dayKey}
             </span>
           </div>
           <p className="mt-1 text-xs text-text-secondary tabular-nums">
-            距下次 06:00 日切 {resetCountdown}
+            {t('quickAssist.resetCountdown', { countdown: resetCountdown })}
           </p>
         </div>
       </div>
@@ -396,13 +358,18 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2 text-xs">
         <span className="inline-flex items-center gap-1.5 text-text-secondary">
           <Store className="h-4 w-4 text-accent shrink-0" />
-          <span className="text-[13px] font-semibold text-text-primary">格连菜市</span>
+          <span className="text-[13px] font-semibold text-text-primary">
+            {t('quickAssist.marketTitle')}
+          </span>
           <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-xs font-medium text-text-primary">
             {market.label}
           </span>
         </span>
         <span className="text-xs text-text-secondary tabular-nums">
-          距 {market.nextLabel} {market.countdown}
+          {t('quickAssist.marketNextCountdown', {
+            next: market.nextLabel,
+            countdown: market.countdown,
+          })}
         </span>
       </div>
 
@@ -410,16 +377,16 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         type="button"
         onClick={() => setFlowerOpen(true)}
         className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2.5 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
-        title="打开花朵杂交工作台：全花系多代配方反查、花田摆阵模拟与收集进度"
+        title={t('quickAssist.flowerWorkbenchTooltip')}
       >
         <span className="inline-flex items-center gap-2 min-w-0">
           <Flower2 className="h-4 w-4 shrink-0 text-accent" />
           <span className="truncate text-[13px] font-semibold text-text-primary group-hover:text-accent transition-colors">
-            花朵杂交工作台
+            {t('quickAssist.flowerWorkbench')}
           </span>
         </span>
         <span className="shrink-0 text-xs text-text-secondary group-hover:text-accent transition-colors">
-          配方 · 模拟 · 收集
+          {t('quickAssist.flowerWorkbenchMeta')}
         </span>
       </button>
 
@@ -427,16 +394,16 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         type="button"
         onClick={() => setCookingOpen(true)}
         className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2.5 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
-        title="打开料理食谱工作台：全 104 道料理体力与 Buff 速查、手头食材反查与图鉴收集进度"
+        title={t('quickAssist.cookingWorkbenchTooltip')}
       >
         <span className="inline-flex items-center gap-2 min-w-0">
           <ChefHat className="h-4 w-4 shrink-0 text-accent" />
           <span className="truncate text-[13px] font-semibold text-text-primary group-hover:text-accent transition-colors">
-            料理食谱工作台
+            {t('quickAssist.cookingWorkbench')}
           </span>
         </span>
         <span className="shrink-0 text-xs text-text-secondary group-hover:text-accent transition-colors">
-          食谱 · 反查 · 图鉴
+          {t('quickAssist.cookingWorkbenchMeta')}
         </span>
       </button>
 
@@ -454,10 +421,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           {/* 统一总开关行 */}
           <label
             className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5"
-            title={
-              assistError ||
-              '一键启停所有已勾选的常驻辅助功能，点击下方「配置项」展开二级菜单勾选子项'
-            }
+            title={assistError || t('residentAssist.masterTooltip')}
           >
             <div className="min-w-0 flex items-center gap-2">
               <Sparkles
@@ -472,7 +436,9 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[13px] font-semibold text-text-primary">常驻辅助</span>
+                  <span className="text-[13px] font-semibold text-text-primary">
+                    {t('residentAssist.title')}
+                  </span>
                   <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-xs font-mono text-text-secondary">
                     {dialogueHotkey}
                   </span>
@@ -487,15 +453,18 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                             : 'bg-bg-secondary text-text-muted',
                       )}
                     >
-                      {explorationStatusLabels[assistStatus]}
+                      {getExplorationStatusLabel(assistStatus)}
                     </span>
                   )}
                 </div>
                 <p className="mt-0.5 truncate text-xs text-text-muted">
                   {assistError ||
                     (selectedCount > 0
-                      ? `已选 ${selectedCount}/${totalCount} 项，总开关一键启停`
-                      : '尚未勾选子项，请先在下方配置')}
+                      ? t('residentAssist.selectedSummary', {
+                          selected: selectedCount,
+                          total: totalCount,
+                        })
+                      : t('residentAssist.noneSelectedHint'))}
                 </p>
               </div>
             </div>
@@ -528,16 +497,18 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                         : 'bg-bg-tertiary text-text-secondary',
                     )}
                   >
-                    {item.shortLabel}
+                    {t(`residentAssist.features.${item.key}.shortLabel`)}
                   </span>
                 ))
               ) : (
-                <span className="text-xs text-text-muted">点击配置常驻功能项</span>
+                <span className="text-xs text-text-muted">
+                  {t('residentAssist.clickToConfigure')}
+                </span>
               )}
             </div>
             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-text-secondary">
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{menuOpen ? '收起' : '配置'}</span>
+              <span>{menuOpen ? t('residentAssist.collapse') : t('residentAssist.configure')}</span>
               <ChevronDown
                 className={clsx('h-3.5 w-3.5 transition-transform', menuOpen && 'rotate-180')}
               />
@@ -549,7 +520,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             <div className="border-t border-border/60 bg-bg-secondary/70 p-2.5 space-y-2 rounded-b-lg">
               {renderFeatureChecklist()}
               <p className="px-1 text-xs text-text-muted">
-                勾选即时保存；常驻总开关开启时实时生效，关闭后保留所选配置。
+                {t('residentAssist.expandedSaveHint')}
               </p>
             </div>
           )}

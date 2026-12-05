@@ -91,6 +91,72 @@ import { cacheTaskEnabledForController } from '@/utils/taskControllerCache';
 // 从独立模块导入类型和辅助函数
 import type { AppState, LogEntry, TaskRunStatus } from './types';
 
+/**
+ * 解析带回退的 interface 国际化文本。
+ */
+function lookupInterfaceI18n(
+  text: string | undefined,
+  lang: string,
+  allTranslations: Record<string, Record<string, string>>,
+): string {
+  if (!text) return '';
+  if (!text.startsWith('$')) return text;
+
+  const key = text.slice(1);
+  const exact = allTranslations[lang]?.[key];
+  if (exact) return exact;
+
+  const fallbackOrder = lang.startsWith('zh') ? ['zh_cn', 'en_us'] : ['en_us', 'zh_cn'];
+  for (const fb of fallbackOrder) {
+    const val = allTranslations[fb]?.[key];
+    if (val) return val;
+  }
+  return key;
+}
+
+/**
+ * 若实例标签名与某个预设在任意已加载语言中的名称一致，则同步更新为当前语言名称（不影响用户自定义改名）。
+ */
+function syncPresetInstanceNames(
+  instances: Instance[],
+  pi: ProjectInterface | null,
+  allTranslations: Record<string, Record<string, string>>,
+  langKey: string,
+): Instance[] {
+  const presets = pi?.preset;
+  if (!presets || presets.length === 0 || instances.length === 0) return instances;
+
+  const langKeys = Object.keys(allTranslations);
+  if (langKeys.length === 0) return instances;
+
+  const presetMatchers = presets.map((preset) => {
+    const known = new Set<string>([preset.name]);
+    if (preset.label) {
+      if (!preset.label.startsWith('$')) {
+        known.add(preset.label);
+      } else {
+        for (const k of langKeys) {
+          const resolved = lookupInterfaceI18n(preset.label, k, allTranslations);
+          if (resolved) known.add(resolved);
+        }
+      }
+    }
+    const targetName = lookupInterfaceI18n(preset.label, langKey, allTranslations) || preset.name;
+    return { known, targetName };
+  });
+
+  let changed = false;
+  const next = instances.map((inst) => {
+    const matched = presetMatchers.find((m) => m.known.has(inst.name));
+    if (matched && matched.targetName && matched.targetName !== inst.name) {
+      changed = true;
+      return { ...inst, name: matched.targetName };
+    }
+    return inst;
+  });
+  return changed ? next : instances;
+}
+
 /** 低于该速度（字节/秒）视为慢速下载 */
 const SLOW_DOWNLOAD_SPEED_BPS = 1024 * 1024;
 
@@ -283,8 +349,17 @@ export const useAppStore = create<AppState>()(
       if (!isTauri()) patchWebUIAppearance({ accentColor: accent });
     },
     setLanguage: (lang) => {
-      set({ language: lang });
       setI18nLanguage(lang);
+      const langKey = getInterfaceLangKey(lang);
+      set((state) => ({
+        language: lang,
+        instances: syncPresetInstanceNames(
+          state.instances,
+          state.projectInterface,
+          state.interfaceTranslations,
+          langKey,
+        ),
+      }));
       if (!isTauri()) patchWebUIAppearance({ language: lang });
     },
     setBackgroundImage: (path) => {
@@ -423,12 +498,22 @@ export const useAppStore = create<AppState>()(
     dataPath: '.',
     setProjectInterface: (pi) => set({ projectInterface: pi }),
     setInterfaceTranslations: (lang, translations) =>
-      set((state) => ({
-        interfaceTranslations: {
+      set((state) => {
+        const nextTranslations = {
           ...state.interfaceTranslations,
           [lang]: translations,
-        },
-      })),
+        };
+        const langKey = getInterfaceLangKey(state.language);
+        return {
+          interfaceTranslations: nextTranslations,
+          instances: syncPresetInstanceNames(
+            state.instances,
+            state.projectInterface,
+            nextTranslations,
+            langKey,
+          ),
+        };
+      }),
     setBasePath: (path) => set({ basePath: path }),
     setDataPath: (path) => set({ dataPath: path }),
 
@@ -1092,12 +1177,7 @@ export const useAppStore = create<AppState>()(
 
     // 国际化文本解析
     resolveI18nText: (text, lang) => {
-      if (!text) return '';
-      if (!text.startsWith('$')) return text;
-
-      const key = text.slice(1);
-      const translations = get().interfaceTranslations[lang];
-      return translations?.[key] || key;
+      return lookupInterfaceI18n(text, lang, get().interfaceTranslations);
     },
 
     // 配置导入
@@ -1351,8 +1431,15 @@ export const useAppStore = create<AppState>()(
             ? instances[0].id
             : null;
 
-      set({
+      const syncedInstances = syncPresetInstanceNames(
         instances,
+        pi,
+        get().interfaceTranslations,
+        getInterfaceLangKey(effectiveLanguage),
+      );
+
+      set({
+        instances: syncedInstances,
         activeInstanceId,
         explorationSettings,
         explorationEnabled: config.settings.explorationEnabled ?? false,

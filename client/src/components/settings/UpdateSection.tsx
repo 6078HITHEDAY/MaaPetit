@@ -163,7 +163,7 @@ export function UpdateSection() {
       }
     }
     if (invalid.length > 0) {
-      setMirrorsError(`地址格式无效：${invalid[0]}（需以 https:// 或 http:// 开头）`);
+      setMirrorsError(t('extraSettings.customMirrorsInvalid', { url: invalid[0] }));
       return;
     }
     setMirrorChyanCustomMirrors(valid);
@@ -564,10 +564,14 @@ export function UpdateSection() {
               <div className="pt-4 border-t border-border">
                 <div className="flex items-center gap-3 mb-3">
                   <Globe className="w-5 h-5 text-accent" />
-                  <span className="font-medium text-text-primary">自定义 GitHub 镜像站（可选）</span>
+                  <span className="font-medium text-text-primary">
+                    {t('extraSettings.customMirrorsTitle')}
+                  </span>
                   {(mirrorChyanSettings.customMirrors?.length ?? 0) > 0 && (
                     <span className="ml-auto text-xs text-accent">
-                      已启用 {mirrorChyanSettings.customMirrors!.length} 个
+                      {t('extraSettings.customMirrorsCount', {
+                        count: mirrorChyanSettings.customMirrors!.length,
+                      })}
                     </span>
                   )}
                 </div>
@@ -579,7 +583,7 @@ export function UpdateSection() {
                     setMirrorsError(null);
                   }}
                   onBlur={handleMirrorsBlur}
-                  placeholder={'每行填写一个镜像前缀，例如：\nhttps://gh-proxy.org'}
+                  placeholder={t('extraSettings.customMirrorsPlaceholder')}
                   className={clsx(
                     'w-full px-3 py-2 rounded-lg bg-bg-tertiary border text-sm font-mono text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 resize-y',
                     mirrorsError ? 'border-error' : 'border-border',
@@ -594,10 +598,10 @@ export function UpdateSection() {
                 <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-bg-tertiary/60 px-3 py-2">
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-text-primary">
-                      关闭测速，仅使用自定义镜像站
+                      {t('extraSettings.customMirrorsOnly')}
                     </div>
                     <p className="mt-0.5 text-[11px] text-text-muted leading-relaxed">
-                      开启后跳过并发测速与 GitHub 直连，按上方顺序仅使用你指定的镜像站（仍强制校验官方 SHA-256）。
+                      {t('extraSettings.customMirrorsOnlyHint')}
                     </p>
                   </div>
                   <input
@@ -613,13 +617,11 @@ export function UpdateSection() {
                   (mirrorChyanSettings.customMirrors?.length ?? 0) === 0 && (
                     <p className="mt-1.5 text-xs text-warning flex items-center gap-1">
                       <AlertTriangle className="w-3 h-3 shrink-0" />
-                      <span>请先在上方填写至少一个镜像站地址，否则仍会走默认线路。</span>
+                      <span>{t('extraSettings.customMirrorsEmptyWarn')}</span>
                     </p>
                   )}
                 <div className="mt-2.5 text-xs text-text-muted leading-relaxed">
-                  <p>
-                    默认在免费线路更新时对镜像站与 GitHub 直连并发测速择优；所有配置保存在用户目录中，软件更新不会被覆盖。
-                  </p>
+                  <p>{t('extraSettings.customMirrorsHint')}</p>
                 </div>
               </div>
             )}

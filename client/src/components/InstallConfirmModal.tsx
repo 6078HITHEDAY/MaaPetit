@@ -160,7 +160,7 @@ export function InstallConfirmModal() {
       (async () => {
         if (!downloadSavePath || !basePath || !updateInfo) {
           setInstallStatus('failed');
-          setInstallError('下载路径无效');
+          setInstallError(t('taskRuntime.invalidDownloadPath'));
           return;
         }
 

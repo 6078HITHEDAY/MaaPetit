@@ -5,7 +5,7 @@
   "setting": [
     {
       "name": "runtime_behavior",
-      "label": "运行行为",
+      "label": "$setting.runtime_behavior.label",
       "option": [
         "FocusLostBehavior"
       ],
@@ -15,13 +15,13 @@
   "option": {
     "FocusLostBehavior": {
       "type": "select",
-      "label": "游戏离开前台时",
-      "description": "任务运行中切出游戏时的处理方式。自动暂停（默认）：等你切回游戏后继续。回到游戏：每隔几秒把游戏切回前台继续运行。后台运行：仅支持纯界面领奖类任务，点击时暂时借用鼠标并自动归还，自动寻路/钓鱼等前台任务会自动置灰跳过。",
+      "label": "$option.FocusLostBehavior.label",
+      "description": "$option.FocusLostBehavior.description",
       "default_case": "Pause",
       "cases": [
         {
           "name": "Pause",
-          "label": "自动暂停",
+          "label": "$option.FocusLostBehavior.case.Pause",
           "pipeline_override": {
             "MaaPetit_FocusLost": {
               "custom_action_param": {
@@ -32,7 +32,7 @@
         },
         {
           "name": "Return",
-          "label": "回到游戏",
+          "label": "$option.FocusLostBehavior.case.Return",
           "pipeline_override": {
             "MaaPetit_FocusLost": {
               "custom_action_param": {
@@ -43,7 +43,7 @@
         },
         {
           "name": "Background",
-          "label": "后台运行（点击时暂时借用鼠标）",
+          "label": "$option.FocusLostBehavior.case.Background",
           "pipeline_override": {
             "MaaPetit_FocusLost": {
               "custom_action_param": {

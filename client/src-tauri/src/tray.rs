@@ -186,3 +186,37 @@ pub fn update_tray_tooltip(tooltip: &str) -> Result<(), String> {
         Err("Tray icon not initialized".to_string())
     }
 }
+
+/// 更新托盘右键菜单文案（跟随前端语言切换）
+pub fn update_tray_menu(
+    app: &AppHandle,
+    show: &str,
+    start: &str,
+    stop: &str,
+    quit: &str,
+) -> Result<(), String> {
+    let show_i = MenuItem::with_id(app, "show", show, true, None::<&str>)
+        .map_err(|e| format!("Failed to create show menu item: {}", e))?;
+    let start_i = MenuItem::with_id(app, "start", start, true, None::<&str>)
+        .map_err(|e| format!("Failed to create start menu item: {}", e))?;
+    let stop_i = MenuItem::with_id(app, "stop", stop, true, None::<&str>)
+        .map_err(|e| format!("Failed to create stop menu item: {}", e))?;
+    let quit_i = MenuItem::with_id(app, "quit", quit, true, None::<&str>)
+        .map_err(|e| format!("Failed to create quit menu item: {}", e))?;
+
+    let menu = Menu::with_items(app, &[&show_i, &start_i, &stop_i, &quit_i])
+        .map_err(|e| format!("Failed to build tray menu: {}", e))?;
+
+    let tray_mutex = TRAY_ICON.get_or_init(|| Mutex::new(None));
+    let guard = tray_mutex
+        .lock()
+        .map_err(|e| format!("Failed to lock tray mutex: {}", e))?;
+
+    if let Some(tray) = guard.as_ref() {
+        tray.set_menu(Some(menu))
+            .map_err(|e| format!("Failed to set tray menu: {}", e))?;
+        Ok(())
+    } else {
+        Err("Tray icon not initialized".to_string())
+    }
+}

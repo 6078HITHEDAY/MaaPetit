@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 
 const MOUSE_KEYS = ['MouseLeft', 'MouseMiddle', 'MouseRight', 'Thumb1', 'Thumb2'];
@@ -35,6 +36,7 @@ export function GameKeyInput({ value, onChange, placeholder, disabled, className
   disabled?: boolean;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -70,17 +72,17 @@ export function GameKeyInput({ value, onChange, placeholder, disabled, className
         chord = true;
         pendingKey = null;
         pendingMouse = null;
-        setError('暂不支持组合键，请松开所有按键后再按一个键。');
+        setError(t('gameKeyInput.errorChord'));
         return;
       }
       if (chord) return;
       const name = gameKeyName(event.code);
       if (!name) {
-        setError('未识别这个按键，请重试或手动填写键名。');
+        setError(t('gameKeyInput.errorUnknown'));
         return;
       }
       pendingKey = { code: event.code, name };
-      setError('松开该按键以完成录入。');
+      setError(t('gameKeyInput.releaseToFinish'));
     };
     const keyUp = (event: KeyboardEvent) => {
       block(event);
@@ -102,7 +104,7 @@ export function GameKeyInput({ value, onChange, placeholder, disabled, className
         chord = true;
         pendingKey = null;
         pendingMouse = null;
-        setError('暂不支持组合键，请松开键盘后再点击鼠标。');
+        setError(t('gameKeyInput.errorMouseChord'));
         return;
       }
       const name = MOUSE_KEYS[event.button];
@@ -164,7 +166,7 @@ export function GameKeyInput({ value, onChange, placeholder, disabled, className
         placeholder={placeholder}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        aria-label="键名，可手动填写"
+        aria-label={t('gameKeyInput.ariaLabel')}
         className="w-full min-w-0 px-3 py-1.5 text-sm rounded-lg border bg-bg-secondary text-text-primary border-border focus:outline-none focus:ring-1 focus:border-accent focus:ring-accent/20"
       />
       <button
@@ -172,18 +174,18 @@ export function GameKeyInput({ value, onChange, placeholder, disabled, className
         disabled={disabled}
         onClick={() => { setError(''); setCapturing(true); }}
         className="shrink-0 px-3 py-1.5 text-sm rounded-lg border border-border text-accent hover:bg-bg-active disabled:opacity-50"
-      >录入</button>
+      >{t('gameKeyInput.record')}</button>
       {capturing && !disabled && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-6" role="dialog" aria-modal="true" aria-label="录入游戏键位">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-6" role="dialog" aria-modal="true" aria-label={t('gameKeyInput.dialogTitle')}>
           <div className="w-full max-w-sm rounded-xl border border-border bg-bg-secondary p-5 shadow-2xl">
-            <h3 className="text-base font-semibold text-text-primary">录入游戏键位</h3>
-            <p className="mt-2 text-sm text-text-secondary">按下一个键盘按键，或在下方区域点击鼠标键。</p>
+            <h3 className="text-base font-semibold text-text-primary">{t('gameKeyInput.dialogTitle')}</h3>
+            <p className="mt-2 text-sm text-text-secondary">{t('gameKeyInput.dialogPrompt')}</p>
             <div ref={captureRef} tabIndex={-1} className="mt-4 rounded-lg border-2 border-dashed border-accent/60 bg-bg-tertiary p-7 text-center text-sm text-text-primary outline-none">
-              等待按键…<br /><span className="text-xs text-text-muted">支持左右键、中键、侧键 1 和侧键 2</span>
+              {t('gameKeyInput.waiting')}<br /><span className="text-xs text-text-muted">{t('gameKeyInput.mouseSupportHint')}</span>
             </div>
-            <p className="mt-3 text-xs text-text-muted">Esc 也可录入；取消请点击按钮。切换窗口会取消录入。</p>
+            <p className="mt-3 text-xs text-text-muted">{t('gameKeyInput.escHint')}</p>
             {error && <p className="mt-2 text-xs text-error" role="status">{error}</p>}
-            <div className="mt-4 flex justify-end"><button type="button" onClick={() => setCapturing(false)} className="rounded-lg border border-border px-4 py-1.5 text-sm text-text-primary hover:bg-bg-active">取消</button></div>
+            <div className="mt-4 flex justify-end"><button type="button" onClick={() => setCapturing(false)} className="rounded-lg border border-border px-4 py-1.5 text-sm text-text-primary hover:bg-bg-active">{t('common.cancel')}</button></div>
           </div>
         </div>, document.body,
       )}

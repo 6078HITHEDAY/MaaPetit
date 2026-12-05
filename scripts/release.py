@@ -136,6 +136,9 @@ def verify_source():
     for imported in interface.get("import", []):
         if not (ROOT / imported).is_file():
             raise ValueError(f"Missing interface import: {imported}")
+    for lang, lang_path in interface.get("languages", {}).items():
+        if not (ROOT / lang_path).is_file():
+            raise ValueError(f"Missing interface language file [{lang}]: {lang_path}")
     files = list(source_files())
     for path in files:
         # TypeScript config files use JSONC and are checked by the frontend build.

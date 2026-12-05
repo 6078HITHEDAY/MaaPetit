@@ -10,20 +10,16 @@ const MOUSE_BUTTON_NAMES: Record<number, string> = {
   4: 'MouseX2',
 };
 
-const MOUSE_DISPLAY_LABELS: Record<string, string> = {
-  MouseMiddle: '鼠标中键 (MouseMiddle)',
-  MouseX1: '侧键 1 (MouseX1)',
-  MouseX2: '侧键 2 (MouseX2)',
-};
-
-function formatHotkeyDisplay(value: string): string {
-  return MOUSE_DISPLAY_LABELS[value] || value;
-}
-
 export function HotkeySection() {
   const { t } = useTranslation();
   const { hotkeys, setHotkeys } = useAppStore();
   const globalHotkeyError = useAppStore((state) => state.globalHotkeyError);
+  const formatHotkeyDisplay = (value: string): string => {
+    if (value === 'MouseMiddle') return t('mouseKey.middleFull');
+    if (value === 'MouseX1') return t('mouseKey.x1Full');
+    if (value === 'MouseX2') return t('mouseKey.x2Full');
+    return value;
+  };
   const toggleDialogueKey = hotkeys.toggleDialogue || 'F9';
   const hasConflict =
     hotkeys.startTasks === hotkeys.stopTasks ||
@@ -59,7 +55,7 @@ export function HotkeySection() {
       <DesktopOnlyWrapper>
         <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-4">
           <p className="text-xs text-text-muted">
-            {t('settings.hotkeysHint')}（支持键盘按键、组合键以及鼠标侧键 1 / 侧键 2 / 中键）
+            {t('settings.hotkeysHint')}{t('residentAssist.hotkeyHintExtra')}
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -123,7 +119,7 @@ export function HotkeySection() {
             <div className="space-y-2">
               <label className="flex items-center gap-2 text-xs font-medium text-text-secondary">
                 <Sparkles className="w-3 h-3 text-accent" />
-                <span>开关常驻辅助</span>
+                <span>{t('residentAssist.hotkeyToggleLabel')}</span>
               </label>
               <input
                 type="text"

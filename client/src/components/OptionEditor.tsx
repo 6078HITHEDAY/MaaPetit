@@ -27,7 +27,7 @@ import {
   Check,
   ChevronRight,
 } from 'lucide-react';
-import { getInterfaceLangKey } from '@/i18n';
+import i18n, { getInterfaceLangKey } from '@/i18n';
 import { findSwitchCase } from '@/utils/optionHelpers';
 import { getCheckboxMaxCount, getCheckboxMinCount } from '@/utils/checkboxOptionValidation';
 import { stripInlineRichText } from '@/utils/richText';
@@ -178,7 +178,7 @@ function OptionLabelWithIncompatible({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <OptionDescription description={description} basePath={basePath} translations={translations} label={`${stripInlineRichText(label)}说明`}>
+      <OptionDescription description={description} basePath={basePath} translations={translations} label={i18n.t('taskRuntime.helpTipSuffix', { label: stripInlineRichText(label) })}>
         <OptionLabel label={label} icon={icon} basePath={basePath} />
       </OptionDescription>
       {inactiveHint && (
@@ -217,7 +217,7 @@ function OptionDescription({
   description,
   basePath,
   translations,
-  label = '说明',
+  label,
   inverted = false,
   children,
 }: {
@@ -333,7 +333,7 @@ function InputField({
     try {
       const regex = new RegExp(input.verify);
       if (!regex.test(value)) {
-        return patternMsg || `输入不符合格式要求`;
+        return patternMsg || i18n.t('taskRuntime.inputFormatError');
       }
     } catch {
       // 正则无效，跳过验证
@@ -358,7 +358,7 @@ function InputField({
             />
           )}
           {labelContent || <RichLabel text={inputLabel} className="text-sm text-text-tertiary truncate" />}
-          <HelpTip content={inputDescription} label={`${stripInlineRichText(inputLabel)}说明`} />
+          <HelpTip content={inputDescription} label={i18n.t('taskRuntime.helpTipSuffix', { label: stripInlineRichText(inputLabel) })} />
         </div>
         {isHotkey ? (
           <HotkeyInput
@@ -1617,7 +1617,7 @@ export function SwitchGrid({ instanceId, taskId, items, disabled = false }: Swit
             </Tooltip>
             <OptionDescription description={item.description} basePath={basePath}
               translations={interfaceTranslations[getInterfaceLangKey(language)]}
-              label={`${stripInlineRichText(item.label)}说明`} />
+              label={i18n.t('taskRuntime.helpTipSuffix', { label: stripInlineRichText(item.label) })} />
             {item.isChecked && <Check className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />}
           </div>
         );

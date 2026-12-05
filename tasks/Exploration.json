@@ -7,8 +7,8 @@
   "setting": [
     {
       "name": "pickup_assist",
-      "label": "自动拾取过滤",
-      "description": "配置常驻自动拾取的默认雪球屏蔽、排除关键词与补充触发词。",
+      "label": "$setting.pickup_assist.label",
+      "description": "$setting.pickup_assist.description",
       "option": [
         "AssistPickupSkipSnowball",
         "AssistPickupBlacklist",
@@ -20,13 +20,13 @@
   "option": {
     "AssistPickupSkipSnowball": {
       "type": "switch",
-      "label": "自动拾取屏蔽雪球",
-      "description": "雪地跑图时自动忽略「拾取雪球」提示，防止背包被路边雪球塞满或打断移动。",
+      "label": "$option.AssistPickupSkipSnowball.label",
+      "description": "$option.AssistPickupSkipSnowball.description",
       "default_case": "Yes",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启（推荐）",
+          "label": "$option.common.on_recommended",
           "pipeline_override": {
             "MaaPetit_Assist_PickupFilter": {
               "custom_action_param": {
@@ -37,7 +37,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_PickupFilter": {
               "custom_action_param": {
@@ -50,12 +50,12 @@
     },
     "AssistPickupBlacklist": {
       "type": "input",
-      "label": "自动拾取排除关键词（黑名单）",
-      "description": "可选；交互提示包含任一关键词时不触发拾取（支持逗号、顿号或空格分隔，优先级高于白名单）。",
+      "label": "$option.AssistPickupBlacklist.label",
+      "description": "$option.AssistPickupBlacklist.description",
       "inputs": [
         {
           "name": "keywords",
-          "label": "排除词",
+          "label": "$option.AssistDialogueChoiceBlacklist.input.keywords.label",
           "default": ""
         }
       ],
@@ -69,12 +69,12 @@
     },
     "AssistPickupWhitelist": {
       "type": "input",
-      "label": "自动拾取补充触发词（白名单）",
-      "description": "可选；除内置安全词（拾取/采集/收获/摘取/拔草等）外，额外允许触发自动交互的提示词（逗号、顿号或空格分隔）。",
+      "label": "$option.AssistPickupWhitelist.label",
+      "description": "$option.AssistPickupWhitelist.description",
       "inputs": [
         {
           "name": "keywords",
-          "label": "触发词",
+          "label": "$option.AssistPickupWhitelist.input.keywords.label",
           "default": ""
         }
       ],
@@ -88,13 +88,13 @@
     },
     "AssistDialogue": {
       "type": "switch",
-      "label": "自动对话",
-      "description": "检测到对白气泡时自动按推进键加速显现并推进，遇到对话选项按设置处理。",
+      "label": "$option.AssistDialogue.label",
+      "description": "$option.AssistDialogue.description",
       "default_case": "Yes",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_Dialogue": {
               "custom_action_param": {
@@ -105,7 +105,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_Dialogue": {
               "custom_action_param": {
@@ -118,13 +118,13 @@
     },
     "AssistPickup": {
       "type": "switch",
-      "label": "自动拾取",
-      "description": "跑图经过杂草、果实、掉落物等弹出「[F] 拾取 / 采集 / 收获」提示时自动按交互键拾取，绝不误触 NPC 对话。",
+      "label": "$option.AssistPickup.label",
+      "description": "$option.AssistPickup.description",
       "default_case": "No",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_Pickup": {
               "custom_action_param": {
@@ -135,7 +135,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_Pickup": {
               "custom_action_param": {
@@ -148,13 +148,13 @@
     },
     "AssistFishing": {
       "type": "switch",
-      "label": "自动提竿",
-      "description": "手动抛竿后常驻监测咬钩图标，鱼上钩时自动按住左键收线并在鱼线变红时自动松手防断线，收竿后自动松开。",
+      "label": "$option.AssistFishing.label",
+      "description": "$option.AssistFishing.description",
       "default_case": "No",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_Fishing": {
               "custom_action_param": {
@@ -165,7 +165,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_Fishing": {
               "custom_action_param": {
@@ -178,13 +178,13 @@
     },
     "AssistAutoEat": {
       "type": "switch",
-      "label": "自动吃食物",
-      "description": "常驻监测右下角饥饿值，为 0 且快捷栏已配置食物时自动按 Z 吃食物；未配置食物时自动跳过。",
+      "label": "$option.AssistAutoEat.label",
+      "description": "$option.AssistAutoEat.description",
       "default_case": "No",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_AutoEat": {
               "custom_action_param": {
@@ -195,7 +195,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_AutoEat": {
               "custom_action_param": {
@@ -208,13 +208,13 @@
     },
     "AssistAutoJump": {
       "type": "switch",
-      "label": "自动跳跃",
-      "description": "跑图经过低矮障碍或草丛弹出右侧黄色跳跃提示时，自动按空格翻越。",
+      "label": "$option.AssistAutoJump.label",
+      "description": "$option.AssistAutoJump.description",
       "default_case": "No",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_AutoJump": {
               "custom_action_param": {
@@ -225,7 +225,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_AutoJump": {
               "custom_action_param": {
@@ -238,13 +238,13 @@
     },
     "AssistAutoCatch": {
       "type": "switch",
-      "label": "自动赶海",
-      "description": "画面出现黄色赶海捕捉提示图标时，自动按左键捕捉。",
+      "label": "$option.AssistAutoCatch.label",
+      "description": "$option.AssistAutoCatch.description",
       "default_case": "No",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_AutoCatch": {
               "custom_action_param": {
@@ -255,7 +255,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_AutoCatch": {
               "custom_action_param": {
@@ -268,13 +268,13 @@
     },
     "AssistAutoBug": {
       "type": "switch",
-      "label": "自动捕虫",
-      "description": "画面出现黄色蝴蝶捕捉提示图标时，自动按左键捕捉。",
+      "label": "$option.AssistAutoBug.label",
+      "description": "$option.AssistAutoBug.description",
       "default_case": "No",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_AutoBug": {
               "custom_action_param": {
@@ -285,7 +285,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_AutoBug": {
               "custom_action_param": {
@@ -298,13 +298,13 @@
     },
     "AssistRhythm": {
       "type": "switch",
-      "label": "自动节奏挑战",
-      "description": "参加星空街市阿莱舞台「节奏挑战」时自动识别主持人动作并按节拍回放 A/W/D，不依赖音频、自适应曲速。",
+      "label": "$option.AssistRhythm.label",
+      "description": "$option.AssistRhythm.description",
       "default_case": "No",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启",
+          "label": "$option.common.on",
           "pipeline_override": {
             "MaaPetit_Assist_Rhythm": {
               "custom_action_param": {
@@ -315,7 +315,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_Rhythm": {
               "custom_action_param": {

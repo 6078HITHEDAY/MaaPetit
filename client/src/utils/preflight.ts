@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import i18n from '@/i18n';
 import { useAppStore } from '@/stores/appStore';
 import type { Instance } from '@/types/interface';
 import { isTauri } from '@/utils/paths';
@@ -41,8 +42,8 @@ export async function preflightIssues(instance: Instance): Promise<PreflightIssu
   if (duplicates.length) {
     issues.push({
       id: 'duplicate-keys',
-      title: '移动方向的按键重复',
-      detail: `${duplicates.join('；')}。四个移动方向需要不同的键，请在「设置 → 任务设置 → 游戏键位」中修改，并和游戏内保持一致。`,
+      title: i18n.t('preflight.duplicateMoveKeysTitle'),
+      detail: i18n.t('preflight.duplicateMoveKeysDetail', { duplicates: duplicates.join('; ') }),
     });
   }
 
@@ -54,8 +55,8 @@ export async function preflightIssues(instance: Instance): Promise<PreflightIssu
     if (!exists) {
       issues.push({
         id: 'launcher-missing',
-        title: '找不到填写的官方启动器',
-        detail: `「${path}」不存在。可以重新选择 launcher.exe，或清空让软件自动查找。`,
+        title: i18n.t('preflight.launcherMissingTitle'),
+        detail: i18n.t('preflight.launcherMissingDetail', { path }),
       });
     }
   }

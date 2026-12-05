@@ -8,7 +8,7 @@
   "setting": [
     {
       "name": "game_keys",
-      "label": "游戏键位与对话辅助",
+      "label": "$setting.game_keys.label",
       "option": [
         "GameKey_Skip",
         "AssistDialogueChoice",
@@ -21,13 +21,13 @@
   "option": {
     "AssistDialogueChoice": {
       "type": "select",
-      "label": "自动对话选项策略",
-      "description": "出现右侧对话选项胶囊时的处理方式，默认自动点击第一项以全自动推剧情。",
+      "label": "$option.AssistDialogueChoice.label",
+      "description": "$option.AssistDialogueChoice.description",
       "default_case": "first",
       "cases": [
         {
           "name": "first",
-          "label": "自动选第一项（推荐）",
+          "label": "$option.AssistDialogueChoice.case.first",
           "pipeline_override": {
             "MaaPetit_Assist_DialogueChoice": {
               "custom_action_param": {
@@ -38,7 +38,7 @@
         },
         {
           "name": "single",
-          "label": "仅自动选唯一选项",
+          "label": "$option.AssistDialogueChoice.case.single",
           "pipeline_override": {
             "MaaPetit_Assist_DialogueChoice": {
               "custom_action_param": {
@@ -49,7 +49,7 @@
         },
         {
           "name": "pause",
-          "label": "遇到选项暂停",
+          "label": "$option.AssistDialogueChoice.case.pause",
           "pipeline_override": {
             "MaaPetit_Assist_DialogueChoice": {
               "custom_action_param": {
@@ -62,13 +62,13 @@
     },
     "AssistDialogueChoiceSkipNpc": {
       "type": "switch",
-      "label": "对话选项默认避开友邻与功能菜单",
-      "description": "开启后，若右侧对话选项包含内置黑名单词（如星海旅行、去星空街市、聊一聊、送礼、友邻服饰、搬家、商店、购买、没什么事、再见等），自动暂停选择交由你手动操作；剧情普通对白仍正常自动推进。",
+      "label": "$option.AssistDialogueChoiceSkipNpc.label",
+      "description": "$option.AssistDialogueChoiceSkipNpc.description",
       "default_case": "Yes",
       "cases": [
         {
           "name": "Yes",
-          "label": "开启（推荐）",
+          "label": "$option.common.on_recommended",
           "pipeline_override": {
             "MaaPetit_Assist_DialogueChoice": {
               "custom_action_param": {
@@ -79,7 +79,7 @@
         },
         {
           "name": "No",
-          "label": "关闭",
+          "label": "$option.common.off",
           "pipeline_override": {
             "MaaPetit_Assist_DialogueChoice": {
               "custom_action_param": {
@@ -92,12 +92,12 @@
     },
     "AssistDialogueChoiceBlacklist": {
       "type": "input",
-      "label": "对话选项自定义排除关键词（黑名单）",
-      "description": "可选；右侧任意可见选项包含此处任一关键词时暂停自动选择（支持逗号、顿号或空格分隔），与默认友邻菜单保护叠加生效。",
+      "label": "$option.AssistDialogueChoiceBlacklist.label",
+      "description": "$option.AssistDialogueChoiceBlacklist.description",
       "inputs": [
         {
           "name": "keywords",
-          "label": "排除词",
+          "label": "$option.AssistDialogueChoiceBlacklist.input.keywords.label",
           "default": ""
         }
       ],
@@ -111,13 +111,13 @@
     },
     "GameKey_Skip": {
       "type": "select",
-      "label": "自动对话推进键",
-      "description": "常驻自动对话检测到对白显现或推进图标时触发的按键，默认 F 键，也可切换为空格键或鼠标左键。",
+      "label": "$option.GameKey_Skip.label",
+      "description": "$option.GameKey_Skip.description",
       "default_case": "f",
       "cases": [
         {
           "name": "f",
-          "label": "F（推荐）",
+          "label": "$option.GameKey_Skip.case.f",
           "pipeline_override": {
             "MaaPetit_Key_Skip": {
               "custom_action_param": {
@@ -128,7 +128,7 @@
         },
         {
           "name": "space",
-          "label": "Space（空格）",
+          "label": "$option.GameKey_Skip.case.space",
           "pipeline_override": {
             "MaaPetit_Key_Skip": {
               "custom_action_param": {
@@ -139,7 +139,7 @@
         },
         {
           "name": "mouse_left",
-          "label": "鼠标左键",
+          "label": "$option.GameKey_Skip.case.mouse_left",
           "pipeline_override": {
             "MaaPetit_Key_Skip": {
               "custom_action_param": {
@@ -152,13 +152,13 @@
     },
     "GameKey_Phone": {
       "type": "select",
-      "label": "手机键",
-      "description": "打开游戏内手机桌面的快捷键（用于进入活动中心、络米足迹、小街角、奇物商城等应用）。",
+      "label": "$option.GameKey_Phone.label",
+      "description": "$option.GameKey_Phone.description",
       "default_case": "esc",
       "cases": [
         {
           "name": "esc",
-          "label": "ESC（推荐）",
+          "label": "$option.GameKey_Phone.case.esc",
           "pipeline_override": {
             "MaaPetit_Key_Phone": {
               "custom_action_param": {
@@ -204,7 +204,7 @@
     },
     "GameKey_Map": {
       "type": "select",
-      "label": "地图键",
+      "label": "$option.GameKey_Map.label",
       "default_case": "m",
       "cases": [
         {
@@ -244,12 +244,12 @@
     },
     "GameKey_Backpack": {
       "type": "select",
-      "label": "背包键",
+      "label": "$option.GameKey_Backpack.label",
       "default_case": "e",
       "cases": [
         {
           "name": "e",
-          "label": "E（推荐）",
+          "label": "$option.GameKey_Backpack.case.e",
           "pipeline_override": {
             "MaaPetit_Key_Backpack": {
               "custom_action_param": {
@@ -295,7 +295,7 @@
     },
     "GameKey_Interact": {
       "type": "select",
-      "label": "交互键",
+      "label": "$option.GameKey_Interact.label",
       "default_case": "f",
       "cases": [
         {

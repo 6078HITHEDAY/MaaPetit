@@ -7,7 +7,7 @@ import { buildDesktopWindowControllerConfig, getDesktopWindowFilters } from '@/u
 import { computeResourcePaths } from '@/utils/resourcePath';
 import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
 import { buildPiEnvVars } from '@/utils/piEnv';
-import { getInterfaceLangKey } from '@/i18n';
+import i18n, { getInterfaceLangKey } from '@/i18n';
 import { isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
 import { startGlobalCallbackListener, waitForCtrlResult, waitForResResult } from '@/components/connection/callbackCache';
@@ -20,6 +20,10 @@ export const useExplorationStore = create<{
   status: Status;
   error: string;
 }>(() => ({ enabled: false, status: 'off', error: '' }));
+
+export function getExplorationStatusLabel(status: Status): string {
+  return i18n.t(`residentAssist.status.${status}`);
+}
 
 export const explorationStatusLabels: Record<Status, string> = {
   off: '已关闭', starting: '启动中', running: '运行中', waiting: '等待游戏', paused: '日常期间暂停', stopping: '停止中', error: '启动或运行失败',
@@ -48,7 +52,7 @@ async function stop(destroy = false) {
   if (!created) return;
   // Await the Python action's finally blocks (input release and overlay close)
   // before allowing a daily controller to acquire the window.
-  if (needsStop && !await stopInstanceTasks(instanceId)) throw new Error('辅助功能停止超时，请稍后重试。');
+  if (needsStop && !await stopInstanceTasks(instanceId)) throw new Error(i18n.t('residentAssist.error.stopTimeout'));
   active = false;
   needsStop = false;
   appliedSettings = '';
@@ -96,7 +100,7 @@ async function reconcile() {
       useExplorationStore.setState({ status: 'paused' });
       return;
     }
-    throw new Error('辅助功能已结束，请查看日志后重新开启。');
+    throw new Error(i18n.t('residentAssist.error.ended'));
   }
   if (active && signature === appliedSettings) {
     if (useExplorationStore.getState().status !== 'running') useExplorationStore.setState({ status: 'running' });
@@ -108,11 +112,11 @@ async function reconcile() {
     if (!useExplorationStore.getState().enabled || dailyBusy() || revision !== currentRevision) throw new Superseded();
   };
   check();
-  if (!Object.values(state.explorationSettings).some(Boolean)) throw new Error('请先在辅助功能设置中开启一项功能。');
+  if (!Object.values(state.explorationSettings).some(Boolean)) throw new Error(i18n.t('residentAssist.error.noFeatureEnabled'));
   const pi = state.projectInterface;
   const controller = pi?.controller.find((item) => item.type === 'Win32');
   const resource = pi?.resource[0];
-  if (!pi || !controller || !resource) throw new Error('辅助功能需要 Windows 游戏窗口和已加载的项目资源。');
+  if (!pi || !controller || !resource) throw new Error(i18n.t('residentAssist.error.missingEnv'));
   if (!state.maaInitialized) await maaService.init();
   check();
   // This runs every second while waiting, so nothing visible or costly happens before a window exists.
@@ -126,7 +130,7 @@ async function reconcile() {
   }
   check();
   useExplorationStore.setState({ status: 'starting', error: '' });
-  if (await maaService.isWorkstationLocked()) throw new Error('请解锁桌面后开启辅助功能。');
+  if (await maaService.isWorkstationLocked()) throw new Error(i18n.t('residentAssist.error.workstationLocked'));
   await startGlobalCallbackListener();
   if (!created) {
     await maaService.createInstance(instanceId);
@@ -134,39 +138,40 @@ async function reconcile() {
   }
   check();
   const config = buildDesktopWindowControllerConfig(controller, window.handle);
-  if (!config) throw new Error('辅助功能的窗口控制器配置无效。');
+  if (!config) throw new Error(i18n.t('residentAssist.error.invalidController'));
   const ctrlId = await maaService.connectController(instanceId, config);
   state.registerCtrlIdName(instanceId, ctrlId, window.window_name || window.class_name, 'window');
-  if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error('连接游戏窗口失败。');
+  if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error(i18n.t('residentAssist.error.connectFailed'));
   check();
   const paths = computeResourcePaths(resource, controller, state.basePath);
   const nextResourceKey = JSON.stringify(paths);
   if (resourceKey !== nextResourceKey) {
     const ids = await maaService.loadResource(instanceId, paths);
     const results = await Promise.all(ids.map((id) => waitForResResult(id, 60000)));
-    if (!ids.length || results.some((result) => result !== 'succeeded')) throw new Error('辅助功能资源加载失败。');
+    if (!ids.length || results.some((result) => result !== 'succeeded')) throw new Error(i18n.t('residentAssist.error.resourceFailed'));
     resourceKey = nextResourceKey;
   }
   check();
+  const assistTaskLabel = i18n.t('residentAssist.taskName');
   const task: SelectedTask = {
     id: instanceId, taskName: 'exploration', enabled: true, expanded: false,
     optionValues: Object.fromEntries(explorationFeatures.map(({ key }) => [key, { type: 'switch', value: state.explorationSettings[key] }])),
   };
   const runtimeInterface = { ...pi, task: [...pi.task, {
-    name: 'exploration', label: '辅助功能', entry: 'MaaPetit_Exploration', option: explorationFeatures.map(({ key }) => key),
+    name: 'exploration', label: assistTaskLabel, entry: 'MaaPetit_Exploration', option: explorationFeatures.map(({ key }) => key),
   }] };
   const envs = buildPiEnvVars({
     projectInterface: pi, controllerName: controller.name, resourceName: resource.name,
     language: state.language, maaVersion: state.maaVersion,
     translations: state.interfaceTranslations[getInterfaceLangKey(state.language)],
   });
-  state.registerEntryTaskName('MaaPetit_Exploration', '辅助功能');
+  state.registerEntryTaskName('MaaPetit_Exploration', assistTaskLabel);
   needsStop = true;
   const ids = await maaService.startTasks(instanceId, [{
     entry: 'MaaPetit_Exploration', task_name: 'exploration', selected_task_id: instanceId,
     pipeline_override: generateTaskPipelineOverride(task, runtimeInterface, controller.name, resource.name, state.globalOptionValues),
   }], normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type });
-  ids.forEach((id) => state.registerTaskIdName(id, '辅助功能'));
+  ids.forEach((id) => state.registerTaskIdName(id, assistTaskLabel));
   active = true;
   appliedSettings = signature;
   // A toggle or daily reservation can arrive while the Agent is starting.

@@ -942,4 +942,411 @@ export default {
     invalid: 'Invalid proxy URL format',
     examples: 'Example Formats',
   },
+
+  // System Tray
+  tray: {
+    showWindow: 'Show Main Window',
+    startTasks: 'Start Tasks',
+    stopTasks: 'Stop Tasks',
+    quit: 'Quit',
+  },
+
+  // Mouse Button Labels
+  mouseKey: {
+    middle: 'Middle',
+    x1: 'Mouse 4',
+    x2: 'Mouse 5',
+    middleFull: 'Middle Click (MouseMiddle)',
+    x1Full: 'Mouse Side 1 (MouseX1)',
+    x2Full: 'Mouse Side 2 (MouseX2)',
+  },
+
+  // Quick Assist & Countdown Panel
+  quickAssist: {
+    title: 'Petit Planet · Quick Assist',
+    resetCountdown: 'Next 06:00 reset in {{countdown}}',
+    resetCompact: 'Reset {{countdown}}',
+    resetTooltip: 'Game day {{dayKey}} (resets at 06:00), next reset in {{countdown}}',
+    countdownHM: '{{hours}}h {{minutes}}m',
+    countdownM: '{{minutes}}m',
+    marketTitle: "Glenn's Market",
+    marketMorning: 'Morning',
+    marketMidday: 'Midday',
+    marketEvening: 'Evening',
+    marketNextMorning: '06:00 Morning',
+    marketNextMidday: '12:00 Midday',
+    marketNextEvening: '20:00 Evening',
+    marketNextCountdown: '{{next}} in {{countdown}}',
+    flowerWorkbench: 'Flower Hybrid Workbench',
+    flowerWorkbenchShort: 'Flowers',
+    flowerWorkbenchMeta: 'Recipes · Sim · Tracker',
+    flowerWorkbenchTooltip:
+      'Open Flower Hybrid Workbench: multi-generation recipe lookup, garden simulator & collection tracker',
+    cookingWorkbench: 'Cooking Recipe Workbench',
+    cookingWorkbenchShort: 'Cooking',
+    cookingWorkbenchMeta: 'Recipes · Pantry · Index',
+    cookingWorkbenchTooltip:
+      'Open Cooking Recipe Workbench: all 104 dish stamina & buff lookups, pantry matcher & collection tracker',
+  },
+
+  // Resident Assist
+  residentAssist: {
+    title: 'Resident Assist',
+    compactOn: 'Assist · ON ({{count}})',
+    compactWithCount: 'Assist ({{count}})',
+    configTitle: 'Resident Assist Options ({{selected}}/{{total}})',
+    configTooltip: 'Configure Resident Assist features',
+    closeConfig: 'Close configuration',
+    configure: 'Configure',
+    collapse: 'Hide',
+    clickToConfigure: 'Click to pick resident features',
+    masterTooltip:
+      'Toggle all selected Resident Assist features at once; click Configure below to pick items',
+    selectedSummary: '{{selected}}/{{total}} selected · Master toggle',
+    noneSelectedHint: 'No features selected — configure below first',
+    compactTooltipSelected: 'Resident Assist ({{status}}, hotkey {{hotkey}}): {{items}}',
+    compactTooltipEmpty:
+      'Resident Assist (hotkey {{hotkey}}; click the configure button on the right to select features)',
+    compactSaveHint: 'Selections save automatically; use the master toggle to start or pause.',
+    expandedSaveHint:
+      'Changes save immediately; active toggles take effect live and selections stay saved when off.',
+    hotkeyToggleLabel: 'Toggle Resident Assist',
+    hotkeyHintExtra: ' (Supports keyboard keys, combos, and Mouse Side 1 / Side 2 / Middle)',
+    toastNoneSelected: 'No Resident Assist features selected. Open Configure on the right first.',
+    toastEnabled: 'Resident Assist enabled ({{hotkey}})',
+    toastPaused: 'Resident Assist paused ({{hotkey}})',
+    itemSeparator: ', ',
+    taskName: 'Resident Assist',
+    status: {
+      off: 'Off',
+      starting: 'Starting',
+      running: 'Running',
+      waiting: 'Waiting for game',
+      paused: 'Paused during tasks',
+      stopping: 'Stopping',
+      error: 'Start or runtime error',
+    },
+    error: {
+      stopTimeout: 'Resident Assist timed out while stopping. Please try again later.',
+      ended: 'Resident Assist ended unexpectedly. Check logs before re-enabling.',
+      noFeatureEnabled: 'Please enable at least one feature in Resident Assist settings first.',
+      missingEnv: 'Resident Assist requires a Windows game window and loaded project resources.',
+      workstationLocked: 'Please unlock your desktop before enabling Resident Assist.',
+      invalidController: 'Invalid window controller configuration for Resident Assist.',
+      connectFailed: 'Failed to connect to the game window.',
+      resourceFailed: 'Failed to load resources for Resident Assist.',
+    },
+    features: {
+      AssistDialogue: {
+        label: 'Auto-Dialogue',
+        shortLabel: 'Dialogue',
+        hint: 'Fast-forwards dialogue and handles choices per your settings',
+      },
+      AssistPickup: {
+        label: 'Auto-Pickup',
+        shortLabel: 'Pickup',
+        hint: 'Presses F on [F] Pick up / Gather / Harvest prompts without talking to NPCs',
+      },
+      AssistFishing: {
+        label: 'Auto-Reel Fishing',
+        shortLabel: 'Fishing',
+        hint: 'Auto-reels on bite after manual cast with red-line protection & background support',
+      },
+      AssistAutoEat: {
+        label: 'Auto-Eat Food',
+        shortLabel: 'Eat',
+        hint: 'Presses Z when stamina hits 0 and quick-slot food is equipped; skips empty slots',
+      },
+      AssistAutoJump: {
+        label: 'Auto-Jump',
+        shortLabel: 'Jump',
+        hint: 'Presses Space automatically when the yellow jump prompt appears on the right',
+      },
+      AssistAutoCatch: {
+        label: 'Auto-Clamming',
+        shortLabel: 'Clamming',
+        hint: 'Auto left-clicks when holding Clamming Tongs and the yellow capture prompt appears',
+      },
+      AssistAutoBug: {
+        label: 'Auto-Bug Catching',
+        shortLabel: 'Bugs',
+        hint: 'Auto left-clicks when holding a Bug Net and the yellow butterfly prompt appears',
+      },
+      AssistRhythm: {
+        label: 'Auto-Rhythm Challenge',
+        shortLabel: 'Rhythm',
+        hint: 'Visually reads Alai Stage Rhythm Challenge moves and replays A/W/D on beat',
+      },
+    },
+  },
+
+  // First-Run Setup Wizard
+  firstRun: {
+    stepNotice: 'Notice',
+    stepGoals: 'What would you like to automate?',
+    stepPrepare: 'Prepare the Game',
+    disclaimerBody:
+      'MaaPetit is an unofficial open-source tool unaffiliated with the game developer. It only interacts with Petit Planet via screenshots and simulated input without modifying game files or reading/writing memory, though third-party tools may still violate game terms. ',
+    disclaimerRisk: 'Use at your own risk.',
+    acceptNotice: 'I understand and want to continue',
+    goalsPrompt:
+      'Choose what you want MaaPetit to handle. You can add, remove, or adjust tasks anytime later.',
+    groupDailyTitle: 'All-in-One Daily Routine (T0 + T1)',
+    groupDailyDetail:
+      "Resets daily at 06:00: Monthly Pass, Event Check-In, Free Wheel, Farm Scarecrow, Star Express, Glenn's Market, Galactic Bazaar, Little Corner, Mailbox & Loomi Footprints",
+    groupMarketTitle: "Glenn's Market Price Check",
+    groupMarketDetail:
+      'Run separately after 12:00 / 20:00 price refreshes to auto-sell above your target ratio',
+    groupFishingTitle: 'Spot Auto-Fishing',
+    groupFishingDetail: 'Face water with a rod equipped to auto-cast, detect bites, and reel in',
+    preparePrompt: 'Before starting, please verify:',
+    prepareItem1:
+      'Keep the game at 16:9 (1920×1080 or 1280×720 windowed/borderless recommended) and disable HDR and filter overlays.',
+    prepareItem2:
+      'Confirm that Phone / Map / Backpack / Interact keybinds in Task Settings match your in-game bindings.',
+    prepareItem3:
+      'Run MaaPetit as Administrator if the game runs elevated so screen capture and input work properly.',
+    prepareItem4:
+      "Petit Planet resets dailies at 06:00 daily, and Glenn's Market refreshes prices at 12:00 / 20:00.",
+    prev: 'Back',
+    next: 'Next',
+    start: 'Get Started',
+  },
+
+  // Preflight Check Dialog
+  preflight: {
+    title: 'Before You Start',
+    onceHint: 'This notice is shown only once and will not appear again after clicking Continue.',
+    fixFirst: 'Fix First',
+    continueRun: 'Continue',
+    duplicateMoveKeysTitle: 'Duplicate Movement Keybinds',
+    duplicateMoveKeysDetail:
+      '{{duplicates}}. The four movement directions must use distinct keys. Update them in Settings → Task Settings → Game Keybinds to match the game.',
+    launcherMissingTitle: 'Official Launcher Not Found',
+    launcherMissingDetail:
+      '"{{path}}" does not exist. Choose launcher.exe again, or clear the field to auto-detect.',
+  },
+
+  // Game Key Recorder
+  gameKeyInput: {
+    ariaLabel: 'Key name (can be typed manually)',
+    record: 'Record',
+    dialogTitle: 'Record Game Keybind',
+    dialogPrompt: 'Press a keyboard key, or click a mouse button inside the box below.',
+    waiting: 'Waiting for input…',
+    mouseSupportHint: 'Supports Left, Right, Middle, Side 1, and Side 2 mouse buttons',
+    escHint: 'Esc can also be recorded; click Cancel to abort. Switching windows cancels recording.',
+    errorChord: 'Key combinations are not supported yet. Release all keys and press a single key.',
+    errorUnknown: 'Unrecognized key. Please try again or enter the key name manually.',
+    releaseToFinish: 'Release the key to finish recording.',
+    errorMouseChord: 'Key combinations are not supported yet. Release keyboard keys before clicking.',
+  },
+
+  // AI Assistant Integration
+  aiAssistantSection: {
+    title: 'AI Assistant',
+    description:
+      'Let your own Codex or Claude Code configure MaaPetit for you via MCP by reading tasks, options, and manuals. MaaPetit never calls any model or uploads data.',
+    allowWrite: 'Allow AI to Edit Config',
+    allowWriteHint:
+      'Generates a command that can edit task selections and options. Auto-backs up before writing and requires MaaPetit to be closed; AI cannot start tasks or control the game.',
+    codexTitle: 'Codex (~/.codex/config.toml)',
+    skillTitle: 'Skill: Copy to ~/.claude/skills or ~/.codex/skills',
+    promptTitle: 'Then try asking',
+    promptSample:
+      'Use maapetit to help me set up MaaPetit for Petit Planet dailies and enable Resident Auto-Dialogue.',
+    copy: 'Copy',
+    copied: 'Copied',
+    copyAria: 'Copy {{title}}',
+    copyFailed: 'Copy failed; please select and copy manually',
+  },
+
+  // Webhook & Custom Mirrors
+  extraSettings: {
+    runResultWebhook: 'Run Result Webhook',
+    runResultWebhookHint:
+      'Sends a GET request to this URL when a run finishes (skipped on manual stop). Use {title} and {content} as placeholders, e.g. Bark: https://api.day.app/KEY/{title}/{content}. Leave empty to disable.',
+    customMirrorsTitle: 'Custom GitHub Mirrors (Optional)',
+    customMirrorsCount: '{{count}} active',
+    customMirrorsPlaceholder: 'Enter one mirror prefix per line, e.g.:\nhttps://gh-proxy.org',
+    customMirrorsOnly: 'Skip speed test and use custom mirrors only',
+    customMirrorsOnlyHint:
+      'Skips parallel speed testing and direct GitHub downloads, trying your listed mirrors in order (official SHA-256 verification still applies).',
+    customMirrorsEmptyWarn:
+      'Add at least one mirror URL above, otherwise default download routes will be used.',
+    customMirrorsHint:
+      'By default, free updates race mirrors against direct GitHub for the fastest route. Settings are stored in your user folder and preserved across updates.',
+    customMirrorsInvalid: 'Invalid URL: {{url}} (must start with https:// or http://)',
+  },
+
+  // Runtime Task Messages & Hints
+  taskRuntime: {
+    foregroundOnly: 'Foreground only',
+    foregroundOnlyShortHint:
+      'Background mode only supports UI claim tasks; switch back to Auto-Pause or Refocus Game to enable',
+    foregroundOnlyDetailHint:
+      'Currently in Background Mode, but this task requires foreground input/camera control. Switch "When Game Loses Focus" back to Auto-Pause or Refocus Game in Settings.',
+    foregroundSkippedLog: '"{{taskName}}" requires foreground mode and was skipped in Background Mode',
+    fishingBusy: 'Fishing is currently running. Please stop it first.',
+    wardrobeBusy: 'Wardrobe scan is currently running. Please stop it first.',
+    untitledWindow: '(Untitled)',
+    helpTipLabel: 'Details',
+    helpTipSuffix: '{{label}} details',
+    inputFormatError: 'Input does not match the required format',
+    invalidDownloadPath: 'Invalid download path',
+    screencapTimeout: 'Screen capture timed out',
+    loadFailed: 'Loading failed',
+    notifyFailedTitle: 'MaaPetit: {{count}} task(s) did not complete',
+    notifySuccessTitle: 'MaaPetit: Tasks completed',
+    notifyConfig: 'Profile: {{name}}',
+    notifySucceeded: 'Completed: {{count}}',
+    notifyFailedList: 'Incomplete: {{tasks}}',
+    failureHints: {
+      start_game:
+        'Failed to launch game: verify the launcher path in settings, or launch Petit Planet manually to the main screen before running tasks.',
+      daily_routine:
+        'Daily routine interrupted: ensure the game window is recognizable (16:9 windowed/borderless recommended, HDR/filters off) and verify Phone keybind.',
+      crop_market_check:
+        "Glenn's Market task incomplete: confirm Glenn's Market is unlocked and Map/Interact keybinds match the game.",
+      galactic_bazaar_daily:
+        'Galactic Bazaar daily incomplete: confirm Galactic Bazaar is unlocked and travelable on the map.',
+      fishing_spot:
+        'Spot Auto-Fishing interrupted: stand facing water with a rod equipped and ensure backpack space is available.',
+    },
+  },
+
+  // Flower Hybridization Workbench
+  flowerWorkbench: {
+    title: 'Flower Hybrid Workbench',
+    subtitle: 'Multi-generation recipe lookup · Cross-gap & 3×3 breeding simulator · Collection tracker',
+    closeAria: 'Close Flower Hybrid Workbench',
+    tabRecipes: 'Recipes & Lookup',
+    tabSimulator: 'Garden Simulator',
+    tabCollection: 'Collection',
+    baseSeed: 'Base Seed',
+    hybridColor: 'Hybrid Color',
+    owned: 'Owned',
+    oneClickLayout: 'Auto Optimal Layout',
+    familyCountHint: '{{count}} flower families · Click a family to view recipes & breeding trees',
+    selectTargetTitle: '{{family}} · Choose Target Color',
+    totalColors: '{{count}} colors',
+    genBase: 'Base',
+    genN: 'Gen {{n}}',
+    allFamilyRecipes: 'All Recipes for This Family',
+    formulaCount: '{{count}} recipes',
+    layoutShort: 'Layout',
+    breedingTreeTitle: 'Multi-Generation Breeding Tree',
+    markedOwned: 'Marked Owned',
+    markOwned: 'Mark as Owned',
+    waterBonusTitle: 'Watering Hybrid Bonus Reference',
+    friendWater: 'Friend Watering',
+    npcWater: 'Neighbor (NPC) Watering',
+    waterCount: '{{count}}×',
+    gardenSize: 'Garden Size',
+    rowsN: '{{n}} Rows',
+    colsN: '{{n}} Cols',
+    clearGarden: 'Clear Garden',
+    cellBlockedTooltip: '{{name}}: No adjacent empty cross-tile; cannot trigger breeding!',
+    cellActiveTooltip: '{{name}}: {{count}} active breeding checks',
+    emptyCellTooltip: 'Empty tile (provides growth space for adjacent cross flowers; click to plant)',
+    blockedBadge: 'Blocked',
+    emptyBadge: 'Empty',
+    paintHint: 'Left-click or drag to plant active color · Right-click to erase to empty tile',
+    totalJudgments: 'Total Breeding Checks',
+    plantedVsEmpty: 'Planted / Empty',
+    blockedCount: 'Blocked (No Cross Gap)',
+    outcomesTitle: 'Possible Hybrid Outcomes for This Layout',
+    judgmentsCount: '{{count}} checks',
+    brushSectionTitle: 'Flower Family & Brush',
+    eraser: 'Empty Eraser',
+    optimalTitle: 'Generate Optimal {{rows}}×{{cols}} Layout',
+    optimalDesc:
+      'Uses sparse cross-gap lattices + local search to keep every plant unblocked while maximizing 3×3 neighbor pairs—more checks than classic checkerboards.',
+    generate: 'Apply',
+    blockedWarning:
+      '{{count}} flower(s) have no empty orthogonal neighbor (up/down/left/right) and will not breed today.',
+    collectionTitle: 'Flower Catalog Collection Progress',
+    collectionDesc:
+      'Check off colors you already own to automatically see which new hybrids you can breed next.',
+    resetToBase: 'Reset to Base Only',
+    nextUnlockablesTitle: 'Unlockable in One Step Now ({{count}})',
+    goLayout: 'Layout',
+    noNextUnlockables:
+      'No one-step unlocks available right now (check off base colors you own, or you have completed the catalog!).',
+    keepBaseOnly: 'Base Only',
+    selectAllFamily: 'Select All',
+  },
+
+  // Cooking Recipe Workbench
+  cookingWorkbench: {
+    title: 'Cooking Recipe Workbench',
+    subtitle: 'All {{count}} dishes stamina & buff lookup · Pantry matcher · Collection tracker',
+    closeAria: 'Close Cooking Recipe Workbench',
+    tabCatalog: 'Recipes & Buffs',
+    tabPantry: 'Pantry Matcher',
+    tabCollection: 'Collection',
+    pureStamina: 'Stamina Only · No Buff',
+    purpleShort: 'P',
+    goldShort: 'G',
+    staminaPerItem: '{{ratio}} stam/item',
+    staminaTbd: 'Stamina TBD',
+    staminaTooltip: '+{{stamina}} Stamina',
+    ownedTooltip: 'Marked as unlocked (click to unmark)',
+    markOwnedTooltip: 'Mark recipe as unlocked',
+    unmarkOwnedAria: 'Unmark {{name}}',
+    markOwnedAria: 'Mark {{name}} as unlocked',
+    searchPlaceholder: 'Search dish, ingredient, buff, tag, or Neighbor (e.g. Fish Soup, Fishing Power, Yunguo)',
+    clearSearch: 'Clear search',
+    sortDefault: 'Default',
+    sortStamina: 'Stamina ↓',
+    sortEfficiency: 'Efficiency ↓',
+    zeroRareTooltip: 'Show only recipes using all Normal-quality ingredients (ideal for AFK auto-eat)',
+    zeroRareOnly: 'Normal Ingredients Only',
+    reset: 'Reset',
+    appliance: 'Appliance',
+    category: 'Category',
+    quality: 'Quality',
+    buff: 'Buff Effect',
+    all: 'All',
+    allBuffs: 'All Buffs',
+    allCategories: 'All Categories',
+    allAppliances: 'All Appliances',
+    matchCountPrefix: 'Matched',
+    matchCountSuffix: '/ {{total}} dishes',
+    syncHintPrefix: 'Tip: click the top-right',
+    syncHintSuffix: 'on any card to track unlocked recipes',
+    noMatch: 'No recipes match the current filters',
+    clearFilters: 'Clear Filters',
+    pantryTitle: 'Pantry Matcher (What can I cook now?)',
+    pantryDesc:
+      'Select ingredients or categories you have. Parent categories infer automatically (e.g. Sea Fish satisfies Fish & Savory; Wheat satisfies Grain & Veggie).',
+    clearSelected: 'Clear ({{count}})',
+    quickPresets: 'Quick Presets:',
+    ingredientQuality: 'Ingredient Quality',
+    qualityNormalOnly: 'Normal Only (No Purple/Gold)',
+    qualityUpToPurple: 'Up to Superior (Purple)',
+    qualityIgnore: 'Any Quality',
+    sortStaminaFirst: 'Stamina First',
+    sortEfficiencyFirst: 'Efficiency First',
+    craftableTitle: 'Cookable Right Now ({{count}})',
+    normalSupplyNote: 'Uses zero purple/gold rare ingredients — ideal for AFK auto-eat supplies',
+    pantryEmptyPrompt:
+      'Select ingredients above, or click a Quick Preset like Fishing / Beachcombing Loop to see cookable dishes.',
+    pantryNoMatch:
+      'No exact recipe matches your current ingredients and quality limit. Try allowing Purple ingredients or adding 1 more basic ingredient.',
+    almostReadyTitle: 'Missing Just 1 Ingredient ({{count}})',
+    almostReadyDesc:
+      'Highlighted orange tags show the single missing ingredient needed to cook each dish.',
+    collapsePartial: 'Show fewer',
+    expandAllCount: 'Show all {{count}}',
+    collectionTitle: 'Cooking Catalog Collection Progress',
+    collectionDesc:
+      'Check off recipes you have unlocked in-game. Progress is saved locally and preserved across updates.',
+    selectZeroRare: 'Select All Basic Recipes',
+    clearProgress: 'Clear Progress',
+    unownedOnly: 'Unowned Only',
+    unselectAll: 'Unselect All',
+    selectAllCategory: 'Select All',
+    categoryCompleted: 'All recipes in this category unlocked!',
+  },
 };

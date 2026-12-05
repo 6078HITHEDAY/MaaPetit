@@ -270,8 +270,8 @@ export function AddTaskPanel() {
         reasons.push(t('taskItem.incompatibleResource'));
       }
       if (isBackgroundIncompatible) {
-        reasons.push('仅支持前台模式');
-        hints.push('后台运行模式仅支持纯界面领奖类任务，切回「自动暂停」或「回到游戏」后可用');
+        reasons.push(t('taskRuntime.foregroundOnly'));
+        hints.push(t('taskRuntime.foregroundOnlyShortHint'));
       }
       reason = reasons.join(', ');
     }

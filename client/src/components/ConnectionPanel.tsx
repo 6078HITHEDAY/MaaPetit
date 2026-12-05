@@ -1346,7 +1346,7 @@ export function ConnectionPanel() {
       if (cachedWin32Windows.length > 0) {
         return cachedWin32Windows.map((window) => ({
           id: String(window.handle),
-          name: window.window_name || '(无标题)',
+          name: window.window_name || t('taskRuntime.untitledWindow'),
           description: window.class_name,
           selected: selectedWindow?.handle === window.handle,
           onClick: () => handleSelectWindow(window),
