@@ -1583,6 +1583,73 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         # Rotated inland (+175 x 7) before locking on reverse coast (-175 x 1)
         self.assertEqual(yaw_moves[:7], [175] * 7)
 
+    def test_strict_solid_releases_without_lead_nudge_and_graded_cancel_cooldown(self) -> None:
+        import navigation.controller as nav_ctrl
+        import task_control as tc_mod
+
+        self.assertEqual(cf_mod._cancel_fish_cooldown_s("no_reticle"), 0.35)
+        self.assertEqual(cf_mod._cancel_fish_cooldown_s("on_target_miss"), 1.5)
+        self.assertEqual(cf_mod._cancel_fish_cooldown_s("out_of_range"), 2.4)
+        self.assertEqual(cf_mod._cancel_fish_cooldown_s("timeout"), 2.4)
+
+        # In strict coastal mode, even if a fast swimming fish built up velocity (>= 32 px/s)
+        # across earlier frames, the first solid ring ("hit") must release immediately with NO
+        # extra lead_nudge camera move.
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        oc = np.full((720, 1280), 255, dtype=np.uint8)
+        moves: list[tuple[int, int]] = []
+        t_val = {"now": 10.0}
+
+        def _sleep(sec: float):
+            t_val["now"] += sec
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=_sleep,
+            log=lambda *a, **kw: None,
+            find_text=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(check=lambda: None, release=lambda: None, buttons=set())
+        fvision = SimpleNamespace(tool_tab_ready=False, is_tool_visible=lambda _f: True)
+
+        ret_seq = iter([
+            cv_mod.CastReticle("miss", 400, 340, 0.90, 0.50, 16, 40),
+            cv_mod.CastReticle("miss", 440, 340, 0.90, 0.52, 16, 40),
+            cv_mod.CastReticle("miss", 500, 340, 0.90, 0.54, 16, 40),
+            cv_mod.CastReticle("hit", 560, 340, 0.95, 0.96, 0, 190),
+        ])
+        fish_seq = iter([
+            [_fish(520, 340, dist=180)],
+            [_fish(560, 340, dist=180)],
+            [_fish(600, 340, dist=180)],
+        ])
+        coastal = SimpleNamespace(
+            reticle_ready=True,
+            detect_cast_reticle=lambda _f, hint_xy=None: next(ret_seq),
+        )
+        with (
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", side_effect=lambda *a, **kw: next(fish_seq)),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(tc_mod.task_time, "monotonic", side_effect=lambda: t_val["now"]),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                mode="strict",
+                initial_target=_fish(480, 340, dist=180),
+                ocean_side="left",
+            )
+        self.assertEqual(res.status, "hit_cast")
+        self.assertEqual(res.drop_xy, (560, 340))
+        # Exactly 3 tracking moves during the 3 "miss" frames, and ZERO extra lead_nudge on "hit".
+        self.assertEqual(len(moves), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -74,6 +74,15 @@ from registration import agent_action
 from task_control import task_time
 
 
+def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
+    """Return post-cancel patrol cooldown: fast rescan on transient reticle loss, walk past static misses."""
+    if cancel_reason == "no_reticle":
+        return 0.35
+    if cancel_reason == "on_target_miss":
+        return 1.5
+    return 2.4
+
+
 @agent_action("maapetit.coastal_fishing")
 class CoastalFishingAction(CustomAction):
     """Autonomous top-down coastal patrol fishing loop for 《星布谷地》."""
@@ -994,8 +1003,11 @@ class CoastalFishingAction(CustomAction):
                                 if verify_yaw:
                                     relative_camera(runtime.controller, -verify_yaw, 0)
                                     runtime.sleep(0.08)
-                                # Walk past unreachable fish before re-attempting.
-                                skip_fish_until = task_time.monotonic() + 2.4
+                                # Resume scanning quickly after transient reticle loss; walk past
+                                # confirmed static misses or unreachable targets before re-attempting.
+                                skip_fish_until = task_time.monotonic() + _cancel_fish_cooldown_s(
+                                    aim_res.cancel_reason
+                                )
                                 continue
 
                             casts += 1

@@ -1475,7 +1475,7 @@ def detect_fish_shadows(
 
     # Secondary branch B: gold-rimmed high-quality fish silhouettes inside cool deep ocean.
     # Open ocean has B > G >> R (r - b << 0), while an emissive golden rim blended over cool
-    # cyan-blue water produces a yellow/chartreuse-gold outline (H in [24, 54], S in [42, 98]
+    # cyan-blue water produces a yellow/chartreuse-gold outline (H in [24, 60], S in [42, 98]
     # median, G >= R) rather than desaturated white sun-glint ripples (S ~ 26..33), red-orange
     # bobber floats (H ~ 13..20, R >> G), or hyper-saturated opaque UI waypoint/buff icons
     # (S > 105, R > G).
@@ -1496,14 +1496,14 @@ def detect_fish_shadows(
     gold_px = (
         search_gold
         & (hh >= 24.0)
-        & (hh <= 54.0)
+        & (hh <= 60.0)
         & (ss >= 34.0)
         & (vv >= np.maximum(bg_v + 24.0 * s_gold, 115.0))
-        & (rb_diff >= 14.0 * s_gold)
+        & (rb_diff >= 4.0 * s_gold)
         & (gb_diff >= 18.0 * s_gold)
     ).astype(np.uint8) * 255
 
-    if int(np.count_nonzero(gold_px)) >= 55:
+    if int(np.count_nonzero(gold_px)) >= 12:
         gold_grouped = cv2.dilate(
             gold_px, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))
         )
@@ -1515,7 +1515,7 @@ def detect_fish_shadows(
             sub_lbl = g_labels[y : y + bh, x : x + bw] == lbl
             sub_raw = (gold_px[y : y + bh, x : x + bw] > 0) & sub_lbl
             raw_px = int(np.sum(sub_raw))
-            if raw_px < 55 or raw_px > 4500:
+            if raw_px < 12 or raw_px > 4500:
                 continue
             ys, xs = np.nonzero(sub_raw)
             cx = x + float(np.mean(xs))
@@ -1526,7 +1526,7 @@ def detect_fish_shadows(
                 continue
             peak_gold = float(np.percentile(rb_diff[y + ys, x + xs], 90))
             peak_gb = float(np.percentile(gb_diff[y + ys, x + xs], 90))
-            if peak_gold < 30.0 * s_gold or peak_gb < 40.0 * s_gold or peak_gb < peak_gold - 6.0:
+            if peak_gold < 6.0 * s_gold or peak_gb < 40.0 * s_gold or peak_gb < peak_gold - 6.0:
                 continue
             pad_r = max(30, int(max(bw, bh) * 0.58) + 14)
             rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
@@ -1534,13 +1534,13 @@ def detect_fish_shadows(
             if float(np.mean(ocean[rys, rxs] > 0)) < 0.65:
                 continue
             # Ensure the surrounding ring is genuinely cool blue/cyan water, not warm sunset shore/sand.
-            if float(np.mean(rb_diff[rys, rxs])) > -18.0:
+            if float(np.median(rb_diff[rys, rxs])) > -18.0:
                 continue
 
             # Merge with an overlapping dark-body fish shadow if both interior and gold rim matched.
             merged = False
             for idx, existing in enumerate(candidates):
-                if float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 45.0:
+                if float(np.hypot(existing.cx - cx, existing.cy - cy)) <= 55.0:
                     ex0, ey0, ebw, ebh = existing.box
                     nx0 = min(ex0, int(x))
                     ny0 = min(ey0, int(y))
@@ -1559,6 +1559,8 @@ def detect_fish_shadows(
                     merged = True
                     break
             if not merged:
+                if raw_px < 40:
+                    continue
                 dist = float(np.hypot(cx - px0, cy - py0))
                 candidates.append(
                     FishShadow(
@@ -2414,8 +2416,11 @@ def aim_and_cast_reticle(
             if ret.state == "hit" and hit_allowed:
                 fish_speed_now = math.hypot(fish_vx, fish_vy)
                 should_lead_nudge = False
+                # A solid coastal lock is authoritative: release immediately instead of risking
+                # losing the solid ring for a predictive nudge.
                 if (
-                    lead_nudges_done == 0
+                    not strict
+                    and lead_nudges_done == 0
                     and vel_samples >= 2
                     and fish_speed_now >= 32.0
                     and target_x is not None
