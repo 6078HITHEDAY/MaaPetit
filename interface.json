@@ -12,7 +12,7 @@
   "mirrorchyan_multiplatform": true,
   "telemetry": {
     "sentry": {
-      "dsn": "https://8d5a1a5b83cf3a015f89b2625dc8579d@o4512306542936064.ingest.us.sentry.io/4512542352146432",
+      "dsn": "https://77ed90c565f543fe88d4239fc4db0bea@sentry.maanikki.cn/1",
       "environment": "production",
       "tracing": true,
       "traces_sample_rate": 1.0,
