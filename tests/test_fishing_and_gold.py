@@ -987,6 +987,92 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             f"real night_rim fish missed: {fishes}",
         )
 
+    def test_aim_reticle_solid_hit_immediate_no_self_chase_and_night_ring_classification(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # 1. Active glowing cast reticle on dark night water must be excluded when exclude_xy
+        #    is provided so aim_and_cast_reticle never chases its own ring into empty water.
+        night = np.full((720, 1280, 3), (78, 50, 14), dtype=np.uint8)
+        oc = np.full((720, 1280), 255, dtype=np.uint8)
+        cv_mod.cv2.ellipse(night, (500, 348), (58, 36), 0, 0, 360, (195, 175, 130), 3)
+        cv_mod.cv2.circle(night, (500, 340), 10, (230, 220, 195), -1)
+        cv_mod.cv2.ellipse(night, (500, 348), (64, 40), 0, 0, 360, (112, 80, 24), 4)
+        self.assertEqual(cv_mod.detect_fish_shadows(night, ocean_mask=oc, exclude_xy=(500.0, 348.0)), [])
+
+        # 2. Dim cyan-white solid ring at night must classify as "hit" while dashed stays "miss".
+        cv_vis = cv_mod.CoastalVision()
+        solid_img = np.full((240, 240, 3), (78, 50, 14), dtype=np.uint8)
+        cv_mod.cv2.ellipse(solid_img, (120, 120), (58, 36), 0, 0, 360, (175, 155, 85), 3)
+        cv_mod.cv2.circle(solid_img, (120, 112), 8, (220, 215, 200), -1)
+        solid_ret = cv_vis._classify_bobber_ring(
+            cv_mod.cv2.cvtColor(solid_img, cv_mod.cv2.COLOR_BGR2HSV), 0, 0, 0.85, 1.0, 120, 112
+        )
+        self.assertIsNotNone(solid_ret)
+        self.assertEqual(solid_ret.state, "hit")
+
+        dashed_img = np.full((240, 240, 3), (78, 50, 14), dtype=np.uint8)
+        for k in range(10):
+            a0 = int(k * 36)
+            cv_mod.cv2.ellipse(dashed_img, (120, 120), (58, 36), 0, a0, a0 + 16, (175, 155, 85), 3)
+        cv_mod.cv2.circle(dashed_img, (120, 112), 8, (220, 215, 200), -1)
+        dashed_ret = cv_vis._classify_bobber_ring(
+            cv_mod.cv2.cvtColor(dashed_img, cv_mod.cv2.COLOR_BGR2HSV), 0, 0, 0.85, 1.0, 120, 112
+        )
+        self.assertIsNotNone(dashed_ret)
+        self.assertEqual(dashed_ret.state, "miss")
+
+        # 3. When a solid ring appears during aim, aim_and_cast_reticle must release immediately
+        #    without calling detect_fish_shadows or moving away into empty water.
+        fake_clock = [10.0]
+
+        def _sleep(sec: float) -> None:
+            fake_clock[0] += sec
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=_sleep,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False)
+        moves: list[tuple[int, int]] = []
+        fish_calls = {"n": 0}
+        ret_seq = iter([
+            CastReticle("miss", 620, 340, 0.9, 0.45, 20, 120),
+            CastReticle("hit", 540, 340, 0.95, 0.96, 0, 195),
+        ])
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **kw: next(ret_seq, None))
+
+        def _count_fish(_f, **_kw):
+            fish_calls["n"] += 1
+            return [_fish(480, 340, dist=180)]
+
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", side_effect=_count_fish),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                mode="strict",
+                initial_target=_fish(480, 340, dist=180),
+                ocean_side="left",
+            )
+
+        self.assertEqual(res.status, "hit_cast")
+        self.assertEqual(res.drop_xy, (540, 340))
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(fish_calls["n"], 1)  # Did NOT re-scan fish once solid hit arrived.
+
 
 if __name__ == "__main__":
     unittest.main()
