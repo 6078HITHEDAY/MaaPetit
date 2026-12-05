@@ -68,6 +68,7 @@ type CustomTool = 'obstacle' | 'plant';
 interface FlowerWorkbenchModalProps {
   open: boolean;
   onClose: () => void;
+  initialTarget?: { family: FlowerFamilyId; color: FlowerColorId } | null;
 }
 
 function loadOwnedSet(): Set<string> {
@@ -196,13 +197,26 @@ function BreedingTreeView({
   );
 }
 
-export function FlowerWorkbenchModal({ open, onClose }: FlowerWorkbenchModalProps) {
+export function FlowerWorkbenchModal({
+  open,
+  onClose,
+  initialTarget = null,
+}: FlowerWorkbenchModalProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<WorkbenchTab>('recipes');
   const [category, setCategory] = useState<FlowerCategoryId | 'all'>('all');
   const [collectionCategory, setCollectionCategory] = useState<FlowerCategoryId | 'all'>('all');
   const [selectedFamily, setSelectedFamily] = useState<FlowerFamilyId>('moon_rose');
   const [selectedTargetColor, setSelectedTargetColor] = useState<FlowerColorId>('black_velvet');
+
+  useEffect(() => {
+    if (open && initialTarget) {
+      setCategory('all');
+      setSelectedFamily(initialTarget.family);
+      setSelectedTargetColor(initialTarget.color);
+      setTab('recipes');
+    }
+  }, [open, initialTarget]);
 
   // 收集进度（本地持久化）
   const [owned, setOwned] = useState<Set<string>>(() => loadOwnedSet());

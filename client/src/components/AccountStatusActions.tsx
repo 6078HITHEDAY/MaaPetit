@@ -16,6 +16,7 @@ import {
   Shell,
   SlidersHorizontal,
   Sparkles,
+  Sprout,
   Store,
   Utensils,
   X,
@@ -34,7 +35,9 @@ import {
 } from '@/services/explorationService';
 import { explorationFeatures, type ExplorationFeature } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
+import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import { CookingWorkbenchModal } from './CookingWorkbenchModal';
+import { CropWorkbenchModal, type CropWorkbenchTab } from './CropWorkbenchModal';
 import { FlowerWorkbenchModal } from './FlowerWorkbenchModal';
 import { SwitchTrack } from './ui/SwitchTrack';
 
@@ -74,7 +77,24 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const [now, setNow] = useState(() => Date.now());
   const [menuOpen, setMenuOpen] = useState(false);
   const [flowerOpen, setFlowerOpen] = useState(false);
+  const [flowerJumpTarget, setFlowerJumpTarget] = useState<{
+    family: FlowerFamilyId;
+    color: FlowerColorId;
+  } | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
+  const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('radiant');
   const [cookingOpen, setCookingOpen] = useState(false);
+
+  const openCropWorkbench = (tab: CropWorkbenchTab = 'radiant') => {
+    setCropInitialTab(tab);
+    setCropOpen(true);
+  };
+
+  const handleJumpToFlower = (family: FlowerFamilyId, color: FlowerColorId) => {
+    setCropOpen(false);
+    setFlowerJumpTarget({ family, color });
+    setFlowerOpen(true);
+  };
   const [compactPopoverPos, setCompactPopoverPos] = useState<{ top: number; right: number } | null>(null);
   const configBtnRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -233,12 +253,24 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </span>
         <button
           type="button"
-          onClick={() => setFlowerOpen(true)}
+          onClick={() => {
+            setFlowerJumpTarget(null);
+            setFlowerOpen(true);
+          }}
           className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent"
           title={t('quickAssist.flowerWorkbenchTooltip')}
         >
           <Flower2 className="h-3.5 w-3.5 text-accent" />
           {t('quickAssist.flowerWorkbenchShort')}
+        </button>
+        <button
+          type="button"
+          onClick={() => openCropWorkbench('radiant')}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent"
+          title={t('quickAssist.cropWorkbenchTooltip')}
+        >
+          <Sprout className="h-3.5 w-3.5 text-accent" />
+          {t('quickAssist.cropWorkbenchShort')}
         </button>
         <button
           type="button"
@@ -331,7 +363,17 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               )}
           </>
         )}
-        <FlowerWorkbenchModal open={flowerOpen} onClose={() => setFlowerOpen(false)} />
+        <FlowerWorkbenchModal
+          open={flowerOpen}
+          onClose={() => setFlowerOpen(false)}
+          initialTarget={flowerJumpTarget}
+        />
+        <CropWorkbenchModal
+          open={cropOpen}
+          onClose={() => setCropOpen(false)}
+          initialTab={cropInitialTab}
+          onJumpToFlower={handleJumpToFlower}
+        />
         <CookingWorkbenchModal open={cookingOpen} onClose={() => setCookingOpen(false)} />
       </div>
     );
@@ -355,10 +397,15 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2 text-xs">
+      <button
+        type="button"
+        onClick={() => openCropWorkbench('market')}
+        className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2 text-left text-xs transition-colors hover:border-accent/45 hover:bg-accent/10 group"
+        title={t('quickAssist.cropMarketOpenTooltip')}
+      >
         <span className="inline-flex items-center gap-1.5 text-text-secondary">
           <Store className="h-4 w-4 text-accent shrink-0" />
-          <span className="text-[13px] font-semibold text-text-primary">
+          <span className="text-[13px] font-semibold text-text-primary group-hover:text-accent transition-colors">
             {t('quickAssist.marketTitle')}
           </span>
           <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-xs font-medium text-text-primary">
@@ -371,11 +418,14 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             countdown: market.countdown,
           })}
         </span>
-      </div>
+      </button>
 
       <button
         type="button"
-        onClick={() => setFlowerOpen(true)}
+        onClick={() => {
+          setFlowerJumpTarget(null);
+          setFlowerOpen(true);
+        }}
         className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2.5 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
         title={t('quickAssist.flowerWorkbenchTooltip')}
       >
@@ -387,6 +437,23 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </span>
         <span className="shrink-0 text-xs text-text-secondary group-hover:text-accent transition-colors">
           {t('quickAssist.flowerWorkbenchMeta')}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => openCropWorkbench('radiant')}
+        className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-primary/60 px-3 py-2.5 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
+        title={t('quickAssist.cropWorkbenchTooltip')}
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <Sprout className="h-4 w-4 shrink-0 text-accent" />
+          <span className="truncate text-[13px] font-semibold text-text-primary group-hover:text-accent transition-colors">
+            {t('quickAssist.cropWorkbench')}
+          </span>
+        </span>
+        <span className="shrink-0 text-xs text-text-secondary group-hover:text-accent transition-colors">
+          {t('quickAssist.cropWorkbenchMeta')}
         </span>
       </button>
 
@@ -527,7 +594,17 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         </div>
       )}
 
-      <FlowerWorkbenchModal open={flowerOpen} onClose={() => setFlowerOpen(false)} />
+      <FlowerWorkbenchModal
+        open={flowerOpen}
+        onClose={() => setFlowerOpen(false)}
+        initialTarget={flowerJumpTarget}
+      />
+      <CropWorkbenchModal
+        open={cropOpen}
+        onClose={() => setCropOpen(false)}
+        initialTab={cropInitialTab}
+        onJumpToFlower={handleJumpToFlower}
+      />
       <CookingWorkbenchModal open={cookingOpen} onClose={() => setCookingOpen(false)} />
     </div>
   );
