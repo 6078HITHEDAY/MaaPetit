@@ -1161,5 +1161,239 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         )
 
 
+class TestBazaarCompetitionAvoidance(unittest.TestCase):
+    def _make_bazaar_scene(self) -> np.ndarray:
+        """Build a synthetic 1280x720 Galactic Bazaar royal-blue canal + right-side bridge scene."""
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[75:410, :] = (145, 95, 4)     # royal-blue artificial canal (H~100, S~248, R=4)
+        frame[410:, :] = (165, 160, 175)    # stone plaza + curb below canal
+        frame[:75, :] = (120, 130, 140)     # top plaza / HUD band
+        # Periwinkle-indigo bridge deck on the right (H~116, S~155, V~205, R~80).
+        frame[90:520, 960:1240] = (205, 110, 80)
+        return frame
+
+    def test_detect_bazaar_other_player_cast_vision_invariants(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+        import bazaar_fishing_vision as bv_mod
+
+        base = self._make_bazaar_scene()
+        # 1. Clean canal with floating white nickname glyphs + dark UI toast must NOT trigger.
+        clean = base.copy()
+        # Three small disconnected white glyph boxes (simulating "总常哭" overhead nickname).
+        for gx in (760, 780, 800):
+            cv_mod.cv2.rectangle(clean, (gx, 210), (gx + 14, 226), (240, 240, 240), 1)
+        # Dark pill toast banner with bright white text over canal water.
+        cv_mod.cv2.rectangle(clean, (510, 165), (750, 205), (42, 42, 42), -1)
+        cv_mod.cv2.line(clean, (535, 185), (725, 185), (242, 242, 242), 2)
+        self.assertIsNone(bv_mod.detect_bazaar_other_player_cast(clean, active_side="left"))
+
+        # 2. Another player's curved pure-white fishing line on the active side triggers "line".
+        with_line = base.copy()
+        pts = np.array([[360, 175], [415, 225], [480, 255], [525, 248]], dtype=np.int32)
+        cv_mod.cv2.polylines(with_line, [pts], False, (248, 248, 248), 2, cv_mod.cv2.LINE_AA)
+        hit_line = bv_mod.detect_bazaar_other_player_cast(with_line, active_side="left")
+        self.assertIsNotNone(hit_line)
+        self.assertEqual(hit_line.kind, "line")
+
+        # 3. Cast strictly on the opposite side of the bridge is ignored when active_side="left".
+        opp_side = base.copy()
+        opp_side[90:520, 740:980] = (205, 110, 80)  # place bridge in mid-right, canal on both sides
+        opp_side[90:410, 980:1260] = (145, 95, 4)
+        cv_mod.cv2.line(opp_side, (1040, 170), (1180, 270), (248, 248, 248), 2, cv_mod.cv2.LINE_AA)
+        self.assertIsNone(bv_mod.detect_bazaar_other_player_cast(opp_side, active_side="left"))
+        self.assertIsNotNone(bv_mod.detect_bazaar_other_player_cast(opp_side, active_side="right"))
+
+        # 4. Coral-red floating bobber triggers "bobber" even when line checking is disabled.
+        with_bob = base.copy()
+        cv_mod.cv2.circle(with_bob, (470, 235), 7, (70, 90, 235), -1)
+        hit_bob = bv_mod.detect_bazaar_other_player_cast(
+            with_bob, active_side="left", allow_line_check=False
+        )
+        self.assertIsNotNone(hit_bob)
+        self.assertEqual(hit_bob.kind, "bobber")
+
+        # 5. Our own aiming reticle + aim corridor is cleanly masked out (zero self-trigger),
+        #    while another player's line outside our reticle still triggers immediately.
+        own_aim = base.copy()
+        rx, ry = 520, 245
+        cv_mod.cv2.ellipse(own_aim, (rx, ry), (64, 42), 0, 0, 360, (245, 245, 245), 3)
+        cv_mod.cv2.line(own_aim, (640, 385), (rx, ry), (245, 245, 245), 2)
+        aim_cache = bv_mod.build_bazaar_other_cast_cache(own_aim, active_side="left", aiming=True)
+        self.assertIsNotNone(aim_cache)
+        self.assertIsNone(
+            bv_mod.detect_bazaar_other_player_cast(
+                own_aim,
+                active_side="left",
+                exclude_reticle_xy=(float(rx), float(ry)),
+                cache=aim_cache,
+            )
+        )
+        # With allow_line_check=False (transient ret is None), own white reticle never self-triggers.
+        self.assertIsNone(
+            bv_mod.detect_bazaar_other_player_cast(
+                own_aim,
+                active_side="left",
+                allow_line_check=False,
+                cache=aim_cache,
+            )
+        )
+        # Adding another player's cast line on the left triggers immediately during aiming.
+        both_aim = own_aim.copy()
+        cv_mod.cv2.line(both_aim, (260, 160), (380, 260), (248, 248, 248), 2, cv_mod.cv2.LINE_AA)
+        hit_during_aim = bv_mod.detect_bazaar_other_player_cast(
+            both_aim,
+            active_side="left",
+            exclude_reticle_xy=(float(rx), float(ry)),
+            cache=aim_cache,
+        )
+        self.assertIsNotNone(hit_during_aim)
+        self.assertEqual(hit_during_aim.kind, "line")
+
+    def test_aim_and_cast_reticle_abort_check_cancels_without_opportunistic_hit(self) -> None:
+        target = _fish(480, 260, dist=200, source="primary")
+        # Even though the reticle starts on "hit" AND crosses another "hit" while dragging down,
+        # abort_check must cancel strictly onto "red" dry land without ever casting.
+        ret_seq = iter([
+            CastReticle("hit", 480, 260, 0.95, 0.96, 0, 200),
+            CastReticle("hit", 480, 340, 0.95, 0.94, 0, 190),
+            CastReticle("red", 480, 440, 0.20, 0.65, 0, 500),
+        ])
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **kw: next(ret_seq, None))
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
+            sleep=lambda _s: None,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda _f: True)
+        moves: list[tuple[int, int]] = []
+        holds: list[bool] = []
+
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch.object(fv_mod, "set_left_hold", side_effect=lambda _a, h, **_kw: (holds.append(h), True)[1]),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                mode="strict",
+                initial_target=target,
+                ocean_side="left",
+                cancel_direction="down",
+                abort_check=lambda _frame, _ret: "other_player_cast",
+            )
+
+        self.assertEqual(res.status, "cancelled")
+        self.assertEqual(res.cancel_reason, "other_player_cast")
+        self.assertEqual(moves, [(0, 240), (0, 240)])
+        self.assertEqual(holds, [True, False])
+
+    def test_bazaar_spot_abandons_before_and_during_aim_on_other_player_cast(self) -> None:
+        from action import bazaar_bridge_fishing as bf_mod
+        from bazaar_fishing_vision import BazaarOtherCastHit
+
+        action = bf_mod.BazaarBridgeFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        logs: list[str] = []
+        rt = SimpleNamespace(
+            stopped=False,
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            find_text=lambda *a, **kw: None,
+            press_key=lambda *a, **kw: None,
+            log=lambda msg, **kw: logs.append(msg),
+        )
+        adapter = SimpleNamespace(check=lambda: None, release=lambda: None)
+        coastal = SimpleNamespace()
+        fvision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda _f: True)
+        detector = SimpleNamespace(detect=lambda _f: None)
+        food_vision = SimpleNamespace(ready=False)
+        submitted: list[str] = []
+        sampler = SimpleNamespace(
+            maybe_capture_lighting_shift=lambda _f: None,
+            submit=lambda _f, ev: submitted.append(ev),
+        )
+
+        # Case 1: Pre-aim detection immediately abandons spot without aiming.
+        aim_called = {"n": 0}
+        with (
+            patch.object(
+                bf_mod,
+                "detect_bazaar_other_player_cast",
+                return_value=BazaarOtherCastHit("line", 460.0, 220.0, 120.0),
+            ),
+            patch.object(
+                bf_mod,
+                "aim_and_cast_reticle",
+                side_effect=lambda *a, **kw: aim_called.__setitem__("n", aim_called["n"] + 1),
+            ),
+        ):
+            status, c_add, cast_add, eat_add = action._fish_current_spot(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                detector,
+                food_vision,
+                sampler,
+                side="left",
+                spot_label="南岸西角",
+                max_catches=0,
+                catches=0,
+                casts=0,
+                bite_timeout=18.0,
+                reel_timeout=45.0,
+                auto_eat=True,
+                record_harvest=True,
+                avoid_competition=True,
+                harvest_counts=Counter(),
+            )
+        self.assertEqual((status, c_add, cast_add, eat_add), ("avoided", 0, 0, 0))
+        self.assertEqual(aim_called["n"], 0)
+        self.assertEqual(submitted, [])
+
+        # Case 2: Mid-aim abort returns "avoided" immediately without retrying or submitting cast_escape.
+        fish = _fish(600, 280, dist=170, source="primary")
+        with (
+            patch.object(bf_mod, "detect_bazaar_other_player_cast", return_value=None),
+            patch.object(bf_mod, "detect_bazaar_canal_fish", return_value=[fish]),
+            patch.object(
+                bf_mod,
+                "aim_and_cast_reticle",
+                return_value=cv_mod.AimResult("cancelled", frame, (600, 280), cancel_reason="other_player_cast"),
+            ) as mock_aim,
+        ):
+            status2, c2, cast2, eat2 = action._fish_current_spot(
+                rt,
+                adapter,
+                coastal,
+                fvision,
+                detector,
+                food_vision,
+                sampler,
+                side="left",
+                spot_label="南岸西角",
+                max_catches=0,
+                catches=0,
+                casts=0,
+                bite_timeout=18.0,
+                reel_timeout=45.0,
+                auto_eat=True,
+                record_harvest=True,
+                avoid_competition=True,
+                harvest_counts=Counter(),
+            )
+        self.assertEqual((status2, c2, cast2, eat2), ("avoided", 0, 0, 0))
+        self.assertEqual(mock_aim.call_count, 1)
+        self.assertIsNotNone(mock_aim.call_args.kwargs.get("abort_check"))
+        self.assertEqual(submitted, [])
+
+
 if __name__ == "__main__":
     unittest.main()

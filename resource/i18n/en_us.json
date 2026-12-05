@@ -151,6 +151,8 @@
   "option.CoastalFishing_TargetQuality.case.gold_only": "Golden-rim fish shadows only",
   "option.BazaarFishing_MaxCatches.description": "Defaults to unlimited loops around the four corners of the Galactic Bazaar arch bridge until the backpack is full or food runs out.",
   "option.BazaarFishing_MaxCatches.case.unlimited": "Unlimited loop (Recommended, until full or out of food)",
+  "option.BazaarFishing_AvoidCompetition.label": "Avoid Stealing Fish",
+  "option.BazaarFishing_AvoidCompetition.description": "If another player casts into the current bridge corner spot, immediately yields the spot (cancelling any in-progress aim) and moves on to the next spot.",
   "option.BazaarFishing_AutoEat.description": "Checks bottom-right stamina before each cast; presses Z to eat quick-slot food at 0 stamina, and stops safely when out of food.",
   "option.Inspect_Tag.label": "Capture Tag",
   "option.Inspect_Tag.description": "Filename prefix saved under debug/calibration/ for ROI and template calibration.",

@@ -478,6 +478,36 @@
         }
       ]
     },
+    "BazaarFishing_AvoidCompetition": {
+      "type": "switch",
+      "label": "$option.BazaarFishing_AvoidCompetition.label",
+      "description": "$option.BazaarFishing_AvoidCompetition.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on_recommended",
+          "pipeline_override": {
+            "MaaPetit_BazaarBridgeFishing": {
+              "custom_action_param": {
+                "avoid_competition": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_BazaarBridgeFishing": {
+              "custom_action_param": {
+                "avoid_competition": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "Inspect_Tag": {
       "type": "input",
       "label": "$option.Inspect_Tag.label",
@@ -553,6 +583,7 @@
       ],
       "option": [
         "BazaarFishing_MaxCatches",
+        "BazaarFishing_AvoidCompetition",
         "BazaarFishing_AutoEat",
         "BazaarFishing_RecordHarvest"
       ]

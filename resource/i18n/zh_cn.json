@@ -151,6 +151,8 @@
   "option.CoastalFishing_TargetQuality.case.gold_only": "仅钓金边高品质鱼影",
   "option.BazaarFishing_MaxCatches.description": "默认无限循环，围绕星空街市拱桥四个桥角点位按 H 形路线往返钓鱼，直到背包已满或食物耗尽安全停止。",
   "option.BazaarFishing_MaxCatches.case.unlimited": "无限循环（推荐，直到背包满或无食物）",
+  "option.BazaarFishing_AvoidCompetition.label": "抢鱼回避",
+  "option.BazaarFishing_AvoidCompetition.description": "在当前桥角点位检测到其他玩家已出竿钓鱼时，立即放弃当前点位（若正在瞄准则先取消抛竿）并前往下一个点位。",
   "option.BazaarFishing_AutoEat.description": "每竿抛竿前检测右下角饥饿值，为 0 且已配置快捷食物时自动按 Z 补充；食物耗尽时安全停机。",
   "option.Inspect_Tag.label": "采样标签",
   "option.Inspect_Tag.description": "保存到 debug/calibration/ 的文件名前缀，方便后续校准 ROI 与模板。",
