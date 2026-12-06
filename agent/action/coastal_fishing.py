@@ -1207,7 +1207,7 @@ class CoastalFishingAction(CustomAction):
         auto_eat = bool(params.get("auto_eat", True))
         record_harvest = bool(params.get("record_harvest", True))
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
-        desired_offset_px = max(50.0, min(260.0, float(params.get("coast_offset_px", 85.0))))
+        desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 15.0))))
 
         if not fishing_vision.bite_ready:
             runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动海岸巡逻钓鱼。")
@@ -1811,18 +1811,18 @@ class CoastalFishingAction(CustomAction):
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
-                    if turn_in_place_ticks >= 2 and lost_coast_ticks == 0:
-                        # Already rotated seaward while entering a wide walkable shoal; probe
-                        # forward immediately instead of over-rotating past 90 deg backward.
-                        lost_coast_ticks = 3
+                    if turn_in_place_ticks >= 3 and lost_coast_ticks == 0:
+                        # Already rotated ~60-80 deg seaward at a sharp corner; take at most one
+                        # more gentle seaward turn before probing so we stay near ~85-90 deg.
+                        lost_coast_ticks = 4
                         turn_in_place_ticks = 0
                     else:
                         lost_coast_ticks += 1
-                    # Rotate gently (~55-65 deg, 2 ticks x 135px) toward the expected ocean side,
-                    # then walk across wide walkable shoals (up to 2.0s) with side-aware ocean
-                    # detection (ignoring opposite-side shaded-sand false positives) so the outer
-                    # deep-water coastline is reacquired without reversing patrol direction.
-                    if lost_coast_ticks == 3:
+                    # Rotate up to ~80-85 deg (4 ticks x 165px; 90 deg ~= 720px) toward the
+                    # expected ocean side BEFORE walking forward so 90-deg outward corners swing
+                    # the coastline right back into view without walking diagonally into shallow
+                    # inland shoals, and only probe seaward if open water is still out of sight.
+                    if lost_coast_ticks == 5:
                         probe_res = self._walk_guarded(
                             runtime,
                             adapter,
@@ -1845,8 +1845,8 @@ class CoastalFishingAction(CustomAction):
                             continue
                         if probe_res == "stalled":
                             # Blocked by an inland boulder/cliff while probing seaward -> recover now.
-                            lost_coast_ticks = 6
-                    if lost_coast_ticks >= 6:
+                            lost_coast_ticks = 7
+                    if lost_coast_ticks >= 7:
                         lost_coast_ticks = 0
                         runtime.log("视野内暂未看到深海，正在原地环顾并尝试绕障返回海岸线……", detail=True)
                         rec_side, rec_ok = self._reacquire_lost_coast(
@@ -1880,26 +1880,26 @@ class CoastalFishingAction(CustomAction):
                         runtime.log("已偏离海岸较远且周围未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
                         break
                     # Gently yaw in place toward the expected ocean side to re-acquire shoreline.
-                    search_dx = -135 if ocean_side == "left" else 135
+                    search_dx = -165 if ocean_side == "left" else 165
                     relative_camera(runtime.controller, search_dx, 0)
                     runtime.sleep(0.10)
                     continue
                 lost_coast_ticks = 0
 
                 err_x = coast.steer_err_x
-                if coast.front_ocean_ratio >= 0.55:
-                    # Deep ocean directly across the center-forward corridor (convex shallow shoal
-                    # cape or approaching a transparent end AirWall): bias smoothly inland so the
-                    # player rounds capes instead of walking head-first into the water collider.
+                if coast.front_ocean_ratio >= 0.68:
+                    # Deep ocean filling the center-forward corridor (facing too head-on into the
+                    # water collider or approaching a transparent end AirWall): bias smoothly inland
+                    # while still allowing a gentle ~15-18 deg shoreline-hugging glide angle.
                     inland_sign = 1.0 if ocean_side == "left" else -1.0
                     if err_x * inland_sign < 145.0:
                         err_x = inland_sign * max(abs(err_x), 165.0)
 
                 if abs(err_x) > 215.0:
-                    # Sharp bend (cape/bay/wide coral shoal): turn in place before walking forward.
-                    # On wide shallow shoals where we are simply standing far inland from the water
-                    # edge, take one short motion-guarded seaward step after turning partway so we
-                    # close the lateral gap instead of timing out into an unnecessary 180-deg U-turn.
+                    # Sharp bend (90-deg outward shoal corner / cape / bay): rotate in place first
+                    # (~4-5 ticks ~= 80-95 deg) before stepping forward so outward 90-deg corners
+                    # re-lock onto the continuing coastline without marching diagonally into wide
+                    # inland shallows. Only step seaward at tick 5 if the ocean is still far off.
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
@@ -1913,16 +1913,16 @@ class CoastalFishingAction(CustomAction):
                         or (ocean_side == "right" and err_x > 215.0)
                     )
                     if (
-                        turn_in_place_ticks in (2, 5)
+                        turn_in_place_ticks == 5
                         and turning_seaward
                         and coast.ocean_ratio >= 0.03
-                        and coast.front_ocean_ratio < 0.35
+                        and coast.front_ocean_ratio < 0.25
                     ):
                         step_res = self._walk_guarded(
                             runtime,
                             adapter,
                             ("forward",),
-                            1.35,
+                            1.25,
                             ocean_side=ocean_side,
                             tracker=adaptive_tracker,
                             stop_on_front_ocean=True,
