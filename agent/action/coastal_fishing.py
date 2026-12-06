@@ -32,6 +32,7 @@ from collections import Counter
 from maa.custom_action import CustomAction
 
 from client_config import parse_custom_param
+from coastal_ai import analyze_pier_obstacle
 from coastal_samples import CoastalSampleCollector
 from coastal_vision import (
     COAST_RED_LINE_ROI,
@@ -47,6 +48,7 @@ from coastal_vision import (
     extract_shore_features,
     match_shore_progress,
     normalize_fish_target_quality,
+    segment_coastal_scene,
     segment_open_ocean,
     select_fish_shadows,
 )
@@ -509,6 +511,155 @@ class CoastalFishingAction(CustomAction):
             for b in reversed(pressed):
                 adapter._up(b)
 
+    def _bypass_pier_obstacle(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        ocean_side: str,
+        *,
+        desired_offset_px: float,
+        tracker: CoastalAdaptiveTracker | None = None,
+        near_feet_px: int = 0,
+    ) -> bool:
+        """Proactively detour inland around a wooden coastal pier and resume on the same `ocean_side`.
+
+        Returns True when the pier has been cleared and the original coastline side is
+        re-acquired; returns False if the inland detour is blocked (caller falls back to
+        `_turn_around`).
+        """
+        adapter.release()
+        inland_sign = 1 if ocean_side == "left" else -1
+        fwd_b = adapter.get("forward")
+
+        # 1. If already close to the pier side corner, step back briefly so we don't snag.
+        if near_feet_px >= 2500:
+            self._hold_keys_timed(adapter, ("backward",), 0.35)
+            if runtime.stopped:
+                return False
+
+        # 2. Yaw ~70 deg inland (away from ocean) and walk landward past the pier ramp base.
+        yaw_steps = 4
+        yaw_step_dx = inland_sign * 155
+        for _ in range(yaw_steps):
+            if runtime.stopped:
+                return False
+            relative_camera(runtime.controller, yaw_step_dx, 0)
+            runtime.sleep(0.06)
+
+        stalled_inland = False
+        prev_f = runtime.capture()
+        inland_stall = 0
+        t_start = task_time.monotonic()
+        adapter._down(fwd_b)
+        try:
+            while not runtime.stopped:
+                runtime.sleep(0.18)
+                elapsed = task_time.monotonic() - t_start
+                cur_f = runtime.capture()
+                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                p_st = analyze_pier_obstacle(pr_c)
+                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                prev_f = cur_f
+                if mot < 1.6:
+                    inland_stall += 1
+                else:
+                    inland_stall = 0
+                if inland_stall >= 4:
+                    stalled_inland = True
+                    break
+                if elapsed >= 0.90 and not p_st.blocking_center and p_st.ahead_px < 10000:
+                    break
+                if elapsed >= 2.20:
+                    break
+        finally:
+            adapter._up(fwd_b)
+
+        if runtime.stopped or stalled_inland:
+            return False
+
+        # 3. Turn back parallel to the coast and walk past the pier footprint on the landward side.
+        for _ in range(yaw_steps):
+            if runtime.stopped:
+                return False
+            relative_camera(runtime.controller, -yaw_step_dx, 0)
+            runtime.sleep(0.06)
+
+        stalled_pass = False
+        prev_f = runtime.capture()
+        pass_stall = 0
+        clear_ticks = 0
+        t_pass = task_time.monotonic()
+        adapter._down(fwd_b)
+        try:
+            while not runtime.stopped:
+                runtime.sleep(0.18)
+                elapsed = task_time.monotonic() - t_pass
+                cur_f = runtime.capture()
+                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                p_st = analyze_pier_obstacle(pr_c)
+                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                prev_f = cur_f
+                if mot < 1.6:
+                    pass_stall += 1
+                else:
+                    pass_stall = 0
+                if pass_stall >= 5:
+                    stalled_pass = True
+                    break
+                if p_st.blocking_center:
+                    relative_camera(runtime.controller, inland_sign * 95, 0)
+                    clear_ticks = 0
+                elif p_st.ahead_px < 4500:
+                    clear_ticks += 1
+                else:
+                    clear_ticks = 0
+                if elapsed >= 1.25 and clear_ticks >= 2:
+                    break
+                if elapsed >= 3.60:
+                    break
+        finally:
+            adapter._up(fwd_b)
+
+        if runtime.stopped or stalled_pass:
+            return False
+
+        # 4. Curve smoothly back toward `ocean_side` to re-acquire the shoreline past the pier.
+        toward_ocean_dx = -inland_sign * 135
+        for _ in range(10):
+            if runtime.stopped:
+                return False
+            cur_f = runtime.capture()
+            oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+            coast_c = analyze_coastline(
+                cur_f,
+                ocean_side,
+                desired_offset_px=desired_offset_px,
+                ocean_mask=oc_c,
+            )
+            p_st = analyze_pier_obstacle(pr_c)
+            if (
+                coast_c.ocean_ratio >= 0.08
+                and coast_c.steer_err_x is not None
+                and not p_st.blocking_center
+            ):
+                return True
+            relative_camera(runtime.controller, toward_ocean_dx, 0)
+            runtime.sleep(0.08)
+
+        # Final short forward nudge back toward beach if still slightly inland.
+        self._hold_keys_timed(adapter, ("forward",), 0.75)
+        if runtime.stopped:
+            return False
+        final_f = runtime.capture()
+        final_oc, _ = segment_coastal_scene(final_f, tracker=tracker)
+        final_coast = analyze_coastline(
+            final_f,
+            ocean_side,
+            desired_offset_px=desired_offset_px,
+            ocean_mask=final_oc,
+        )
+        return final_coast.ocean_ratio >= 0.05
+
     def _turn_around(
         self,
         runtime: Runtime,
@@ -693,6 +844,9 @@ class CoastalFishingAction(CustomAction):
         gold_catches = 0
         eats = 0
         turnarounds = 0
+        pier_bypasses = 0
+        pier_seen_ticks = 0
+        pier_bypass_cooldown_until = 0.0
         aim_cancels = 0
         cancel_reasons: Counter[str] = Counter()
         escaped = 0
@@ -881,7 +1035,7 @@ class CoastalFishingAction(CustomAction):
                     relative_camera(runtime.controller, 0, 120)
                     last_pitch_keep_at = now
 
-                ocean = segment_open_ocean(frame, tracker=adaptive_tracker)
+                ocean, pier_mask = segment_coastal_scene(frame, tracker=adaptive_tracker)
                 if adaptive_tracker.last_ocean_mode == "ema_tracked" and adaptive_tracker.fallback_streak == 1:
                     runtime.log(
                         f"当前海面处于光照过渡带，已切换跨帧 EMA 连续追踪（V≈{adaptive_tracker.ema_v:.0f}）。",
@@ -891,7 +1045,12 @@ class CoastalFishingAction(CustomAction):
 
                 # 6. Scan open ocean for castable fish shadows.
                 raw_fishes = (
-                    detect_fish_shadows(frame, ocean_mask=ocean, tracker=adaptive_tracker)
+                    detect_fish_shadows(
+                        frame,
+                        ocean_mask=ocean,
+                        tracker=adaptive_tracker,
+                        pier_mask=pier_mask,
+                    )
                     if now >= skip_fish_until
                     else []
                 )
@@ -1167,6 +1326,47 @@ class CoastalFishingAction(CustomAction):
                     place_warned = False
                     prev_motion_frame = None
                     stall_grace_until = task_time.monotonic() + 1.8
+
+                # 6.5. Proactive wooden-pier bypass: steer inland around approaching piers before bumping & stalling.
+                pier_state = analyze_pier_obstacle(pier_mask)
+                if pier_state.detected and now >= pier_bypass_cooldown_until:
+                    pier_seen_ticks += 1
+                    if pier_seen_ticks >= 2:
+                        pier_seen_ticks = 0
+                        if walking:
+                            adapter._up(fwd_b)
+                            walking = False
+                        runtime.log(
+                            f"检测到前方木码头（前方像素 {pier_state.ahead_px // 1000}k），主动向内陆绕行避让。",
+                            detail=True,
+                        )
+                        bypassed = self._bypass_pier_obstacle(
+                            runtime,
+                            adapter,
+                            ocean_side,
+                            desired_offset_px=desired_offset_px,
+                            tracker=adaptive_tracker,
+                            near_feet_px=pier_state.near_feet_px,
+                        )
+                        if runtime.stopped:
+                            return False
+                        pier_bypass_cooldown_until = task_time.monotonic() + 10.0
+                        if bypassed:
+                            pier_bypasses += 1
+                            stall_ticks = 0
+                            lost_coast_ticks = 0
+                            turn_in_place_ticks = 0
+                            place_history.clear()
+                            place_warned = False
+                            prev_motion_frame = None
+                            stall_grace_until = task_time.monotonic() + 2.2
+                            runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
+                            continue
+                        runtime.log("码头内陆绕行受阻，回退为安全掉头。", detail=True)
+                        _do_turnaround(sample_frame=frame)
+                        continue
+                else:
+                    pier_seen_ticks = 0
 
                 if coast.ocean_ratio < 0.03 or coast.steer_err_x is None:
                     lost_coast_ticks += 1

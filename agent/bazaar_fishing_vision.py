@@ -26,6 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from coastal_ai import get_fish_detector
 from coastal_vision import FishShadow, PLAYER_SCREEN_CENTER
 from daily.runtime import RESOURCE
 
@@ -419,6 +420,7 @@ def detect_bazaar_canal_fish(
     bridge_mask: np.ndarray | None = None,
     active_side: str | None = None,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
+    use_ai: bool = True,
 ) -> list[FishShadow]:
     """Detect 3D fish meshes (and gold-rimmed fish) in the Galactic Bazaar canal.
 
@@ -510,6 +512,34 @@ def detect_bazaar_canal_fish(
         elif active_side == "right" and bridge_state.bridge_right_x is not None:
             cut_x = min(w, bridge_state.bridge_right_x + 16)
             search_u8[:, :cut_x] = 0
+
+    if use_ai:
+        fish_ai = get_fish_detector()
+        if fish_ai is not None:
+            ai_hits = fish_ai.detect(
+                bgr,
+                conf_fish=0.25,
+                conf_gold=0.35,
+                min_y=75,
+                max_y=470,
+                hud_mask=hud,
+                water_mask=search_u8,
+                max_water_dist_px=None,
+                player_xy=player_xy,
+            )
+            return [
+                FishShadow(
+                    cx=d.cx,
+                    cy=d.cy,
+                    area_px=d.area_px,
+                    peak_contrast=round(d.confidence * 100.0, 1),
+                    box=d.box,
+                    dist_to_player=d.dist_to_player,
+                    is_gold=d.is_gold,
+                    source="ai_gold" if d.is_gold else "ai_fish",
+                )
+                for d in ai_hits
+            ]
 
     search = search_u8 > 0
 

@@ -377,8 +377,8 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         # Real dark fish silhouette inside calm deep ocean on the right.
         cv_mod.cv2.ellipse(frame, (960, 360), (42, 18), 0, 0, 360, (68, 42, 6), -1)
 
-        ocean = cv_mod.segment_open_ocean(frame)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)
+        ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
 
         # Glowing surf band must not be swallowed into ocean or flagged as fish.
         self.assertEqual(int(ocean[380, 450]), 0)
@@ -400,8 +400,8 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         # Real sunset fish: same/similar brightness V, stronger blue chroma & saturation.
         cv_mod.cv2.ellipse(frame, (920, 300), (36, 16), 0, 0, 360, (74, 56, 36), -1)
 
-        ocean = cv_mod.segment_open_ocean(frame)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)
+        ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
 
         self.assertEqual(int(ocean[360, 200]), 0)  # beach excluded
         self.assertEqual(int(ocean[360, 395]), 0)  # pink surf foam excluded
@@ -426,8 +426,8 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         # Moonlight purple-indigo surf foam patch (H~107, dH=+4, V~94) -> must be rejected.
         cv_mod.cv2.ellipse(frame, (920, 240), (26, 14), 0, 0, 360, (94, 56, 34), -1)
 
-        ocean = cv_mod.segment_open_ocean(frame)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)
+        ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
 
         self.assertEqual(int(ocean[240, 620]), 255)
         self.assertEqual(len(fishes), 1)
@@ -444,8 +444,8 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         # Cool dark fish breaking red sky glare in plum sunset ocean.
         cv_mod.cv2.ellipse(frame, (720, 220), (30, 14), 0, 0, 360, (54, 48, 46), -1)
 
-        ocean = cv_mod.segment_open_ocean(frame)
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)
+        ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
 
         self.assertEqual(int(ocean[220, 720]), 255)
         self.assertEqual(int(ocean[560, 720]), 0)  # red sand excluded
@@ -454,7 +454,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
 
         # Inland beige tiled plaza must never trigger sunset ocean segmentation.
         plaza = np.full((720, 1280, 3), (85, 115, 135), dtype=np.uint8)
-        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(plaza))), 0)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(plaza, use_ai=False))), 0)
 
 
 class TestCoastalOnlineAdaptation(unittest.TestCase):
@@ -645,7 +645,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             f = np.zeros((720, 1280, 3), dtype=np.uint8)
             f[:, :380] = (34, 38, 52)  # dark wet sand
             f[:, 380:] = bgr_water
-            oc = cv_mod.segment_open_ocean(f, tracker=tracker)
+            oc = cv_mod.segment_open_ocean(f, tracker=tracker, use_ai=False)
             self.assertEqual(int(oc[360, 900]), 255)
         self.assertTrue(tracker.ocean_ready)
 
@@ -658,10 +658,10 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             midnight[:, 520:] = bgr_dark
             cv_mod.cv2.rectangle(midnight, (425, 120), (455, 600), (210, 140, 24), -1)
 
-            static_only = cv_mod.segment_open_ocean(midnight)
+            static_only = cv_mod.segment_open_ocean(midnight, use_ai=False)
             self.assertEqual(int(static_only[360, 900]), 0)
 
-            ema_ocean = cv_mod.segment_open_ocean(midnight, tracker=tracker)
+            ema_ocean = cv_mod.segment_open_ocean(midnight, tracker=tracker, use_ai=False)
             self.assertEqual(tracker.last_ocean_mode, "ema_tracked")
             self.assertEqual(int(ema_ocean[360, 900]), 255)  # ocean smoothly rescued
             self.assertEqual(int(ema_ocean[360, 200]), 0)  # wet sand rejected
@@ -670,7 +670,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         # Hard anti-land guardrails: abrupt jump to plaza / red sand / grass must return 0.
         for land_bgr in ((85, 115, 135), (48, 62, 142), (58, 108, 48)):
             land = np.full((720, 1280, 3), land_bgr, dtype=np.uint8)
-            self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(land, tracker=tracker))), 0)
+            self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(land, tracker=tracker, use_ai=False))), 0)
 
         # 2. Bright transitional twilight gap (V=138 > bright_dusk 128, R/B=0.52 > muted 0.42).
         t_twilight = cv_mod.CoastalAdaptiveTracker()
@@ -678,7 +678,7 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             f_bd = np.zeros((720, 1280, 3), dtype=np.uint8)
             f_bd[:, :360] = (68, 62, 138)  # red sunset sand
             f_bd[:, 360:] = (122, 100, 62)  # bright_dusk static ocean (V=122)
-            self.assertEqual(int(cv_mod.segment_open_ocean(f_bd, tracker=t_twilight)[360, 900]), 255)
+            self.assertEqual(int(cv_mod.segment_open_ocean(f_bd, tracker=t_twilight, use_ai=False)[360, 900]), 255)
 
         gap = np.zeros((720, 1280, 3), dtype=np.uint8)
         gap[:, :360] = (72, 66, 145)  # red sunset sand
@@ -687,12 +687,12 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         # Cool steel-blue fish silhouette inside the transitional twilight water.
         cv_mod.cv2.ellipse(gap, (920, 320), (36, 16), 0, 0, 360, (144, 110, 46), -1)
 
-        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(gap))), 0)
-        gap_ocean = cv_mod.segment_open_ocean(gap, tracker=t_twilight)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(gap, use_ai=False))), 0)
+        gap_ocean = cv_mod.segment_open_ocean(gap, tracker=t_twilight, use_ai=False)
         self.assertEqual(int(gap_ocean[360, 900]), 255)
         self.assertEqual(int(gap_ocean[360, 200]), 0)
         self.assertEqual(int(gap_ocean[360, 395]), 0)
-        gap_fishes = cv_mod.detect_fish_shadows(gap, ocean_mask=gap_ocean, tracker=t_twilight)
+        gap_fishes = cv_mod.detect_fish_shadows(gap, ocean_mask=gap_ocean, tracker=t_twilight, use_ai=False)
         self.assertEqual(len(gap_fishes), 1)
         self.assertEqual(gap_fishes[0].source, "dusk_chroma")
         self.assertAlmostEqual(gap_fishes[0].cx, 920.0, delta=15.0)
@@ -710,12 +710,12 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         # Shore-attached dark pier/boulder shadow touching the sand boundary at x=340.
         cv_mod.cv2.rectangle(frame, (340, 220), (430, 280), (90, 70, 8), -1)
 
-        ocean = cv_mod.segment_open_ocean(frame)
-        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)), 0)
+        ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
+        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)), 0)
 
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.global_scale = 0.80
-        found = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, tracker=tracker)
+        found = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, tracker=tracker, use_ai=False)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].source, "day_neutral")
         self.assertAlmostEqual(found[0].cx, 880.0, delta=15.0)
@@ -730,17 +730,17 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
             now=12.0,
         )
         self.assertGreater(tracker.branch_scale("day_neutral"), 1.0)
-        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, tracker=tracker)), 0)
+        self.assertEqual(len(cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, tracker=tracker, use_ai=False)), 0)
 
         # Significant lighting shift (day V=160 -> night V=66) decays stale branch penalty halfway to 1.0.
         day_f = np.full((720, 1280, 3), (160, 130, 16), dtype=np.uint8)
-        cv_mod.segment_open_ocean(day_f, tracker=tracker)
+        cv_mod.segment_open_ocean(day_f, tracker=tracker, use_ai=False)
         penalized_bias = tracker.branch_bias["day_neutral"]
         self.assertGreater(penalized_bias, 1.10)
 
         night_f = np.full((720, 1280, 3), (66, 46, 12), dtype=np.uint8)
         for _ in range(4):
-            cv_mod.segment_open_ocean(night_f, tracker=tracker)
+            cv_mod.segment_open_ocean(night_f, tracker=tracker, use_ai=False)
         self.assertLess(tracker.branch_bias["day_neutral"], penalized_bias)
         self.assertGreaterEqual(tracker.branch_bias["day_neutral"], 1.0)
 
@@ -874,7 +874,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         night[420:, :] = (56, 86, 48)  # dark night shoreline grass
         night[340:420, :] = (72, 46, 15)  # nearshore deep ocean: R/B=0.208, V=72, B-G=26
         night[:340, :] = (82, 54, 22)  # outer hazy deep ocean: R/B=0.268, V=82, B-G=28
-        oc_night = cv_mod.segment_open_ocean(night)
+        oc_night = cv_mod.segment_open_ocean(night, use_ai=False)
         self.assertEqual(int(oc_night[180, 640]), 255)
         self.assertEqual(int(oc_night[380, 640]), 255)
         self.assertEqual(int(oc_night[560, 640]), 0)
@@ -886,7 +886,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         partial_night[:, :580] = (56, 86, 48)  # dark night shoreline grass
         partial_night[:, 580:980] = (80, 54, 15)  # nearshore deep ocean: R/B=0.188 (~288k px)
         partial_night[:, 980:] = (79, 50, 21)  # outer hazy deep ocean: R/B=0.266 (~216k px)
-        oc_partial = cv_mod.segment_open_ocean(partial_night)
+        oc_partial = cv_mod.segment_open_ocean(partial_night, use_ai=False)
         self.assertEqual(int(oc_partial[360, 1140]), 255)
         self.assertGreater(int(np.count_nonzero(oc_partial)), 450000)
 
@@ -896,7 +896,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         day[460:, :] = (110, 155, 185)  # sunlit beach
         day[240:460, :] = (174, 156, 49)  # smooth sunlit turquoise nearshore water
         day[:240, :] = (168, 138, 24)  # deep sunlit ocean: V=168, R/B=0.143, B-G=30
-        oc_day = cv_mod.segment_open_ocean(day)
+        oc_day = cv_mod.segment_open_ocean(day, use_ai=False)
         self.assertEqual(int(oc_day[120, 640]), 255)
         self.assertEqual(int(oc_day[360, 640]), 255)
 
@@ -906,7 +906,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         overcast[460:, :] = (100, 132, 150)
         overcast[240:460, :] = (138, 126, 44)  # overcast shallow reef: R/B=0.319
         overcast[:240, :] = (136, 110, 22)  # overcast deep ocean: V=136, R/B=0.162
-        oc_ov = cv_mod.segment_open_ocean(overcast)
+        oc_ov = cv_mod.segment_open_ocean(overcast, use_ai=False)
         self.assertEqual(int(oc_ov[120, 640]), 255)
         self.assertEqual(int(oc_ov[360, 640]), 0)
 
@@ -919,7 +919,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         cv_mod.cv2.ellipse(surf_pocket, (590, 320), (26, 16), 0, 0, 360, (118, 84, 14), -1)
         oc_sp = np.zeros((720, 1280), dtype=np.uint8)
         oc_sp[:, 420:] = 255
-        self.assertEqual(len(cv_mod.detect_fish_shadows(surf_pocket, ocean_mask=oc_sp)), 0)
+        self.assertEqual(len(cv_mod.detect_fish_shadows(surf_pocket, ocean_mask=oc_sp, use_ai=False)), 0)
 
         # 5. Isolated floating starlight specks and bright fish rim highlights must not get
         #    punched out of the ocean mask by glow_surf while real large surf bands stay excluded;
@@ -933,10 +933,10 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         cv_mod.cv2.circle(night_star, (820, 310), 4, (220, 175, 110), -1)
         # Neutral-hue dark night fish (V=60, G=38 -> 29% darker, same H ~ 104).
         cv_mod.cv2.ellipse(night_star, (960, 360), (34, 16), 0, 0, 360, (60, 38, 10), -1)
-        oc_ns = cv_mod.segment_open_ocean(night_star)
+        oc_ns = cv_mod.segment_open_ocean(night_star, use_ai=False)
         self.assertEqual(int(oc_ns[360, 455]), 0)  # real glowing surf ribbon excluded
         self.assertEqual(int(oc_ns[310, 820]), 255)  # floating starlight speck stays ocean
-        ns_fishes = cv_mod.detect_fish_shadows(night_star, ocean_mask=oc_ns)
+        ns_fishes = cv_mod.detect_fish_shadows(night_star, ocean_mask=oc_ns, use_ai=False)
         self.assertTrue(any(abs(f.cx - 960) <= 20 and abs(f.cy - 360) <= 20 for f in ns_fishes))
 
     def test_strict_cancel_off_water_waits_for_flight_and_retracts_cleanly(self) -> None:
@@ -1018,22 +1018,22 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         night_grass[:, 600:, 0] = np.clip(124 + blade_noise, 0, 255).astype(np.uint8)
         night_grass[:, 600:, 1] = np.clip(110 + blade_noise, 0, 255).astype(np.uint8)
         night_grass[:, 600:, 2] = 20  # H=94, B-G=14, R/B=0.16, textured blades
-        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(night_grass))), 0)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(night_grass, use_ai=False))), 0)
 
         tracker = cv_mod.CoastalAdaptiveTracker()
         night_ocean = np.zeros((720, 1280, 3), dtype=np.uint8)
         night_ocean[:, :520] = (145, 115, 120)
         night_ocean[:, 520:] = (88, 58, 16)  # deep navy night ocean (H=104, B-G=30)
         for _ in range(4):
-            self.assertGreater(int(np.count_nonzero(cv_mod.segment_open_ocean(night_ocean, tracker=tracker))), 300000)
-        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(night_grass, tracker=tracker))), 0)
+            self.assertGreater(int(np.count_nonzero(cv_mod.segment_open_ocean(night_ocean, tracker=tracker, use_ai=False))), 300000)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(night_grass, tracker=tracker, use_ai=False))), 0)
 
         # 2. Sunlit daytime turquoise ocean (same H ~ 94, B-G ~ 14, smooth water next to warm
         #    golden beach sand R > B + 15) must remain fully segmented.
         day_turq = np.zeros((720, 1280, 3), dtype=np.uint8)
         day_turq[:, :600] = (80, 135, 175)  # warm sunlit golden sand (R > B + 15)
         day_turq[:, 600:] = (138, 124, 24)  # smooth sunlit turquoise ocean (H=94, B-G=14)
-        oc_dt = cv_mod.segment_open_ocean(day_turq)
+        oc_dt = cv_mod.segment_open_ocean(day_turq, use_ai=False)
         self.assertEqual(int(oc_dt[360, 960]), 255)
         self.assertGreater(int(np.count_nonzero(oc_dt)), 400000)
 
@@ -1045,7 +1045,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         night_seagrass[:, 600:, 0] = np.clip(108 + sg_noise, 0, 255).astype(np.uint8)
         night_seagrass[:, 600:, 1] = np.clip(90 + sg_noise, 0, 255).astype(np.uint8)
         night_seagrass[:, 600:, 2] = 1  # underwater red absorption -> S ~ 253, R/B ~ 0.01
-        oc_sg = cv_mod.segment_open_ocean(night_seagrass)
+        oc_sg = cv_mod.segment_open_ocean(night_seagrass, use_ai=False)
         self.assertEqual(int(oc_sg[360, 960]), 255)
         self.assertGreater(int(np.count_nonzero(oc_sg)), 400000)
 
@@ -1069,7 +1069,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         # 3. Real crisp night_rim fish silhouette at (420, 240) must still be detected.
         cv_mod.cv2.ellipse(frame, (420, 240), (28, 12), 0, 0, 360, (108, 76, 22), 4)
 
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=oc)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=oc, use_ai=False)
         self.assertFalse(
             any(abs(f.cx - 640) <= 45 and abs(f.cy - 298) <= 30 for f in fishes),
             f"player nameplate falsely detected as fish: {fishes}",
@@ -1255,7 +1255,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         # Real 2D dark primary fish at (260, 320) in shallow night water must be detected.
         cv_mod.cv2.ellipse(night, (260, 320), (24, 14), 0, 0, 360, (96, 56, 8), -1)
 
-        dets_n = cv_mod.detect_fish_shadows(night, ocean_mask=oc_n)
+        dets_n = cv_mod.detect_fish_shadows(night, ocean_mask=oc_n, use_ai=False)
         self.assertFalse(
             any(420 <= f.cx <= 500 for f in dets_n),
             f"1D reef drop-off step falsely detected as fish: {dets_n}",
@@ -1275,14 +1275,14 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
 
         # 2. Dark moonlit beach sand (H ~ 114, S ~ 28, V ~ 77, B - G ~ 6) must NOT pass dusk_ocean.
         dark_sand = np.full((720, 1280, 3), (77, 71, 63), dtype=np.uint8)
-        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(dark_sand))), 0)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(dark_sand, use_ai=False))), 0)
 
         # 3. Slate-sunset ocean (R/B ~ 0.80, B - G ~ 9) MUST segment as ocean and detect a dark fish.
         slate = np.full((720, 1280, 3), (96, 87, 77), dtype=np.uint8)
         cv_mod.cv2.ellipse(slate, (640, 260), (22, 13), 0, 0, 360, (56, 49, 44), -1)
-        oc_s = cv_mod.segment_open_ocean(slate)
+        oc_s = cv_mod.segment_open_ocean(slate, use_ai=False)
         self.assertGreater(int(np.count_nonzero(oc_s)), 500000)
-        dets_s = cv_mod.detect_fish_shadows(slate, ocean_mask=oc_s)
+        dets_s = cv_mod.detect_fish_shadows(slate, ocean_mask=oc_s, use_ai=False)
         self.assertTrue(
             any(f.source == "dusk_chroma" and abs(f.cx - 640) <= 30 and abs(f.cy - 260) <= 30 for f in dets_s),
             f"dark fish in slate-sunset ocean missed: {dets_s}",
@@ -1773,10 +1773,10 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         # Dark same-hue teal fish silhouette at (320, 360) inside tropical teal water (below HUD mask).
         cv_mod.cv2.ellipse(frame, (320, 360), (26, 13), 0, 0, 360, (92, 104, 30), -1)
 
-        ocean = cv_mod.segment_open_ocean(frame)
+        ocean = cv_mod.segment_open_ocean(frame, use_ai=False)
         self.assertGreater(int(np.count_nonzero(ocean)), 200000)
         self.assertEqual(cv_mod.detect_ocean_side(frame, ocean_mask=ocean), "left")
-        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean, use_ai=False)
         self.assertTrue(
             any(abs(f.cx - 320) <= 30 and abs(f.cy - 360) <= 30 for f in fishes),
             f"shallow tropical-teal fish missed: {fishes}",
@@ -1786,7 +1786,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         grass = np.zeros((720, 1280, 3), dtype=np.uint8)
         grass[:, :620] = (96, 110, 32)
         grass[:, 620:] = (74, 70, 62)
-        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(grass))), 0)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(grass, use_ai=False))), 0)
 
         # 3. Left quest-tracker yellow badge at (199, 278) must be masked out by HUD mask.
         hud = cv_mod.build_hud_mask(720, 1280)

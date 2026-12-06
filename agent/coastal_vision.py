@@ -23,6 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from coastal_ai import get_coastal_segmenter, get_fish_detector
 from daily.runtime import RESOURCE
 
 
@@ -99,6 +100,8 @@ ADAPTIVE_FISH_BRANCHES: tuple[str, ...] = (
     "gold",
     "dusk_chroma",
     "night_rim",
+    "ai_fish",
+    "ai_gold",
 )
 
 
@@ -1132,24 +1135,52 @@ def _extract_ema_tracked_ocean(
     return ema_ocean
 
 
+def segment_coastal_scene(
+    bgr: np.ndarray,
+    *,
+    tracker: CoastalAdaptiveTracker | None = None,
+    use_ai: bool = True,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Return `(ocean_mask, pier_mask)` using AI coastal segmentation when available.
+
+    When `CoastalSegmenterAI` is ready and `use_ai=True`, performs a single lightweight
+    ONNX forward pass (`~20 ms` CPU) yielding both lighting-invariant open ocean
+    (including morning shallow-teal water while rejecting inland grass/snow/plazas)
+    and wooden coastal piers/ramps for proactive obstacle bypass. Falls back cleanly
+    to legacy OpenCV segmentation when `use_ai=False` or weights are absent.
+    """
+    if use_ai:
+        seg_ai = get_coastal_segmenter()
+        if seg_ai is not None:
+            res = seg_ai.segment(bgr, ocean_thr=0.50, pier_thr=0.50)
+            if res is not None:
+                if tracker is not None:
+                    tracker.last_ocean_mode = "ai_seg" if res.ocean_px >= 15000 else "ai_lost"
+                return res.ocean_mask, res.pier_mask
+    return segment_open_ocean(bgr, tracker=tracker, use_ai=False), None
+
+
 def segment_open_ocean(
     bgr: np.ndarray,
     *,
     tracker: CoastalAdaptiveTracker | None = None,
+    use_ai: bool = True,
 ) -> np.ndarray:
     """Return binary uint8 mask (0/255) of deep fish-bearing ocean water across lighting modes.
 
-    Uses lighting-adaptive red suppression (`R / B <= 0.24`), blue-over-green dominance
-    (`B - G >= 10`), and an adaptive per-frame brightness floor (`0.65 * median_ocean_V`,
-    clamped to `[32, 95]`) so deep ocean segments cleanly from bright noon and warm sunset
-    through twilight and dark night, while excluding shallow green coral shoals, wet/dry
-    beach sand, boulders, and piers. Interior holes (fish shadows, cast reticles, moonlight
-    reflections) are filled without bridging onto sand.
-
-    When `tracker` is provided, statically confirmed ocean updates its cross-frame EMA
-    appearance model, which serves as a bounded transitional fallback only if all static
-    tiers collapse (`area < 20000`).
+    Defaults to the bundled ONNX coastal segmentation model (`CoastalSegmenterAI`) when
+    available, falling back to multi-tier OpenCV optical rules + cross-frame EMA tracking
+    when `use_ai=False` or ONNX weights are unavailable.
     """
+    if use_ai:
+        seg_ai = get_coastal_segmenter()
+        if seg_ai is not None:
+            res = seg_ai.segment(bgr, ocean_thr=0.50, pier_thr=0.50)
+            if res is not None:
+                if tracker is not None:
+                    tracker.last_ocean_mode = "ai_seg" if res.ocean_px >= 15000 else "ai_lost"
+                return res.ocean_mask
+
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     b = bgr[:, :, 0].astype(np.float32)
     g = bgr[:, :, 1].astype(np.float32)
@@ -1318,28 +1349,61 @@ def detect_fish_shadows(
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     tracker: CoastalAdaptiveTracker | None = None,
     exclude_xy: tuple[float, float] | None = None,
+    pier_mask: np.ndarray | None = None,
+    use_ai: bool = True,
 ) -> list[FishShadow]:
-    """Detect dark navy-indigo fish silhouettes & schools across varying time-of-day lighting.
+    """Detect fish shadows, schools, and gold-rimmed fish across all weather/lighting modes.
 
-    Lighting-adaptive invariants that work from bright noon and warm sunset to dark night
-    while rejecting shore/wave/coral shadows and moonlight reflections:
-    1. Relative local green-channel contrast (`dG / bg_G >= 0.18`) and relative luminance drop
-       (`V <= bg_V - 7`) rather than fixed brightness ceilings, paired with the fish shader's
-       navy-indigo hue shift (`dH = H - bg_H >= +3.2`, stricter `>= +4.2` near the drop-off).
-    2. Distance transform from ocean boundary (`>= 8 px`) and dry/wet sand (`>= 46 px`) plus
-       a 24-point surrounding ocean enclosure check (`>= 50%`) capture nearshore fish schools
-       in bright turquoise water while rejecting wet-sand troughs and coral-edge caustics.
-    3. When `tracker` is provided, per-branch contrast thresholds are gently scaled within
-       safety bounds (`[0.78, 1.35]`, `[0.85, 1.35]` for gold) based on online reticle
-       `hit / miss` feedback without ever relaxing hue, surf, or shore-attachment guards.
+    Defaults to the bundled ONNX YOLOv8n detector (`FishDetectorAI`) paired with the
+    coastal ocean/pier segmentation guardrail when available, falling back to legacy
+    multi-branch OpenCV contrast/hue heuristics when `use_ai=False` or weights are absent.
     """
     h, w = bgr.shape[:2]
     if ocean_mask is not None:
         ocean = ocean_mask
-    elif tracker is not None:
-        ocean = segment_open_ocean(bgr, tracker=tracker)
     else:
-        ocean = segment_open_ocean(bgr)
+        ocean, seg_pier = segment_coastal_scene(bgr, tracker=tracker, use_ai=use_ai)
+        if pier_mask is None:
+            pier_mask = seg_pier
+
+    if use_ai:
+        fish_ai = get_fish_detector()
+        if fish_ai is not None:
+            hud_ai = build_hud_mask(h, w)
+            # Gate detections near segmented open ocean (120px nearshore buffer keeps shallow-edge
+            # fish while rejecting inland grass, snow, yellow flowers, and town plazas).
+            ocean_gate = ocean if int(np.count_nonzero(ocean)) >= 8000 else np.zeros((h, w), dtype=np.uint8)
+            s_fish = tracker.branch_scale("ai_fish") if tracker is not None else 1.0
+            s_gold = tracker.branch_scale("ai_gold") if tracker is not None else 1.0
+            conf_fish = max(0.16, min(0.45, 0.22 * s_fish))
+            conf_gold = max(0.24, min(0.55, 0.34 * s_gold))
+            ai_hits = fish_ai.detect(
+                bgr,
+                conf_fish=conf_fish,
+                conf_gold=conf_gold,
+                min_y=65,
+                max_y=max_y,
+                hud_mask=hud_ai,
+                exclude_xy=exclude_xy,
+                water_mask=ocean_gate,
+                max_water_dist_px=120.0,
+                pier_mask=pier_mask,
+                player_xy=player_xy,
+            )
+            return [
+                FishShadow(
+                    cx=d.cx,
+                    cy=d.cy,
+                    area_px=d.area_px,
+                    peak_contrast=round(d.confidence * 100.0, 1),
+                    box=d.box,
+                    dist_to_player=d.dist_to_player,
+                    is_gold=d.is_gold,
+                    source="ai_gold" if d.is_gold else "ai_fish",
+                )
+                for d in ai_hits
+            ]
+
     s_pri = tracker.branch_scale("primary") if tracker is not None else 1.0
     s_day = tracker.branch_scale("day_neutral") if tracker is not None else 1.0
     s_gold = tracker.branch_scale("gold") if tracker is not None else 1.0
