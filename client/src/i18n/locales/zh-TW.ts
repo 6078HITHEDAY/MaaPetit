@@ -26,6 +26,7 @@ export default {
     newTab: '新標籤頁',
     closeTab: '關閉標籤頁',
     settings: '設定',
+    statistics: '運行統計與漁獲日報',
     about: '關於',
     renameInstance: '重新命名執行個體',
     instanceName: '執行個體名稱',

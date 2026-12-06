@@ -5,8 +5,8 @@ Kept in a registration-free module so both `action/fishing.py` and
 """
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Iterable
+from collections import Counter, deque
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import math
 from pathlib import Path
@@ -45,14 +45,19 @@ CENTER_TOAST_ROI = (260, 110, 760, 250)
 BLOCKING_PROMPT_ROI = (360, 620, 560, 95)
 BLOCKING_MODAL_ROI = (280, 140, 720, 420)
 BLOCKING_DISMISS_POINT = (640, 675)
-# Left-side item gain toast (scaled 2/3 from 1920x1080 verified HUD region + padding).
-CATCH_TOAST_ROI = (55, 380, 220, 68)
+# Left-side item gain toast (1280x720 verified on real catch recordings):
+# Circular fish icon sits at x=22..62, y=390..432; bold white fish name starts at x≈69, y≈400.
+CATCH_TOAST_ROI = (64, 386, 236, 52)
+# Wider stacked-toast fallback when another gain banner pushes the fish row upward.
+CATCH_TOAST_STACK_ROI = (64, 326, 236, 128)
 # Cream dialogue text body for first-time / special catch announcements.
 DIALOGUE_TEXT_ROI = (370, 540, 530, 128)
+CATCH_TOAST_MIN_OCR_SCORE = 0.72
+DIALOGUE_CATCH_MIN_OCR_SCORE = 0.65
 
 MAX_EAT_ATTEMPTS = 2
 
-_BRACKET_NAME_RE = re.compile(r"[「『【《]([^」』】》\s]{1,12})[」』】》]")
+_BRACKET_NAME_RE = re.compile(r"[「『【《]([^」』】》\s]{2,12})[」』】》]")
 _LEADING_PREFIX_RE = re.compile(r"^(?:恭喜)?(?:获得了?|钓到了?|钓上了?|捕获了?|[+＋]\s*\d+)\s*")
 _TRAILING_QTY_RE = re.compile(r"\s*(?:[xX×*＋+]\s*\d+|\d+\s*[条尾个只份])+$")
 _NON_NAME_CHARS_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9·•\-]")
@@ -77,6 +82,9 @@ _HARVEST_IGNORE_SUBSTRINGS = (
     "经验",
     "首次",
     "第一次",
+    "任务",
+    "培育",
+    "鲜花",
 )
 
 
@@ -90,7 +98,7 @@ def extract_catch_name(texts: Iterable[str], *, dialogue_only: bool = False) -> 
     bracket_match = _BRACKET_NAME_RE.search(joined)
     if bracket_match:
         candidate = _NON_NAME_CHARS_RE.sub("", bracket_match.group(1))
-        if 1 <= len(candidate) <= 10 and _CJK_RE.search(candidate):
+        if 2 <= len(candidate) <= 10 and _CJK_RE.search(candidate):
             if not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS):
                 return candidate
 
@@ -101,11 +109,146 @@ def extract_catch_name(texts: Iterable[str], *, dialogue_only: bool = False) -> 
         cleaned = _LEADING_PREFIX_RE.sub("", raw)
         cleaned = _TRAILING_QTY_RE.sub("", cleaned)
         cleaned = _NON_NAME_CHARS_RE.sub("", cleaned)
-        if not (1 <= len(cleaned) <= 10) or not _CJK_RE.search(cleaned):
+        if not (2 <= len(cleaned) <= 10) or not _CJK_RE.search(cleaned):
             continue
         if any(bad in cleaned for bad in _HARVEST_IGNORE_SUBSTRINGS):
             continue
         return cleaned
+    return None
+
+
+def score_catch_toast_frame(frame: np.ndarray | None) -> float:
+    """Fast (<0.1ms), rarity-color-invariant score for the left-side fish gain toast (1280x720).
+
+    The toast appears right as the fish is lifted out of the water (~1.7–2.1s *before*
+    the bottom-right idle `Tab` HUD returns) and lasts ~0.85–0.95s, so capturing it
+    during `run_reel_loop` is essential for reliable fish-name OCR.
+    """
+    if frame is None or getattr(frame, "ndim", 0) != 3:
+        return 0.0
+    h, w = frame.shape[:2]
+    if w != 1280 or h != 720:
+        return 0.0
+
+    # 1. Crisp left-aligned white text inside the toast text band (x=68..220, y=396..426).
+    inner = frame[396:426, 68:220]
+    hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
+    white_mask = (hsv[:, :, 1] < 55) & (hsv[:, :, 2] > 205)
+    white_px = int(white_mask.sum())
+    if white_px < 55 or white_px > 2600:
+        return 0.0
+    if int(white_mask[:, :60].sum()) < 45:
+        return 0.0
+
+    # 2. Dark translucent pill behind the text (either darker than above/below, or dark night bg).
+    pill_v = cv2.cvtColor(frame[388:434, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].astype(np.float32)
+    above_v = float(cv2.cvtColor(frame[364:384, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
+    below_v = float(cv2.cvtColor(frame[438:458, 66:220], cv2.COLOR_BGR2HSV)[:, :, 2].mean())
+    pill_bg_v = float(np.percentile(pill_v, 45))
+    dark_drop = max(0.0, 0.5 * (above_v + below_v) - pill_bg_v)
+    if dark_drop < 10.0 and pill_bg_v > 75.0:
+        return 0.0
+
+    # 3. Sharp circular fish-icon badge edge at x=22..64, y=390..432 (rarity-color-invariant).
+    icon_gray = cv2.cvtColor(frame[390:432, 22:64], cv2.COLOR_BGR2GRAY)
+    edge_px = int((cv2.Canny(icon_gray, 50, 140) > 0).sum())
+    if edge_px < 60:
+        return 0.0
+
+    return float(min(white_px, 600)) * (1.0 + min(dark_drop, 80.0) / 40.0) + min(edge_px, 250) * 0.5
+
+
+def filter_catch_ocr_hits(
+    hits: Sequence,
+    *,
+    roi: tuple[int, int, int, int],
+    min_score: float = CATCH_TOAST_MIN_OCR_SCORE,
+    single_line: bool = True,
+) -> list[str]:
+    """Filter OCR hits by confidence and text-box geometry, rejecting full-ROI fallback noise."""
+    _, _, rw, rh = roi
+    accepted: list[tuple[float, str]] = []
+    for hit in hits:
+        text = getattr(hit, "text", None)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        score = float(getattr(hit, "score", 1.0) or 0.0)
+        if score < min_score:
+            continue
+        box = getattr(hit, "box", None)
+        if isinstance(box, (tuple, list)) and len(box) == 4:
+            bw, bh = int(box[2]), int(box[3])
+            # MaaFramework PaddleOCR returns box == full ROI when text detection finds nothing.
+            if abs(bw - rw) <= 4 and abs(bh - rh) <= 4 and bh >= 44:
+                continue
+            if single_line and (bh < 10 or bh > 46):
+                continue
+        accepted.append((score, text.strip()))
+    accepted.sort(key=lambda item: item[0], reverse=True)
+    return [text for _, text in accepted]
+
+
+def recognize_catch_name(
+    runtime,
+    *,
+    dialogue_frame: np.ndarray | None = None,
+    toast_frames: Sequence[np.ndarray] = (),
+    live_fallback: bool = True,
+) -> str | None:
+    """Recognize the caught fish name from new-catch dialogue or buffered reel toast frames."""
+    if dialogue_frame is not None:
+        d_hits = runtime.ocr(roi=DIALOGUE_TEXT_ROI, frame=dialogue_frame)
+        d_texts = filter_catch_ocr_hits(
+            d_hits,
+            roi=DIALOGUE_TEXT_ROI,
+            min_score=DIALOGUE_CATCH_MIN_OCR_SCORE,
+            single_line=False,
+        )
+        name = extract_catch_name(d_texts, dialogue_only=True)
+        if name:
+            return name
+
+    for frame in toast_frames:
+        if frame is None:
+            continue
+        t_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=frame)
+        t_texts = filter_catch_ocr_hits(
+            t_hits,
+            roi=CATCH_TOAST_ROI,
+            min_score=CATCH_TOAST_MIN_OCR_SCORE,
+            single_line=True,
+        )
+        name = extract_catch_name(t_texts)
+        if name:
+            return name
+
+    # Secondary check on wider stacked-toast ROI (top buffered frame only) in case a 2nd item
+    # shifted the fish toast upward.
+    if toast_frames and toast_frames[0] is not None:
+        s_hits = runtime.ocr(roi=CATCH_TOAST_STACK_ROI, frame=toast_frames[0])
+        s_texts = filter_catch_ocr_hits(
+            s_hits,
+            roi=CATCH_TOAST_STACK_ROI,
+            min_score=CATCH_TOAST_MIN_OCR_SCORE,
+            single_line=True,
+        )
+        name = extract_catch_name(s_texts)
+        if name:
+            return name
+
+    if live_fallback:
+        live = runtime.capture()
+        if live is not None:
+            l_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=live)
+            l_texts = filter_catch_ocr_hits(
+                l_hits,
+                roi=CATCH_TOAST_ROI,
+                min_score=CATCH_TOAST_MIN_OCR_SCORE,
+                single_line=True,
+            )
+            name = extract_catch_name(l_texts)
+            if name:
+                return name
     return None
 
 
@@ -179,6 +322,11 @@ class ReelResult:
     red_events: int
     used_background: bool
     dialogue_frame: np.ndarray | None = None
+    catch_toast_frames: tuple[np.ndarray, ...] = ()
+
+    @property
+    def catch_toast_frame(self) -> np.ndarray | None:
+        return self.catch_toast_frames[0] if self.catch_toast_frames else None
 
 
 def _lines_compatible(
@@ -391,13 +539,21 @@ class FishingVision:
         if ch < 16 or cw < 16:
             return None
 
-        # 1. Fast half-res luminous-gold candidate localization (~0.5 ms on 1120x620 ROI).
+        # 1. Half-res INTER_AREA luminous-gold candidate localization (avoids stride aliasing
+        #    and reuses `crop_half` in step 2 coarse-to-fine pyramid fallback).
         # The bite icon is >60% bright UI gold (V_med~243, R~243, G~205, B~95), well above
         # sunlit/sunset beach sand (R~160..195).
-        half_crop = crop[::2, ::2]
-        hb = half_crop[:, :, 0].astype(np.int16)
-        hg = half_crop[:, :, 1].astype(np.int16)
-        hr = half_crop[:, :, 2].astype(np.int16)
+        crop_half = cv2.resize(
+            crop,
+            (max(8, cw // 2), max(8, ch // 2)),
+            interpolation=cv2.INTER_AREA,
+        )
+        hh_c, hw_c = crop_half.shape[:2]
+        sx = cw / float(hw_c)
+        sy = ch / float(hh_c)
+        hb = crop_half[:, :, 0].astype(np.int16)
+        hg = crop_half[:, :, 1].astype(np.int16)
+        hr = crop_half[:, :, 2].astype(np.int16)
         gold_half = (
             (hr >= 200)
             & (hg >= 150)
@@ -421,10 +577,10 @@ class FishingVision:
             raw_px = int(cv2.countNonZero(gold_half[gy : gy + gh, gx : gx + gw]))
             if raw_px < 8:
                 continue
-            x0 = max(0, int(gx) * 2 - pad)
-            y0 = max(0, int(gy) * 2 - pad)
-            x1 = min(cw, int(gx + gw) * 2 + pad)
-            y1 = min(ch, int(gy + gh) * 2 + pad)
+            x0 = max(0, int(int(gx) * sx) - pad)
+            y0 = max(0, int(int(gy) * sy) - pad)
+            x1 = min(cw, int(int(gx + gw) * sx) + 1 + pad)
+            y1 = min(ch, int(int(gy + gh) * sy) + 1 + pad)
             boxes.append((x0, y0, x1, y1))
 
         if not boxes:
@@ -452,18 +608,18 @@ class FishingVision:
                 best = self._match_bite_in_crop(crop[y0:y1, x0:x1], rx + x0, ry + y0, best)
             return best
 
-        # 2. Coarse-to-fine 0.5x fallback when bright warm sand/glint fills >40% of ROI.
-        crop_half = cv2.resize(crop, (max(8, cw // 2), max(8, ch // 2)), interpolation=cv2.INTER_AREA)
+        # 2. Coarse-to-fine 0.5x fallback when bright warm sand/glint fills >20% of ROI (or >10 boxes);
+        # directly reuses `crop_half` computed above to avoid a duplicate INTER_AREA resize.
         peaks: list[tuple[float, int, int]] = []
         coarse_thresh = BITE_CC_THRESHOLD - 0.16
         for _, tpl_h in self._bite_templates_half:
             th, tw = tpl_h.shape[:2]
-            if crop_half.shape[0] < th or crop_half.shape[1] < tw:
+            if hh_c < th or hw_c < tw:
                 continue
             cc_h = cv2.matchTemplate(crop_half, tpl_h, cv2.TM_CCOEFF_NORMED)
             _, mv, _, ml = cv2.minMaxLoc(cc_h)
             if float(mv) >= coarse_thresh:
-                peaks.append((float(mv), int(ml[0]) * 2, int(ml[1]) * 2))
+                peaks.append((float(mv), int(round(int(ml[0]) * sx)), int(round(int(ml[1]) * sy))))
         peaks.sort(key=lambda item: item[0], reverse=True)
         chosen: list[tuple[int, int]] = []
         for _, px, py in peaks:
@@ -976,6 +1132,53 @@ def run_reel_loop(
     hold_started_at: float | None = None
     outcome = "timeout"
     dialogue_frame: np.ndarray | None = None
+    # Track candidate frames showing the left-side fish-gain toast during the landing animation
+    # (~1.7–2.1s *before* idle `Tab` returns, lasting ~0.85–0.95s).
+    toast_scored: deque[tuple[float, float, np.ndarray]] = deque()
+    recent_frames: deque[tuple[float, np.ndarray]] = deque()
+    last_toast_scan_at = -1e9
+    last_recent_save_at = -1e9
+
+    def _observe_toast(img: np.ndarray | None, ts: float) -> None:
+        nonlocal last_toast_scan_at, last_recent_save_at
+        if img is None or (ts - reel_start) < 0.35:
+            return
+        if (ts - last_toast_scan_at) >= 0.14:
+            last_toast_scan_at = ts
+            cutoff = ts - 4.5
+            while toast_scored and toast_scored[0][0] < cutoff:
+                toast_scored.popleft()
+            sc = score_catch_toast_frame(img)
+            if sc > 0.0:
+                toast_scored.append((ts, sc, img))
+        if (ts - last_recent_save_at) >= 0.35:
+            last_recent_save_at = ts
+            cutoff_recent = ts - 3.8
+            while recent_frames and recent_frames[0][0] < cutoff_recent:
+                recent_frames.popleft()
+            recent_frames.append((ts, img))
+
+    def _select_toast_frames(end_ts: float) -> tuple[np.ndarray, ...]:
+        if toast_scored:
+            ranked = sorted(toast_scored, key=lambda item: item[1], reverse=True)
+            chosen: list[tuple[float, np.ndarray]] = [(ranked[0][0], ranked[0][2])]
+            for ts_c, _, fr_c in ranked[1:]:
+                if abs(ts_c - chosen[0][0]) >= 0.30:
+                    chosen.append((ts_c, fr_c))
+                    break
+            return tuple(fr for _, fr in chosen)
+        if recent_frames:
+            # Fallback if toast was shifted out of primary row: pick frames near -2.0s and -1.3s.
+            chosen_fb: list[np.ndarray] = []
+            used_ts: list[float] = []
+            for target_dt in (2.0, 1.3):
+                target_ts = end_ts - target_dt
+                best_ts, best_fr = min(recent_frames, key=lambda item: abs(item[0] - target_ts))
+                if all(abs(best_ts - prev_t) >= 0.25 for prev_t in used_ts):
+                    used_ts.append(best_ts)
+                    chosen_fb.append(best_fr)
+            return tuple(chosen_fb)
+        return ()
 
     def _detect_red(img: np.ndarray, *, region: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
         if bg_ignore_segments:
@@ -1018,6 +1221,7 @@ def run_reel_loop(
             return False
         chk = capture_frame()
         if chk is not None:
+            _observe_toast(chk, now_fn())
             if detect_dialogue is not None and detect_dialogue(chk) is not None:
                 outcome = "new_catch"
                 dialogue_frame = chk
@@ -1051,6 +1255,7 @@ def run_reel_loop(
 
             now = now_fn()
             elapsed = now - reel_start
+            _observe_toast(frame, now)
 
             # Priority 1: New-catch cream dialogue bubble popped up -> release immediately.
             if detect_dialogue is not None and detect_dialogue(frame) is not None:
@@ -1190,6 +1395,7 @@ def run_reel_loop(
         red_events=red_events,
         used_background=used_background,
         dialogue_frame=dialogue_frame,
+        catch_toast_frames=_select_toast_frames(now_fn()) if outcome in ("caught", "new_catch") else (),
     )
 
 
@@ -1206,6 +1412,110 @@ def _resolve_tool_ring_vk(runtime) -> int:
         except (AttributeError, KeyError, TypeError, ValueError):
             pass
     return VK_TAB
+
+
+# Top-right incoming friend call cream capsule ROI (1280x720 normalized).
+INCOMING_CALL_CAPSULE_ROI: tuple[int, int, int, int] = (884, 120, 353, 82)
+
+
+def detect_incoming_call_popup(bgr: np.ndarray | None) -> tuple[int, int] | None:
+    """Detect the top-right incoming friend-call popup and return its 1280x720 red hang-up center."""
+    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0 or bgr.shape[2] < 3:
+        return None
+    fh, fw = bgr.shape[:2]
+    if fh < 120 or fw < 160:
+        return None
+    rx, ry, rw, rh = INCOMING_CALL_CAPSULE_ROI
+    if fh == 720 and fw == 1280:
+        cap_bgr = bgr[ry : ry + rh, rx : rx + rw]
+    else:
+        sx = fw / 1280.0
+        sy = fh / 720.0
+        x0 = max(0, min(fw - 1, int(round(rx * sx))))
+        y0 = max(0, min(fh - 1, int(round(ry * sy))))
+        x1 = max(x0 + 1, min(fw, int(round((rx + rw) * sx))))
+        y1 = max(y0 + 1, min(fh, int(round((ry + rh) * sy))))
+        cap_bgr = cv2.resize(bgr[y0:y1, x0:x1], (rw, rh), interpolation=cv2.INTER_AREA)
+
+    hsv = cv2.cvtColor(cap_bgr, cv2.COLOR_BGR2HSV)
+    cream_ratio = float(np.mean((hsv[:, :, 1] <= 48) & (hsv[:, :, 2] >= 205)))
+    if cream_ratio < 0.35:
+        return None
+
+    # Red hang-up button window (1120, 134, 52, 52) -> capsule-relative (236:288, 14:66)
+    rr = hsv[14:66, 236:288]
+    red_mask = ((rr[:, :, 0] <= 12) | (rr[:, :, 0] >= 172)) & (rr[:, :, 1] >= 115) & (rr[:, :, 2] >= 175)
+    red_px = int(np.count_nonzero(red_mask))
+    if not (400 <= red_px <= 1600):
+        return None
+
+    # Green answer button window (1178, 134, 52, 52) -> capsule-relative (294:346, 14:66)
+    gg = hsv[14:66, 294:346]
+    green_mask = (gg[:, :, 0] >= 28) & (gg[:, :, 0] <= 58) & (gg[:, :, 1] >= 115) & (gg[:, :, 2] >= 130)
+    green_px = int(np.count_nonzero(green_mask))
+    if not (380 <= green_px <= 1600):
+        return None
+
+    rys, rxs = np.nonzero(red_mask)
+    gys, gxs = np.nonzero(green_mask)
+    rcx = 1120.0 + float(rxs.mean())
+    rcy = 134.0 + float(rys.mean())
+    gcx = 1178.0 + float(gxs.mean())
+    gcy = 134.0 + float(gys.mean())
+    if not (42.0 <= (gcx - rcx) <= 72.0 and abs(gcy - rcy) <= 10.0):
+        return None
+    return (int(round(rcx)), int(round(rcy)))
+
+
+def is_map_overlay_frame(bgr: np.ndarray) -> bool:
+    """Detect whether `bgr` is the full-screen `M` world map overlay via its dark grey bottom bar."""
+    if bgr is None or getattr(bgr, "ndim", 0) != 3 or bgr.size == 0:
+        return False
+    fh, fw = bgr.shape[:2]
+    y0, y1 = int(fh * 0.91), max(int(fh * 0.91) + 1, int(fh * 0.98))
+    x0, x1 = int(fw * 0.08), max(int(fw * 0.08) + 1, int(fw * 0.85))
+    bar = bgr[y0:y1, x0:x1]
+    if bar.size == 0:
+        return False
+    hsv_b = cv2.cvtColor(bar, cv2.COLOR_BGR2HSV)
+    dark_flat = (hsv_b[:, :, 1] <= 55) & (hsv_b[:, :, 2] >= 25) & (hsv_b[:, :, 2] <= 88)
+    if float(np.mean(dark_flat)) < 0.68:
+        return False
+    bb = bar[:, :, 0].astype(np.int16)
+    bg = bar[:, :, 1].astype(np.int16)
+    br = bar[:, :, 2].astype(np.int16)
+    near_ui = (
+        (np.abs(bb - 59) <= 8)
+        & (np.abs(bg - 64) <= 8)
+        & (np.abs(br - 65) <= 8)
+        & (br >= bb)
+    )
+    if float(np.mean(near_ui)) < 0.72:
+        return False
+    if float(np.std(hsv_b[:, :, 2][near_ui])) > 3.5:
+        return False
+    gray_b = cv2.cvtColor(bar, cv2.COLOR_BGR2GRAY)
+    lap_b = np.abs(cv2.Laplacian(gray_b, cv2.CV_32F, ksize=1))
+    return float(np.mean(lap_b[near_ui] <= 2.5)) >= 0.85
+
+
+def _is_map_blocking(runtime, frame) -> bool:
+    """Return True when `frame` is the full-screen `M` world map overlay."""
+    if (
+        not isinstance(frame, np.ndarray)
+        or frame.ndim != 3
+        or frame.shape[0] < 360
+        or frame.shape[1] < 640
+        or int(frame.max()) <= 0
+    ):
+        return False
+    if not is_map_overlay_frame(frame):
+        return False
+    if callable(getattr(runtime, "find_text", None)):
+        from navigation.beacon_nav import _is_map_open
+
+        return bool(_is_map_open(runtime, frame))
+    return True
 
 
 def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
@@ -1244,7 +1554,10 @@ def dismiss_fishing_blocking_popup(
 
     dismissed_any = False
     for _ in range(max(1, int(max_steps))):
-        if getattr(runtime, "stopped", False):
+        if getattr(runtime, "stopped", False) or curr is None:
+            break
+        if _is_map_blocking(runtime, curr):
+            runtime.log("检测到当前处于 M 大地图界面，跳过弹窗点击避免误点地图。", detail=True)
             break
         if dismiss_overeat_confirm(runtime, curr):
             dismissed_any = True

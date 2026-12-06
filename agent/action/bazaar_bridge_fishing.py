@@ -52,6 +52,7 @@ from coastal_samples import CoastalSampleCollector, submit_aim_samples
 from coastal_vision import CoastalVision, FishShadow, aim_and_cast_reticle
 from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
+from fishing_stats import FishingSessionTracker
 from fishing_vision import (
     BAG_FULL_KEYWORDS,
     BiteHit,
@@ -66,6 +67,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    recognize_catch_name,
     retract_cast_and_wait,
     run_reel_loop,
 )
@@ -126,16 +128,15 @@ class BazaarBridgeFishingAction(CustomAction):
         counts: Counter[str],
         *,
         dialogue_frame=None,
+        toast_frames=(),
+        live_fallback: bool = True,
     ) -> str | None:
-        if dialogue_frame is not None:
-            d_hits = runtime.ocr(roi=DIALOGUE_TEXT_ROI, frame=dialogue_frame)
-            name = extract_catch_name((h.text for h in d_hits), dialogue_only=True)
-            if name:
-                counts[name] += 1
-                return name
-        toast_frame = runtime.capture()
-        t_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=toast_frame)
-        name = extract_catch_name(h.text for h in t_hits)
+        name = recognize_catch_name(
+            runtime,
+            dialogue_frame=dialogue_frame,
+            toast_frames=toast_frames,
+            live_fallback=live_fallback,
+        )
         if name:
             counts[name] += 1
             return name
@@ -193,7 +194,18 @@ class BazaarBridgeFishingAction(CustomAction):
         if st_now is not None and st_now.hud_visible and not st_now.food_configured:
             runtime.log("检测到角色没有力气且快捷栏未配置食物，街市绕桥钓鱼安全停止。")
             return (False, False)
-        ate_ok, _, _ = perform_safe_eat(runtime, food_vision, ref_frame, max_attempts=1)
+        toast_chk = (
+            (lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f) is not None)
+            if callable(getattr(runtime, "find_text", None))
+            else None
+        )
+        ate_ok, _, _ = perform_safe_eat(
+            runtime,
+            food_vision,
+            ref_frame,
+            max_attempts=1,
+            stamina_toast_active_fn=toast_chk,
+        )
         return (True, ate_ok)
 
     def _pitch_to_top_down(
@@ -793,6 +805,7 @@ class BazaarBridgeFishingAction(CustomAction):
         reel_outcome = "new_catch" if early_dialogue else "timeout"
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
+        toast_catch_frames: tuple = ()
         if bite_hit is not None:
             runtime.log(
                 f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
@@ -815,13 +828,20 @@ class BazaarBridgeFishingAction(CustomAction):
             red_pauses = reel_result.red_events
             if reel_result.dialogue_frame is not None:
                 dialogue_catch_frame = reel_result.dialogue_frame
+            toast_catch_frames = reel_result.catch_toast_frames
 
         if runtime.stopped or reel_outcome == "stopped":
             return ("stopped", eats_added)
 
         if reel_outcome == "new_catch":
             caught_name = (
-                self._record_catch_ocr(runtime, harvest_counts, dialogue_frame=dialogue_catch_frame)
+                self._record_catch_ocr(
+                    runtime,
+                    harvest_counts,
+                    dialogue_frame=dialogue_catch_frame,
+                    toast_frames=toast_catch_frames,
+                    live_fallback=False,
+                )
                 if record_harvest
                 else None
             )
@@ -839,20 +859,36 @@ class BazaarBridgeFishingAction(CustomAction):
                     if detector.detect(runtime.capture()) is None:
                         break
             if record_harvest and caught_name is None:
-                self._record_catch_ocr(runtime, harvest_counts)
+                self._record_catch_ocr(runtime, harvest_counts, live_fallback=True)
             return ("caught", eats_added)
 
         if reel_outcome == "caught":
             caught_name = None
             if record_harvest:
-                runtime.sleep(0.25)
-                caught_name = self._record_catch_ocr(runtime, harvest_counts)
+                if not toast_catch_frames:
+                    runtime.sleep(0.25)
+                caught_name = self._record_catch_ocr(
+                    runtime,
+                    harvest_counts,
+                    toast_frames=toast_catch_frames,
+                    live_fallback=not bool(toast_catch_frames),
+                )
             name_tag = f"（{caught_name}）" if caught_name else ""
             runtime.log(f"第 {cast_idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
             return ("caught", eats_added)
 
         runtime.log(f"第 {cast_idx} 竿收线未完成（{reel_outcome}），继续扫描。", detail=True)
         return ("miss", eats_added)
+
+    @staticmethod
+    def _same_other_cast(
+        a: BazaarOtherCastHit,
+        b: BazaarOtherCastHit,
+        *,
+        max_dist_px: float = 120.0,
+    ) -> bool:
+        """Require same target kind and <= max_dist_px center drift across 2-frame competition checks."""
+        return a.kind == b.kind and math.hypot(b.cx - a.cx, b.cy - a.cy) <= max_dist_px
 
     def _confirm_other_player_cast(
         self,
@@ -874,7 +910,10 @@ class BazaarBridgeFishingAction(CustomAction):
         frame2 = runtime.capture()
         if fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame2):
             return None
-        return detect_bazaar_other_player_cast(frame2, active_side=side)
+        hit2 = detect_bazaar_other_player_cast(frame2, active_side=side)
+        if hit2 is not None and self._same_other_cast(hit1, hit2):
+            return hit2
+        return None
 
     def _make_aim_competition_guard(
         self,
@@ -917,7 +956,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 allow_line_check=ret is not None,
                 cache=ctx,
             )
-            if hit2 is not None:
+            if hit2 is not None and self._same_other_cast(hit1, hit2):
                 return "other_player_cast"
             return None
 
@@ -1412,6 +1451,11 @@ class BazaarBridgeFishingAction(CustomAction):
         pose_lost_failure = False
         harvest_counts: Counter[str] = Counter()
         spot_stats: Counter[str] = Counter()
+        stats_tracker = FishingSessionTracker(
+            "bazaar_bridge",
+            record_harvest=record_harvest,
+            meta={"avoid_competition": avoid_competition},
+        )
 
         try:
             if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
@@ -1516,6 +1560,22 @@ class BazaarBridgeFishingAction(CustomAction):
                     eats += eat_add
                     if status == "avoided":
                         avoided_spots += 1
+                    if c_add > 0 or cast_add > 0:
+                        stats_tracker.sync(
+                            casts=casts,
+                            catches=catches,
+                            gold_catches=int(spot_stats["gold_catches"]),
+                            eats=eats,
+                            escaped=int(spot_stats["escaped"]),
+                            timeouts=int(spot_stats["misses"]),
+                            fish=harvest_counts,
+                            meta={
+                                "avoid_competition": avoid_competition,
+                                "crossings": crossings,
+                                "avoided_spots": avoided_spots,
+                            },
+                        )
+                        stats_tracker.flush(force=True)
                     if status == "stopped":
                         return False
                     if status == "stop":
@@ -1557,6 +1617,26 @@ class BazaarBridgeFishingAction(CustomAction):
                 crossings += 1
                 bank_idx += 1
         finally:
+            stats_tracker.finish(
+                status="stopped" if runtime.stopped else ("interrupted" if pose_lost_failure else "completed"),
+                stop_reason=(
+                    "手动停止"
+                    if runtime.stopped
+                    else ("拱桥位姿丢失" if pose_lost_failure else "")
+                ),
+                casts=casts,
+                catches=catches,
+                gold_catches=int(spot_stats["gold_catches"]),
+                eats=eats,
+                escaped=int(spot_stats["escaped"]),
+                timeouts=int(spot_stats["misses"]),
+                fish=harvest_counts,
+                meta={
+                    "avoid_competition": avoid_competition,
+                    "crossings": crossings,
+                    "avoided_spots": avoided_spots,
+                },
+            )
             from telemetry import record_task_metrics
 
             cancel_reasons = {

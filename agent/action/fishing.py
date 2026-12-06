@@ -40,6 +40,7 @@ from coastal_vision import (
 )
 from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
+from fishing_stats import FishingSessionTracker
 from fishing_vision import (
     BAG_FULL_KEYWORDS,
     BiteHit,
@@ -55,6 +56,7 @@ from fishing_vision import (
     extract_catch_name,
     format_harvest_summary,
     is_cast_line_active,
+    recognize_catch_name,
     retract_cast_and_wait,
     run_reel_loop,
     set_left_hold as _set_left_hold,
@@ -74,16 +76,15 @@ class FishingAction(CustomAction):
         counts: Counter[str],
         *,
         dialogue_frame=None,
+        toast_frames=(),
+        live_fallback: bool = True,
     ) -> str | None:
-        if dialogue_frame is not None:
-            d_hits = runtime.ocr(roi=DIALOGUE_TEXT_ROI, frame=dialogue_frame)
-            name = extract_catch_name((h.text for h in d_hits), dialogue_only=True)
-            if name:
-                counts[name] += 1
-                return name
-        toast_frame = runtime.capture()
-        t_hits = runtime.ocr(roi=CATCH_TOAST_ROI, frame=toast_frame)
-        name = extract_catch_name(h.text for h in t_hits)
+        name = recognize_catch_name(
+            runtime,
+            dialogue_frame=dialogue_frame,
+            toast_frames=toast_frames,
+            live_fallback=live_fallback,
+        )
         if name:
             counts[name] += 1
             return name
@@ -119,7 +120,18 @@ class FishingAction(CustomAction):
             runtime.log("检测到角色没有力气且快捷栏未配置食物，自动钓鱼安全停止。")
             return (False, False, exhausted_recoveries)
         next_recoveries = exhausted_recoveries + 1
-        ate_ok, _, _ = perform_safe_eat(runtime, food_vision, ref_frame, max_attempts=1)
+        toast_chk = (
+            (lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f) is not None)
+            if callable(getattr(runtime, "find_text", None))
+            else None
+        )
+        ate_ok, _, _ = perform_safe_eat(
+            runtime,
+            food_vision,
+            ref_frame,
+            max_attempts=1,
+            stamina_toast_active_fn=toast_chk,
+        )
         return (True, ate_ok, next_recoveries)
 
     def run(self, context, argv):
@@ -157,6 +169,8 @@ class FishingAction(CustomAction):
         )
         casts = 0
         catches = 0
+        gold_catches = 0
+        new_catches = 0
         eats = 0
         hit_casts = 0
         fallback_casts = 0
@@ -167,7 +181,13 @@ class FishingAction(CustomAction):
         reel_failures = 0
         exhausted_recoveries = 0
         startup_sampled = False
+        stop_reason = ""
         harvest_counts: Counter[str] = Counter()
+        stats_tracker = FishingSessionTracker(
+            "spot",
+            record_harvest=record_harvest,
+            meta={"auto_aim": aim_enabled, "target_quality": target_quality},
+        )
         max_loop_guards = max_casts * 2 + 8
         loop_steps = 0
 
@@ -176,6 +196,7 @@ class FishingAction(CustomAction):
                 loop_steps += 1
                 idx = casts + 1
                 if runtime.stopped:
+                    stop_reason = "手动停止"
                     eat_log = f"，自动进食 {eats} 次" if eats > 0 else ""
                     summary = format_harvest_summary(harvest_counts, catches)
                     harvest_log = f"；渔获统计：{summary}" if summary else ""
@@ -184,6 +205,7 @@ class FishingAction(CustomAction):
 
                 pre_frame = runtime.capture()
                 if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame) is not None:
+                    stop_reason = "背包已满或钓具异常"
                     runtime.log("检测到背包已满或钓具状态提示，自动钓鱼安全停止。")
                     break
 
@@ -514,6 +536,7 @@ class FishingAction(CustomAction):
                 reel_outcome = "new_catch" if early_dialogue else "timeout"
                 red_pauses = 0
                 dialogue_catch_frame = frame if early_dialogue else None
+                toast_catch_frames: tuple = ()
                 if bite_hit is not None:
                     runtime.log(
                         f"第 {idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}, cc={bite_hit.cc_score:.2f}, sq={bite_hit.sq_score:.2f}），按住左键收线。",
@@ -539,17 +562,29 @@ class FishingAction(CustomAction):
                     red_pauses = reel_result.red_events
                     if reel_result.dialogue_frame is not None:
                         dialogue_catch_frame = reel_result.dialogue_frame
+                    toast_catch_frames = reel_result.catch_toast_frames
 
                 if runtime.stopped or reel_outcome == "stopped":
+                    stop_reason = "手动停止"
                     return False
 
+                cast_is_gold = bool(cast_aim_res is not None and getattr(cast_aim_res, "target_is_gold", False))
                 _flush_cast_samples(reel_outcome)
 
                 # ── Stage 4: Settle / dismiss new-catch dialogue & record harvest ──
                 if reel_outcome == "new_catch":
                     catches += 1
+                    new_catches += 1
+                    if cast_is_gold:
+                        gold_catches += 1
                     caught_name = (
-                        self._record_catch_ocr(runtime, harvest_counts, dialogue_frame=dialogue_catch_frame)
+                        self._record_catch_ocr(
+                            runtime,
+                            harvest_counts,
+                            dialogue_frame=dialogue_catch_frame,
+                            toast_frames=toast_catch_frames,
+                            live_fallback=False,
+                        )
                         if record_harvest
                         else None
                     )
@@ -560,6 +595,7 @@ class FishingAction(CustomAction):
                     )
                     for _ in range(8):
                         if runtime.stopped:
+                            stop_reason = "手动停止"
                             return False
                         runtime.press_key("skip", post_delay=0.45)
                         after = runtime.capture()
@@ -570,15 +606,45 @@ class FishingAction(CustomAction):
                             if detector.detect(runtime.capture()) is None:
                                 break
                     if record_harvest and caught_name is None:
-                        self._record_catch_ocr(runtime, harvest_counts)
+                        caught_name = self._record_catch_ocr(
+                            runtime,
+                            harvest_counts,
+                            live_fallback=True,
+                        )
+                    stats_tracker.record_catch(
+                        caught_name,
+                        is_gold=cast_is_gold,
+                        is_new=True,
+                        red_pauses=red_pauses,
+                        casts=casts,
+                        eats=eats,
+                        timeouts=bite_timeouts + reel_failures,
+                    )
                 elif reel_outcome == "caught":
                     catches += 1
+                    if cast_is_gold:
+                        gold_catches += 1
                     caught_name = None
                     if record_harvest:
-                        runtime.sleep(0.25)
-                        caught_name = self._record_catch_ocr(runtime, harvest_counts)
+                        if not toast_catch_frames:
+                            runtime.sleep(0.25)
+                        caught_name = self._record_catch_ocr(
+                            runtime,
+                            harvest_counts,
+                            toast_frames=toast_catch_frames,
+                            live_fallback=not bool(toast_catch_frames),
+                        )
                     name_tag = f"（{caught_name}）" if caught_name else ""
                     runtime.log(f"第 {idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
+                    stats_tracker.record_catch(
+                        caught_name,
+                        is_gold=cast_is_gold,
+                        is_new=False,
+                        red_pauses=red_pauses,
+                        casts=casts,
+                        eats=eats,
+                        timeouts=bite_timeouts + reel_failures,
+                    )
                 elif reel_outcome == "focus_lost":
                     reel_failures += 1
                     runtime.log(f"第 {idx} 竿收线期间游戏窗口不可捕获或已最小化，已安全松开左键。", detail=True)
@@ -589,6 +655,21 @@ class FishingAction(CustomAction):
 
                 runtime.sleep(0.55 if (reel_outcome == "caught" and record_harvest) else 0.65)
         finally:
+            stats_tracker.finish(
+                status="stopped" if (runtime.stopped or stop_reason == "手动停止") else "completed",
+                stop_reason=stop_reason or ("手动停止" if runtime.stopped else ""),
+                casts=casts,
+                catches=catches,
+                gold_catches=gold_catches,
+                eats=eats,
+                timeouts=bite_timeouts + reel_failures,
+                fish=harvest_counts,
+                meta={
+                    "auto_aim": aim_enabled,
+                    "target_quality": target_quality,
+                    "gold_casts": gold_casts,
+                },
+            )
             from telemetry import record_task_metrics
 
             record_task_metrics(

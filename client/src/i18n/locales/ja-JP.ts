@@ -26,6 +26,7 @@ export default {
     newTab: '新しいタブ',
     closeTab: 'タブを閉じる',
     settings: '設定',
+    statistics: '統計・釣果レポート',
     about: 'このアプリについて',
     renameInstance: 'インスタンス名を変更',
     instanceName: 'インスタンス名',

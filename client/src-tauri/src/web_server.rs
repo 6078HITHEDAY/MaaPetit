@@ -9,11 +9,11 @@ use std::sync::{Arc, OnceLock};
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Query, State,
     },
     http::{header, HeaderMap, Method, StatusCode},
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 #[cfg(not(debug_assertions))]
@@ -208,6 +208,8 @@ pub async fn start_web_server(
         // 配置 & 接口
         .route("/interface", get(handle_get_interface))
         .route("/account-state", get(handle_get_account_state))
+        .route("/fishing-stats", get(handle_get_fishing_stats))
+        .route("/fishing-stats/clear", post(handle_clear_fishing_stats))
         .route(
             "/wardrobe-scoring",
             get(handle_get_wardrobe_scoring).put(handle_save_wardrobe_scoring),
@@ -1269,6 +1271,31 @@ async fn handle_restart_as_admin(State(state): State<WebState>) -> impl IntoResp
 
 async fn handle_get_account_state() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     crate::commands::account_state::get_account_state()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(serde::Deserialize)]
+struct FishingStatsQuery {
+    #[serde(rename = "accountKey")]
+    account_key: Option<String>,
+}
+
+async fn handle_get_fishing_stats(
+    Query(query): Query<FishingStatsQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::commands::fishing_stats::get_fishing_stats(query.account_key)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn handle_clear_fishing_stats(
+    State(state): State<WebState>,
+    Query(query): Query<FishingStatsQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    crate::commands::fishing_stats::clear_fishing_stats(state.app_handle, query.account_key)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))

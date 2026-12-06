@@ -1205,6 +1205,9 @@ class Exploration(Runtime):
         choice_blocks = 0
         pickups = 0
         reels = 0
+        assist_bg_reels = 0
+        assist_fishing_timeouts = 0
+        assist_fishing_tracker = None
         eats = 0
         jumps = 0
         catches = 0
@@ -1252,6 +1255,7 @@ class Exploration(Runtime):
 
         def _loop() -> bool:
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, cooking_clicks
+            nonlocal assist_bg_reels, assist_fishing_timeouts, assist_fishing_tracker
             nonlocal footprints_claims, encyclopedia_claims
             nonlocal cook_armed_until, cook_reward_seen, cook_reward_done, cook_reward_miss
             nonlocal cook_showcase_seen, cook_showcase_done, cook_showcase_miss, eat_stall_streak
@@ -1594,9 +1598,48 @@ class Exploration(Runtime):
                                 fishing_acted = True
                                 reels += 1
                                 result = self._run_auto_reel(adapter, self._fishing_vision)
+                                if result.used_background:
+                                    assist_bg_reels += 1
+                                caught_name = None
+                                if result.outcome in ("caught", "new_catch"):
+                                    try:
+                                        from fishing_vision import recognize_catch_name
+
+                                        caught_name = recognize_catch_name(
+                                            self,
+                                            dialogue_frame=result.dialogue_frame,
+                                            toast_frames=result.catch_toast_frames,
+                                            live_fallback=False,
+                                        )
+                                    except Exception:
+                                        caught_name = None
+                                    if assist_fishing_tracker is None:
+                                        from fishing_stats import FishingSessionTracker
+
+                                        assist_fishing_tracker = FishingSessionTracker(
+                                            "assist",
+                                            record_harvest=True,
+                                        )
+                                    assist_fishing_tracker.record_catch(
+                                        caught_name,
+                                        is_new=(result.outcome == "new_catch"),
+                                        red_pauses=result.red_events,
+                                        casts=reels,
+                                        timeouts=assist_fishing_timeouts,
+                                        meta={"background_reels": assist_bg_reels},
+                                    )
+                                elif result.outcome in ("timeout", "focus_lost"):
+                                    assist_fishing_timeouts += 1
+                                    if assist_fishing_tracker is not None:
+                                        assist_fishing_tracker.sync(
+                                            casts=reels,
+                                            timeouts=assist_fishing_timeouts,
+                                            meta={"background_reels": assist_bg_reels},
+                                        )
+                                name_tag = f"{caught_name}，" if caught_name else ""
                                 bg_tag = "，后台收线" if result.used_background else ""
                                 self.log(
-                                    f"自动提竿第 {reels} 次完成（状态：{result.outcome}，红线控线 {result.red_events} 次{bg_tag}）。",
+                                    f"自动提竿第 {reels} 次完成（{name_tag}状态：{result.outcome}，红线控线 {result.red_events} 次{bg_tag}）。",
                                     detail=True,
                                 )
                     schedule.checked("fishing", wall_time.monotonic(), acted=fishing_acted)
@@ -1995,6 +2038,16 @@ class Exploration(Runtime):
         except TaskStopped:
             return True
         finally:
+            if assist_fishing_tracker is not None:
+                try:
+                    assist_fishing_tracker.finish(
+                        status="completed",
+                        casts=reels,
+                        timeouts=assist_fishing_timeouts,
+                        meta={"background_reels": assist_bg_reels},
+                    )
+                except Exception:
+                    pass
             try:
                 from telemetry import emit_event, record_task_metrics
 

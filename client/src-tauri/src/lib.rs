@@ -228,6 +228,8 @@ pub fn run() {
             commands::resonance::resonance_history,
             commands::resonance::resonance_export,
             commands::account_state::get_account_state,
+            commands::fishing_stats::get_fishing_stats,
+            commands::fishing_stats::clear_fishing_stats,
             commands::user_routes::list_routes,
             commands::user_routes::save_user_route,
             commands::user_routes::delete_user_route,

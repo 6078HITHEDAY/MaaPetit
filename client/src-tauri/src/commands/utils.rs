@@ -132,6 +132,7 @@ pub fn handle_task_callback(
         super::telemetry::on_task_start(instance_id, task_id);
     } else {
         super::telemetry::on_task_finished(instance_id, task_id, is_succeeded);
+        let _ = app.emit("fishing-stats-changed", ());
     }
     if all_done {
         super::telemetry::on_run_finished(instance_id);

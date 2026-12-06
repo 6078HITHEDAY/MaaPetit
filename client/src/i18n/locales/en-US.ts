@@ -26,6 +26,7 @@ export default {
     newTab: 'New Tab',
     closeTab: 'Close Tab',
     settings: 'Settings',
+    statistics: 'Statistics & Fishing Report',
     about: 'About',
     renameInstance: 'Rename Instance',
     instanceName: 'Instance Name',

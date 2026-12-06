@@ -117,6 +117,11 @@ const LazySettingsPage = lazy(async () => {
   return { default: module.SettingsPage };
 });
 
+const LazyTaskStatsPage = lazy(async () => {
+  const module = await import('@/components/TaskStatsPage');
+  return { default: module.TaskStatsPage };
+});
+
 const LazyAutoWelcomeDialog = lazy(async () => {
   const module = await import('@/components/WelcomeDialog');
   return { default: module.AutoWelcomeDialog };
@@ -1981,6 +1986,39 @@ function App() {
       }}
     />
   );
+
+  // 运行统计与渔获日报页面
+  if (currentPage === 'statistics') {
+    return (
+      <div
+        className={`h-full flex flex-col bg-bg-primary relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
+      >
+        <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
+        <div className="relative z-10 h-full flex flex-col">
+          <ConnectionLostOverlay />
+          <TitleBar />
+          <WebUIBetaBanner />
+          {showInstallConfirmModal && (
+            <Suspense fallback={null}>
+              <LazyInstallConfirmModal />
+            </Suspense>
+          )}
+          <div key="statistics-page" className="flex-1 min-h-0 flex flex-col page-slide-right-enter">
+            <Suspense fallback={null}>
+              <LazyTaskStatsPage onClose={() => setCurrentPage('main')} />
+            </Suspense>
+          </div>
+          <div className="hidden">
+            <Toolbar
+              showAddPanel={showAddTaskPanel}
+              onToggleAddPanel={() => setShowAddTaskPanel(!showAddTaskPanel)}
+            />
+          </div>
+        </div>
+        {toaster}
+      </div>
+    );
+  }
 
   // 设置页面
   if (currentPage === 'settings') {

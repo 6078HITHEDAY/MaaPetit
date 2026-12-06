@@ -26,6 +26,7 @@ export default {
     newTab: '新标签页',
     closeTab: '关闭标签页',
     settings: '设置',
+    statistics: '运行统计与渔获日报',
     about: '关于',
     renameInstance: '重命名实例',
     instanceName: '实例名称',

@@ -128,7 +128,7 @@ MaaPetit provides three dedicated auto-fishing modes, each pre-configured as its
 - **Bite Detection & Red-Line Anti-Snap**: High-speed multi-scale bite-icon detection immediately sets the hook and holds to reel; when red line tension appears, releases and pulse-taps to bleed tension safely, then auto-dismisses single- or multi-page new-entry popups.
 - **Auto-Eat Food at 0 Stamina**: Checks the bottom-right stamina indicator before each cast and presses `Z` when stamina reaches 0 and quick-slot food is equipped. Stops safely if no food is slotted or supplies run out.
 - **Target Catch / Cast Count**: Coastal Patrol and Bazaar Bridge default to **Unlimited**, fishing until your backpack is full or food runs out; you can also choose fixed limits (20 / 50 / 100).
-- **Log Caught Fish Names**: Reads gain toasts and new-entry dialogue after landing a catch and prints a summary at the end of the session.
+- **Catch Recognition & Statistics**: Captures fish names as catches are lifted from the water and logs Spot, Coastal Patrol, Bazaar Bridge, and Resident Auto-Reel sessions into the **Statistics & Fishing Report** page (top-right bar chart icon), with 06:00 game-day calendars, trend charts, species rankings, and per-mode efficiency breakdowns.
 
 ---
 
