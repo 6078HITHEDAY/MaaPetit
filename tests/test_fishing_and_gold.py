@@ -1792,6 +1792,21 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         self.assertEqual(len(downs), len(ups))
         self.assertGreater(len(downs), 0)
 
+        # Case 4: _walk_guarded with stop_if_ocean_lost aborts immediately if an inland sidestep
+        # would push the ocean out of view (preventing snow-cliff / boulder-crack wedging).
+        key_events.clear()
+        with patch.object(cf_mod, "segment_open_ocean", return_value=empty_oc):
+            res_lost = action._walk_guarded(
+                rt,
+                _WalkAdapter(),
+                ("right",),
+                1.0,
+                ocean_side="left",
+                stop_if_ocean_lost=True,
+            )
+        self.assertEqual(res_lost, "ocean_lost")
+        self.assertEqual(key_events, [("down", "D"), ("up", "D")])
+
     def test_strict_solid_releases_without_lead_nudge_and_graded_cancel_cooldown(self) -> None:
         import navigation.controller as nav_ctrl
         import task_control as tc_mod

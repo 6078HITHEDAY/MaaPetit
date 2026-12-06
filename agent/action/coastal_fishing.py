@@ -522,11 +522,12 @@ class CoastalFishingAction(CustomAction):
         ocean_side: str | None = None,
         tracker: CoastalAdaptiveTracker | None = None,
         stop_on_ocean: bool = False,
+        stop_if_ocean_lost: bool = False,
         step_s: float = 0.12,
     ) -> str:
-        """Hold movement keys up to `max_duration_s`, aborting early on obstacle stall or ocean sight.
+        """Hold movement keys up to `max_duration_s`, aborting early on obstacle stall or ocean boundary.
 
-        Returns `"stopped" | "ocean" | "stalled" | "done"`.
+        Returns `"stopped" | "ocean" | "ocean_lost" | "stalled" | "done"`.
         """
         bindings = [b for name in key_names if (b := adapter.bindings.get(name)) is not None]
         if not bindings:
@@ -552,6 +553,14 @@ class CoastalFishingAction(CustomAction):
                     oc, _ = segment_coastal_scene(cur_f, tracker=tracker)
                     if float(np.mean(oc > 0)) >= 0.05:
                         return "ocean"
+                elif stop_if_ocean_lost:
+                    oc = (
+                        segment_open_ocean(cur_f, tracker=tracker)
+                        if tracker is not None
+                        else segment_open_ocean(cur_f)
+                    )
+                    if float(np.mean(oc > 0)) < 0.06:
+                        return "ocean_lost"
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc)
                 prev_f = cur_f
                 if step_i >= 1 and mot < 1.4:
@@ -924,23 +933,83 @@ class CoastalFishingAction(CustomAction):
         step_dx = 175
 
         if recovery_level <= 0:
-            # Straight back along the open arrival path, then a brief inland sidestep to clear
-            # pier pilings or diagonal rock edges without pushing into narrow-beach cliffs.
-            self._hold_keys_timed(adapter, ("backward",), 0.85)
+            # Back straight out along the proven-clear arrival sand path first, then take a brief
+            # collision- & sea-guarded inland sidestep so we clear pier/rock edges without ever
+            # wedging into an inland cliff/snow-bank boulder crack.
+            self._walk_guarded(
+                runtime,
+                adapter,
+                ("backward",),
+                0.95,
+                ocean_side=old_ocean_side,
+                tracker=tracker,
+            )
             if not runtime.stopped:
-                self._hold_keys_timed(adapter, (inland_key,), 0.35)
+                self._walk_guarded(
+                    runtime,
+                    adapter,
+                    (inland_key,),
+                    0.30,
+                    ocean_side=old_ocean_side,
+                    tracker=tracker,
+                    stop_if_ocean_lost=True,
+                )
             min_steps = 4
         elif recovery_level == 1:
-            # Re-stalled shortly after a turnaround (concave boulder cove / L-pier ramp):
-            # pull diagonally backward + inland, then step further inland onto open sand.
-            self._hold_keys_timed(adapter, ("backward", inland_key), 1.15)
+            # Re-stalled shortly after a turnaround (concave boulder cove / snow-cliff wedge):
+            # retreat straight further along open sand first, then apply a guarded diagonal/inland
+            # clearance that aborts immediately on rock contact or if the ocean leaves view.
+            self._walk_guarded(
+                runtime,
+                adapter,
+                ("backward",),
+                1.10,
+                ocean_side=old_ocean_side,
+                tracker=tracker,
+            )
             if not runtime.stopped:
-                self._hold_keys_timed(adapter, (inland_key,), 0.65)
+                self._walk_guarded(
+                    runtime,
+                    adapter,
+                    ("backward", inland_key),
+                    0.55,
+                    ocean_side=old_ocean_side,
+                    tracker=tracker,
+                    stop_if_ocean_lost=True,
+                )
+            if not runtime.stopped:
+                self._walk_guarded(
+                    runtime,
+                    adapter,
+                    (inland_key,),
+                    0.35,
+                    ocean_side=old_ocean_side,
+                    tracker=tracker,
+                    stop_if_ocean_lost=True,
+                )
             min_steps = 4
         else:
-            # Persistent corner lock / player furniture pocket: back away diagonally, turn ~80 deg
-            # inland, walk out onto open beach/grass, then rotate back toward the reverse coast.
-            self._hold_keys_timed(adapter, ("backward", inland_key), 1.05)
+            # Persistent corner lock / player furniture pocket: guarded diagonal retreat, turn ~80 deg
+            # inland, guarded walk out (stopping immediately on rock collision or lost ocean), then
+            # rotate back toward the reverse coast.
+            back_res = self._walk_guarded(
+                runtime,
+                adapter,
+                ("backward", inland_key),
+                0.95,
+                ocean_side=old_ocean_side,
+                tracker=tracker,
+                stop_if_ocean_lost=True,
+            )
+            if back_res == "stalled" and not runtime.stopped:
+                self._walk_guarded(
+                    runtime,
+                    adapter,
+                    ("backward",),
+                    0.75,
+                    ocean_side=old_ocean_side,
+                    tracker=tracker,
+                )
             for _ in range(4):
                 if runtime.stopped:
                     return new_side
@@ -951,9 +1020,10 @@ class CoastalFishingAction(CustomAction):
                     runtime,
                     adapter,
                     ("forward",),
-                    1.25,
+                    1.05,
                     ocean_side=None,
                     tracker=tracker,
+                    stop_if_ocean_lost=True,
                 )
             for _ in range(3):
                 if runtime.stopped:
@@ -1712,16 +1782,37 @@ class CoastalFishingAction(CustomAction):
                         err_x = inland_sign * max(abs(err_x), 165.0)
 
                 if abs(err_x) > 215.0:
-                    # Sharp bend (cape/bay/pier occlusion): turn in place before walking forward,
-                    # with a hard tick cap so dead-end oscillations cannot bypass stall detection.
+                    # Sharp bend (cape/bay/wide coral shoal): turn in place before walking forward.
+                    # On wide shallow shoals where we are simply standing far inland from the water
+                    # edge, take one short guarded step forward after turning halfway so we close the
+                    # lateral gap instead of timing out into an unnecessary 180-deg turnaround.
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
-                    dx = int(max(-260, min(260, round(err_x * 0.40))))
+                    dx = int(max(-260, min(260, round(err_x * 0.55))))
                     relative_camera(runtime.controller, dx, 0)
                     last_err_x = err_x
                     prev_motion_frame = None
                     turn_in_place_ticks += 1
+                    if (
+                        turn_in_place_ticks == 5
+                        and coast.ocean_ratio >= 0.08
+                        and coast.front_ocean_ratio < 0.40
+                    ):
+                        step_res = self._walk_guarded(
+                            runtime,
+                            adapter,
+                            ("forward",),
+                            0.65,
+                            ocean_side=ocean_side,
+                            tracker=adaptive_tracker,
+                        )
+                        if runtime.stopped:
+                            return False
+                        if step_res == "stalled":
+                            if not _do_turnaround(sample_frame=frame):
+                                break
+                        continue
                     if turn_in_place_ticks >= 10:
                         if not _do_turnaround(sample_frame=frame):
                             break
@@ -1760,12 +1851,12 @@ class CoastalFishingAction(CustomAction):
                     place_warned = False
                     stall_ticks = 0
                 else:
-                    if not place_history or walk_time - last_place_sample_walk >= 0.85:
+                    if not place_history or walk_time - last_place_sample_walk >= 0.65:
                         curr_feat = extract_shore_features(frame, ocean_mask=ocean)
                         stagnant_match: tuple[float, int, float, float] | None = None
                         for old_wt, old_feat in place_history:
                             dt_w = walk_time - old_wt
-                            if dt_w < 2.4:
+                            if dt_w < 1.8:
                                 continue
                             matched, n_in, dy_px, dx_px, _ = match_shore_progress(old_feat, curr_feat)
                             if matched and (dy_px / dt_w) <= 20.0:
@@ -1773,7 +1864,8 @@ class CoastalFishingAction(CustomAction):
                                 break
                         if stagnant_match is not None:
                             dt_w, n_in, dy_px, dx_px = stagnant_match
-                            if place_warned:
+                            hard_pinned = n_in >= 20 and dy_px <= 12.0 and abs(dx_px) <= 18.0
+                            if place_warned or hard_pinned:
                                 runtime.log(
                                     f"视觉地标持续未前进（{dt_w:.1f}s 内纵向位移 {dy_px:+.0f}px，横向 {dx_px:+.0f}px，匹配 {n_in} 点），触发掉头。",
                                     detail=True,
