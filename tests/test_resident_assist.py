@@ -218,6 +218,80 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         # Must NOT click top-right return arrow when running in category resident mode.
         self.assertNotIn(ENCYCLOPEDIA_RETURN_PT, clicks)
 
+    def test_encyclopedia_skips_unbadged_capsule_and_switches_directly_to_badged_second_tab(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+
+        # Tab 1 active (no badge on bottom-left capsule, bright light cream page -> bar collapsed),
+        # Tab 2 carries an orange gift badge in ENCYCLOPEDIA_TOP_PILL_ROI.
+        tab1_frame = np.full((720, 1280, 3), (225, 240, 235), dtype=np.uint8)
+        tab2_bx, tab2_by = 650, 16
+        tab1_frame[tab2_by : tab2_by + th, tab2_bx : tab2_bx + tw] = tpl
+
+        # Tab 2 after clicking: bottom-left capsule carries an orange gift badge.
+        tab2_collapsed = np.full((720, 1280, 3), (225, 240, 235), dtype=np.uint8)
+        cap_bx, cap_by = 250, 620
+        tab2_collapsed[cap_by : cap_by + th, cap_bx : cap_bx + tw] = tpl
+
+        # Tab 2 after expanding bottom bar (dark brown strip at y=640..688, x=380..1160) with 1 milestone badge.
+        tab2_expanded = np.full((720, 1280, 3), (225, 240, 235), dtype=np.uint8)
+        tab2_expanded[640:688, 380:1160] = (35, 45, 55)
+        bar_bx, bar_by = 520, 628
+        tab2_expanded[bar_by : bar_by + th, bar_bx : bar_bx + tw] = tpl
+
+        # Tab 2 after claiming milestone: expanded dark bar, zero badges remaining.
+        tab2_done = np.full((720, 1280, 3), (225, 240, 235), dtype=np.uint8)
+        tab2_done[640:688, 380:1160] = (35, 45, 55)
+
+        stage = ["tab1"]
+        clicks: list[tuple[int, int]] = []
+
+        class _FakeRuntime:
+            stopped = False
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del frame, exact
+                if keywords == "收集度":
+                    return SimpleNamespace(text="水生生物收集度", box=(90, 635, 160, 40))
+                return None
+
+        def _capture():
+            return {
+                "tab1": tab1_frame,
+                "tab2_collapsed": tab2_collapsed,
+                "tab2_expanded": tab2_expanded,
+                "tab2_done": tab2_done,
+            }[stage[0]]
+
+        def _click(x: int, y: int, _delay: float) -> bool:
+            clicks.append((x, y))
+            if stage[0] == "tab1" and 620 <= x <= 670 and 30 <= y <= 65:
+                stage[0] = "tab2_collapsed"
+            elif stage[0] == "tab2_collapsed" and 140 <= x <= 220 and 630 <= y <= 680:
+                stage[0] = "tab2_expanded"
+            elif stage[0] == "tab2_expanded" and 480 <= x <= 530 and 630 <= y <= 680:
+                stage[0] = "tab2_done"
+            return True
+
+        got = claim_encyclopedia_category_page(
+            _FakeRuntime(),
+            tpl,
+            return_to_main=False,
+            capture_fn=_capture,
+            click_fn=_click,
+            swipe_fn=lambda *_a: True,
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got, 1)
+        # First click MUST switch straight to Tab 2 without needlessly expanding Tab 1's empty capsule.
+        self.assertEqual(len(clicks), 3)
+        self.assertTrue(620 <= clicks[0][0] <= 670 and 30 <= clicks[0][1] <= 65, f"unexpected first click: {clicks}")
+        self.assertEqual(clicks[1], (180, 656))
+        self.assertTrue(480 <= clicks[2][0] <= 530 and 630 <= clicks[2][1] <= 680)
+
     def test_footprints_and_encyclopedia_options_wired(self) -> None:
         exp_opts = json.loads((ROOT / "tasks" / "Exploration.json").read_text(encoding="utf-8"))
         exp_pipe = json.loads((ROOT / "resource" / "pipeline" / "exploration.json").read_text(encoding="utf-8"))

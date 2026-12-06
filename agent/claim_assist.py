@@ -741,11 +741,10 @@ def claim_encyclopedia_category_page(
                 claimed += 1
                 continue
         else:
+            # Only expand the collapsed bottom-left 收集度 capsule immediately when the capsule
+            # itself displays an orange gift badge (avoids needlessly expanding an empty tab).
             capsule_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76)
-            if capsule_badges or (
-                not expanded_bar_this_tab
-                and runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
-            ):
+            if capsule_badges:
                 expanded_bar_this_tab = True
                 clk(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
                 continue
@@ -782,6 +781,24 @@ def claim_encyclopedia_category_page(
                 next_tab = (tab_x, tab_y)
                 break
 
+        # 4. If the currently active sub-tab itself still carries a badge (e.g., capsule badge
+        #    missed or group reward lies below the fold), try expanding 收集度 once, then scroll.
+        if selected_has_badge:
+            if (
+                not bar_expanded
+                and not expanded_bar_this_tab
+                and runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
+            ):
+                expanded_bar_this_tab = True
+                clk(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
+                continue
+            if scroll_steps < 4 and frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
+                last_scroll_frame = frame
+                swp(640, 500, 640, 220, 350, 0.6)
+                scroll_steps += 1
+                tried_group_badges.clear()
+                continue
+
         if next_tab is not None:
             tried_tabs.append(next_tab[0])
             tried_group_badges.clear()
@@ -789,14 +806,6 @@ def claim_encyclopedia_category_page(
             scroll_steps = 0
             last_scroll_frame = None
             clk(next_tab[0], next_tab[1], 0.85)
-            continue
-
-        # 4. Active sub-tab still has badge -> scroll down to reveal off-screen group gift icons.
-        if selected_has_badge and scroll_steps < 4 and frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
-            last_scroll_frame = frame
-            swp(640, 500, 640, 220, 350, 0.6)
-            scroll_steps += 1
-            tried_group_badges.clear()
             continue
 
         break

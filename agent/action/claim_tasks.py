@@ -1359,12 +1359,10 @@ class ClaimEncyclopediaAction(CustomAction):
                     claimed += 1
                     continue
             else:
-                # Collapsed bottom-left 收集度 capsule: click capsule center (never its top-right badge) to expand.
+                # Only expand the collapsed bottom-left 收集度 capsule immediately when the capsule
+                # itself displays an orange gift badge (avoids needlessly expanding an empty tab).
                 capsule_badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76)
-                if capsule_badges or (
-                    not expanded_bar_this_tab
-                    and runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
-                ):
+                if capsule_badges:
                     expanded_bar_this_tab = True
                     runtime.click(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], post_delay=0.65)
                     continue
@@ -1402,6 +1400,24 @@ class ClaimEncyclopediaAction(CustomAction):
                     next_tab = (tab_x, tab_y)
                     break
 
+            # 4. If the currently active sub-tab itself still carries a badge, try expanding
+            #    the bottom 收集度 capsule once as a fallback, then scroll for off-screen group gifts.
+            if selected_has_badge:
+                if (
+                    not bar_expanded
+                    and not expanded_bar_this_tab
+                    and runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
+                ):
+                    expanded_bar_this_tab = True
+                    runtime.click(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], post_delay=0.65)
+                    continue
+                if scroll_steps < 4 and _frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
+                    last_scroll_frame = frame
+                    runtime.swipe(640, 500, 640, 220, duration_ms=350, post_delay=0.6)
+                    scroll_steps += 1
+                    tried_group_badges.clear()
+                    continue
+
             if next_tab is not None:
                 tried_tabs.append(next_tab[0])
                 tried_group_badges.clear()
@@ -1409,15 +1425,6 @@ class ClaimEncyclopediaAction(CustomAction):
                 scroll_steps = 0
                 last_scroll_frame = None
                 runtime.click(next_tab[0], next_tab[1], post_delay=0.85)
-                continue
-
-            # 4. If the currently active sub-tab still has a badge after checking the bottom bar,
-            #    scroll down to reveal any off-screen per-group gift icons.
-            if selected_has_badge and scroll_steps < 4 and _frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
-                last_scroll_frame = frame
-                runtime.swipe(640, 500, 640, 220, duration_ms=350, post_delay=0.6)
-                scroll_steps += 1
-                tried_group_badges.clear()
                 continue
 
             break
