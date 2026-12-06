@@ -62,13 +62,14 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
+    dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
     retract_cast_and_wait,
     run_reel_loop,
 )
-from food_vision import FoodVision, VK_Z
+from food_vision import FoodVision, perform_safe_eat
 from game_keys import Binding
 from navigation.beacon_nav import VK_LSHIFT, _is_sprinting
 from navigation.controller import ForegroundInput, relative_camera
@@ -163,17 +164,17 @@ class BazaarBridgeFishingAction(CustomAction):
             runtime.log("检测到饥饿值为 0，但快捷栏未配置食物，街市绕桥钓鱼安全停止。")
             return (False, 0, frame)
 
-        latest = frame
-        for attempt in range(1, MAX_EAT_ATTEMPTS + 1):
-            if runtime.stopped:
-                return (False, 0, latest)
-            runtime.press_key(VK_Z, post_delay=1.45)
-            latest = runtime.capture()
-            if not self._is_zero_hunger(food_vision, latest):
+        ate_ok, eaten_now, latest = perform_safe_eat(
+            runtime,
+            food_vision,
+            frame,
+            max_attempts=MAX_EAT_ATTEMPTS,
+        )
+        if ate_ok:
+            if eaten_now > 0:
                 runtime.log("检测到饥饿值为 0，已自动按 Z 补充食物。", detail=True)
-                return (True, 1, latest)
-            if attempt >= MAX_EAT_ATTEMPTS:
-                runtime.log("连续 2 次按 Z 后饥饿值仍为 0（餐食已耗尽或处于冷却），街市绕桥钓鱼安全停止。")
+            return (True, eaten_now, latest)
+        runtime.log("连续 2 次按 Z 后饥饿值仍为 0（餐食已耗尽或处于冷却），街市绕桥钓鱼安全停止。")
         return (False, 0, latest)
 
     def _try_fallback_eat(
@@ -192,9 +193,7 @@ class BazaarBridgeFishingAction(CustomAction):
         if st_now is not None and st_now.hud_visible and not st_now.food_configured:
             runtime.log("检测到角色没有力气且快捷栏未配置食物，街市绕桥钓鱼安全停止。")
             return (False, False)
-        runtime.press_key(VK_Z, post_delay=1.45)
-        after_eat = runtime.capture()
-        ate_ok = not self._is_zero_hunger(food_vision, after_eat)
+        ate_ok, _, _ = perform_safe_eat(runtime, food_vision, ref_frame, max_attempts=1)
         return (True, ate_ok)
 
     def _pitch_to_top_down(
@@ -970,6 +969,11 @@ class BazaarBridgeFishingAction(CustomAction):
                 runtime.press_key("skip", post_delay=0.45)
                 continue
 
+            if fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame):
+                cleared, _ = dismiss_fishing_blocking_popup(runtime, frame)
+                if cleared:
+                    continue
+
             can_cont, eat_inc, frame = self._ensure_stamina(
                 runtime, adapter, food_vision, frame, auto_eat=auto_eat
             )
@@ -1417,6 +1421,22 @@ class BazaarBridgeFishingAction(CustomAction):
                     if runtime.stopped:
                         return False
                     if pose is None:
+                        cleared, _ = dismiss_fishing_blocking_popup(runtime)
+                        if cleared and not runtime.stopped:
+                            recovered = self._acquire_initial_pose(runtime, adapter, localizer)
+                            if recovered is not None:
+                                pose = self._navigate_to_spot(
+                                    runtime,
+                                    adapter,
+                                    localizer,
+                                    recovered,
+                                    spot_x=spot["x"],
+                                    spot_y=spot["y"],
+                                    approach_y=plan["approach_y"],
+                                    bank_yaw=plan["yaw"],
+                                    approach_x=spot.get("approach_x"),
+                                )
+                    if pose is None:
                         sampler.submit(runtime.capture(), "bazaar_pose_lost")
                         pose_lost_failure = True
                         runtime.log(f"前往 {spot['label']} 时丢失拱桥定位，街市绕桥钓鱼安全停止。")
@@ -1477,6 +1497,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 )
                 if runtime.stopped:
                     return False
+                if pose is None:
+                    cleared, _ = dismiss_fishing_blocking_popup(runtime)
+                    if cleared and not runtime.stopped:
+                        pose = self._acquire_initial_pose(runtime, adapter, localizer)
                 if pose is None:
                     sampler.submit(runtime.capture(), "bazaar_pose_lost")
                     pose_lost_failure = True

@@ -16,6 +16,7 @@ Calibrated from 1280x720 《星布谷地》 screenshots:
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,18 +24,140 @@ import cv2
 import numpy as np
 
 from daily.runtime import RESOURCE
+from task_control import task_time
 
 
 VK_Z = ord("Z")
+VK_ESCAPE = 27
 
 FOOD_Z_ROI = (1072, 588, 42, 34)
 HUNGER_ZERO_ROI = (1006, 560, 38, 32)
 FOOD_SLOT_ROI = (1066, 554, 52, 46)
+# Center confirmation dialog ROI (covers "还不是很饿 / 无法恢复体力" popup & 取消/确认 buttons).
+OVEREAT_MODAL_ROI = (280, 180, 720, 420)
+OVEREAT_CANCEL_KEYWORDS = ("取消",)
+OVEREAT_CONFIRM_KEYWORDS = (
+    "还不是很饿",
+    "不是很饿",
+    "无法恢复",
+    "无法完全恢复",
+    "不会恢复",
+    "溢出",
+    "继续食用",
+    "确定食用",
+    "是否食用",
+    "确认食用",
+    "饱食度已满",
+    "体力已满",
+    "力气已满",
+)
+
+EAT_SETTLE_TIMEOUT_S = 3.6
+EAT_POLL_INTERVAL_S = 0.45
 
 Z_KEY_CC_THRESHOLD = 0.80
 Z_KEY_SQ_THRESHOLD = 0.78
 ZERO_MASK_CC_THRESHOLD = 0.76
 EMPTY_SLOT_GRAY_CC_THRESHOLD = 0.78
+
+
+def is_overeat_confirm_texts(texts: Iterable[str]) -> bool:
+    """Return True if OCR lines indicate the game's full-stamina / overeat confirmation dialog."""
+    joined = "".join(t.strip() for t in texts if isinstance(t, str) and t.strip())
+    if not joined:
+        return False
+    return any(kw in joined for kw in OVEREAT_CONFIRM_KEYWORDS)
+
+
+def dismiss_overeat_confirm(runtime, frame: np.ndarray | None = None) -> bool:
+    """Detect and cancel the "还不是很饿 / 无法回体力" confirmation popup without eating."""
+    image = runtime.capture() if frame is None else frame
+    if image is None:
+        return False
+    hits = runtime.ocr(roi=OVEREAT_MODAL_ROI, frame=image)
+    texts = [getattr(h, "text", "") for h in hits]
+    if not is_overeat_confirm_texts(texts):
+        return False
+    for hit in hits:
+        text = getattr(hit, "text", "")
+        if any(kw in text for kw in OVEREAT_CANCEL_KEYWORDS) and getattr(hit, "box", None):
+            runtime.click_box(hit.box, post_delay=0.35)
+            runtime.log("检测到「还不是很饿」进食确认弹窗，已自动取消并继续。", detail=True)
+            return True
+    runtime.press_key(VK_ESCAPE, post_delay=0.35)
+    runtime.log("检测到「还不是很饿」进食确认弹窗，已按 Esc 取消并继续。", detail=True)
+    return True
+
+
+def perform_safe_eat(
+    runtime,
+    food_vision: FoodVision,
+    ref_frame: np.ndarray | None,
+    *,
+    max_attempts: int = 2,
+    settle_timeout_s: float = EAT_SETTLE_TIMEOUT_S,
+    poll_interval_s: float = EAT_POLL_INTERVAL_S,
+) -> tuple[bool, int, np.ndarray | None]:
+    """Press `[Z]` patiently to recover from 0 hunger while preventing double-Z overeat popups.
+
+    Waits for the eating animation (~2-3s) to update the hunger HUD instead of rapidly
+    re-pressing `Z` after 1.45s, and cancels any "还不是很饿" confirmation dialog if one appears.
+
+    Returns `(recovered_ok, eats_added, latest_frame)`.
+    """
+    latest = ref_frame
+    # Step 0: If an overeat confirmation dialog is already blocking the screen, cancel it first.
+    if latest is not None and not food_vision.is_hud_visible(latest):
+        if dismiss_overeat_confirm(runtime, latest):
+            latest = runtime.capture()
+            st_after = food_vision.inspect(latest)
+            if food_vision.is_hud_visible(latest) and not st_after.hunger_zero:
+                return (True, 0, latest)
+
+    for _attempt in range(1, max(1, int(max_attempts)) + 1):
+        if runtime.stopped:
+            return (False, 0, latest)
+        runtime.press_key(VK_Z, post_delay=0.0)
+        deadline = task_time.monotonic() + max(0.5, float(settle_timeout_s))
+        saw_modal = False
+        while not runtime.stopped:
+            remaining = deadline - task_time.monotonic()
+            sleep_s = min(max(0.15, float(poll_interval_s)), max(0.0, remaining))
+            if sleep_s > 0:
+                runtime.sleep(sleep_s)
+            if runtime.stopped:
+                return (False, 0, latest)
+            latest = runtime.capture()
+            hud_up = food_vision.is_hud_visible(latest)
+            st = food_vision.inspect(latest)
+            if hud_up and not st.hunger_zero:
+                return (True, 1, latest)
+            # If pressing Z opened an overeat confirmation modal (occluding the bottom-right HUD),
+            # cancel it immediately — the game itself confirmed hunger is already above 0.
+            if not hud_up:
+                if dismiss_overeat_confirm(runtime, latest):
+                    saw_modal = True
+                    latest = runtime.capture()
+                    st_after = food_vision.inspect(latest)
+                    if not (st_after.hud_visible and st_after.hunger_zero):
+                        return (True, 0, latest)
+                    break
+            if task_time.monotonic() >= deadline:
+                break
+        if saw_modal:
+            continue
+        # Final check before retrying Z: make sure no confirmation dialog is sitting on screen.
+        if latest is not None and dismiss_overeat_confirm(runtime, latest):
+            latest = runtime.capture()
+            st_after = food_vision.inspect(latest)
+            if not (st_after.hud_visible and st_after.hunger_zero):
+                return (True, 0, latest)
+        # Re-check slot before sending a second Z in case food just ran out.
+        if latest is not None:
+            st_retry = food_vision.inspect(latest)
+            if st_retry.hud_visible and not st_retry.food_configured:
+                return (False, 0, latest)
+    return (False, 0, latest)
 
 
 @dataclass(frozen=True)
@@ -114,6 +237,12 @@ class FoodVision:
         res = cv2.matchTemplate(mask_u8, self._zero_mask, cv2.TM_CCOEFF_NORMED)
         res = np.where(np.isfinite(res) & (res <= 1.01), res, 0.0)
         return float(cv2.minMaxLoc(res)[1])
+
+    def is_hud_visible(self, frame: np.ndarray | None) -> bool:
+        """Return True if the bottom-right `[Z]` quick-eat keycap HUD is visible."""
+        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return False
+        return self._has_z_keycap(frame)
 
     def _has_z_keycap(self, frame: np.ndarray) -> bool:
         if self._z_tpl is None:

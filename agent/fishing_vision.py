@@ -21,8 +21,30 @@ from daily.runtime import RESOURCE
 BAG_FULL_KEYWORDS = ("背包已满", "背包空间不足", "背包满了", "鱼竿损坏", "工具耐久", "鱼饵不足", "没有鱼饵")
 NO_STAMINA_KEYWORDS = ("没有力气", "无法使用工具", "食用食物", "体力不足", "饱食度不足")
 REJECT_CAST_KEYWORDS = ("离水面近一点", "无法钓鱼", "不可钓鱼", "不能钓鱼", "太远")
+BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
+    "点击任意处领取奖励",
+    "点击任意位置领取奖励",
+    "点击任意处领取",
+    "点击屏幕领取",
+    "点击屏幕继续",
+    "点击空白处继续",
+    "点击任意位置继续",
+    "点击任意处继续",
+    "点击继续",
+)
+BLOCKING_OVERLAY_TITLE_KEYWORDS = (
+    "种星月卡每日福利",
+    "种星月卡",
+    "每日福利",
+    "获得物品",
+    "恭喜获得",
+)
+BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "前往", "退出游戏", "确定退出")
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
+BLOCKING_PROMPT_ROI = (360, 620, 560, 95)
+BLOCKING_MODAL_ROI = (280, 140, 720, 420)
+BLOCKING_DISMISS_POINT = (640, 675)
 # Left-side item gain toast (scaled 2/3 from 1920x1080 verified HUD region + padding).
 CATCH_TOAST_ROI = (55, 380, 220, 68)
 # Cream dialogue text body for first-time / special catch announcements.
@@ -892,6 +914,67 @@ def _resolve_tool_ring_vk(runtime) -> int:
     return VK_TAB
 
 
+def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
+    """Return overlay kind ('monthly_card' | 'reward_overlay') if OCR matches a safe AFK blocking popup."""
+    lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
+    if not lines:
+        return None
+    joined = "".join(lines)
+    if any(bad in joined for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
+        return None
+    if any(kw in joined for kw in ("种星月卡每日福利", "种星月卡", "点击任意处领取奖励", "点击任意位置领取奖励", "点击任意处领取", "点击屏幕领取")):
+        return "monthly_card"
+    if any(kw in joined for kw in BLOCKING_OVERLAY_PROMPT_KEYWORDS) or any(
+        kw in joined for kw in ("获得物品", "恭喜获得")
+    ):
+        return "reward_overlay"
+    return None
+
+
+def dismiss_fishing_blocking_popup(
+    runtime,
+    frame: np.ndarray | None = None,
+    *,
+    max_steps: int = 4,
+) -> tuple[bool, np.ndarray | None]:
+    """Safely claim/dismiss daily-reset monthly card, item-reward, or overeat confirm popups.
+
+    Intended to be called only when the normal fishing HUD is missing/blocked (e.g. startup
+    or unexpected HUD/pose loss during 06:00 server reset), so normal gameplay incurs 0 OCR cost.
+    """
+    from food_vision import dismiss_overeat_confirm
+
+    curr = runtime.capture() if frame is None else frame
+    if curr is None:
+        return (False, curr)
+
+    dismissed_any = False
+    for _ in range(max(1, int(max_steps))):
+        if getattr(runtime, "stopped", False):
+            break
+        if dismiss_overeat_confirm(runtime, curr):
+            dismissed_any = True
+            curr = runtime.capture()
+            continue
+
+        prompt_hits = runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)
+        prompt_texts = [getattr(h, "text", "") for h in prompt_hits]
+        kind = _matches_blocking_overlay_texts(prompt_texts)
+        if kind is None:
+            modal_hits = runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=curr)
+            modal_texts = [getattr(h, "text", "") for h in modal_hits]
+            kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
+        if kind is None:
+            break
+
+        runtime.click(*BLOCKING_DISMISS_POINT, post_delay=0.75)
+        dismissed_any = True
+        label = "种星月卡每日福利弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
+        runtime.log(f"检测到{label}遮挡画面，已自动点击领取/关闭并继续挂机。", detail=True)
+        curr = runtime.capture()
+    return (dismissed_any, curr)
+
+
 def ensure_fishing_rod_equipped(
     runtime,
     adapter,
@@ -940,6 +1023,20 @@ def ensure_fishing_rod_equipped(
             return True
         if chk is not None:
             curr = chk
+
+    # If the bottom-right Tab HUD is hidden at startup (e.g. 06:00 monthly card overlay or
+    # lingering overeat confirmation dialog), clear it before trying to open the tool wheel.
+    if (
+        curr is not None
+        and getattr(vision, "tool_tab_ready", False)
+        and not vision.is_tool_visible(curr)
+        and callable(getattr(runtime, "ocr", None))
+    ):
+        cleared, refreshed = dismiss_fishing_blocking_popup(runtime, curr)
+        if cleared and refreshed is not None:
+            curr = refreshed
+            if vision.is_fishing_rod_equipped(curr):
+                return True
 
     from navigation.controller import relative_camera
 

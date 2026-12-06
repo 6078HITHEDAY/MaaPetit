@@ -62,13 +62,14 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
+    dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
     retract_cast_and_wait,
     run_reel_loop,
 )
-from food_vision import FoodVision, VK_Z
+from food_vision import FoodVision, perform_safe_eat
 from navigation.controller import ForegroundInput, relative_camera
 from registration import agent_action
 from task_control import task_time
@@ -142,17 +143,17 @@ class CoastalFishingAction(CustomAction):
             runtime.log("检测到饥饿值为 0，但快捷栏未配置食物，海岸巡逻钓鱼安全停止。")
             return (False, 0, frame)
 
-        latest = frame
-        for attempt in range(1, MAX_EAT_ATTEMPTS + 1):
-            if runtime.stopped:
-                return (False, 0, latest)
-            runtime.press_key(VK_Z, post_delay=1.45)
-            latest = runtime.capture()
-            if not self._is_zero_hunger(food_vision, latest):
+        ate_ok, eaten_now, latest = perform_safe_eat(
+            runtime,
+            food_vision,
+            frame,
+            max_attempts=MAX_EAT_ATTEMPTS,
+        )
+        if ate_ok:
+            if eaten_now > 0:
                 runtime.log("检测到饥饿值为 0，已自动按 Z 补充食物。", detail=True)
-                return (True, 1, latest)
-            if attempt >= MAX_EAT_ATTEMPTS:
-                runtime.log("连续 2 次按 Z 后饥饿值仍为 0（餐食已耗尽或处于冷却），海岸巡逻钓鱼安全停止。")
+            return (True, eaten_now, latest)
+        runtime.log("连续 2 次按 Z 后饥饿值仍为 0（餐食已耗尽或处于冷却），海岸巡逻钓鱼安全停止。")
         return (False, 0, latest)
 
     def _try_fallback_eat(
@@ -173,9 +174,7 @@ class CoastalFishingAction(CustomAction):
             runtime.log("检测到角色没有力气且快捷栏未配置食物，海岸巡逻钓鱼安全停止。")
             return (False, False, exhausted_recoveries)
         next_recoveries = exhausted_recoveries + 1
-        runtime.press_key(VK_Z, post_delay=1.45)
-        after_eat = runtime.capture()
-        ate_ok = not self._is_zero_hunger(food_vision, after_eat)
+        ate_ok, _, _ = perform_safe_eat(runtime, food_vision, ref_frame, max_attempts=1)
         return (True, ate_ok, next_recoveries)
 
     def _pitch_to_top_down(
@@ -810,7 +809,7 @@ class CoastalFishingAction(CustomAction):
                     # Allow eating animation to finish and walking to accelerate before checking stall.
                     stall_grace_until = task_time.monotonic() + 3.2
 
-                # 4. Guard against lingering cast line (Tab tool badge hidden while bobber is in water).
+                # 4. Guard against blocking popups (06:00 monthly card / overeat confirm) or lingering cast line.
                 if fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame):
                     if walking:
                         adapter._up(fwd_b)
@@ -822,6 +821,14 @@ class CoastalFishingAction(CustomAction):
                         and detector.detect(rechk) is None
                         and not fishing_vision.is_tool_visible(rechk)
                     ):
+                        cleared, _ = dismiss_fishing_blocking_popup(runtime, rechk)
+                        if cleared:
+                            retract_attempts = 0
+                            prev_motion_frame = None
+                            place_history.clear()
+                            place_warned = False
+                            stall_grace_until = task_time.monotonic() + 2.5
+                            continue
                         retract_attempts += 1
                         runtime.log("检测到鱼线仍处于抛出状态，先自动收竿再继续巡逻。", detail=True)
                         retracted = retract_cast_and_wait(
