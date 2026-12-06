@@ -479,11 +479,13 @@ export interface AppState {
   downloadStatus: DownloadStatus;
   downloadProgress: DownloadProgress | null;
   downloadSavePath: string | null;
+  downloadError: string | null;
   /** 下载速度持续低于阈值的起始时间戳，速度回升或下载结束时置为 null */
   slowDownloadSince: number | null;
   setDownloadStatus: (status: DownloadStatus) => void;
   setDownloadProgress: (progress: DownloadProgress | null) => void;
   setDownloadSavePath: (path: string | null) => void;
+  setDownloadError: (error: string | null) => void;
   resetDownloadState: () => void;
 
   // 安装状态

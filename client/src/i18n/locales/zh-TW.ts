@@ -926,7 +926,7 @@ export default {
     title: '網路代理',
     url: '代理位址',
     urlPlaceholder: '例如：http://127.0.0.1:7890',
-    urlHint: '支援 HTTP/SOCKS5，留空則不使用代理',
+    urlHint: '支援 HTTP/SOCKS5，留空時自動跟隨系統代理或直連',
     urlHintDisabled: '已填寫 Mirror酱 CDK，代理功能已停用',
     invalid: '代理位址格式不正確',
     examples: '示例格式',

@@ -959,7 +959,7 @@ export default {
     title: 'ネットワークプロキシ',
     url: 'プロキシ URL',
     urlPlaceholder: '例：http://127.0.0.1:7890',
-    urlHint: 'HTTP/SOCKS5 をサポート、空欄でプロキシを無効化',
+    urlHint: 'HTTP/SOCKS5 をサポート、空欄時はシステムプロキシまたは直接接続を自動使用',
     urlHintDisabled: 'Mirror醤 CDK が入力されているため、プロキシは無効です',
     invalid: 'プロキシ URL の形式が正しくありません',
     examples: '形式の例',

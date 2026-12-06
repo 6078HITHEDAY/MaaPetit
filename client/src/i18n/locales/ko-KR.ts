@@ -945,7 +945,7 @@ export default {
     title: '네트워크 프록시',
     url: '프록시 주소',
     urlPlaceholder: '예: http://127.0.0.1:7890',
-    urlHint: 'HTTP/SOCKS5 지원, 비워두면 프록시를 사용하지 않음',
+    urlHint: 'HTTP/SOCKS5 지원, 비워두면 시스템 프록시 또는 직접 연결을 자동으로 사용합니다',
     urlHintDisabled: 'Mirror짱 CDK가 입력되어 프록시 기능이 비활성화되었습니다',
     invalid: '프록시 주소 형식이 올바르지 않습니다',
     examples: '예시 형식',

@@ -951,7 +951,7 @@ export default {
     title: 'Network Proxy',
     url: 'Proxy URL',
     urlPlaceholder: 'e.g., http://127.0.0.1:7890',
-    urlHint: 'Supports HTTP/SOCKS5, leave empty to disable proxy',
+    urlHint: 'Supports HTTP/SOCKS5; leave empty to follow the system proxy or connect directly',
     urlHintDisabled: 'MirrorChyan CDK filled, proxy is disabled',
     invalid: 'Invalid proxy URL format',
     examples: 'Example Formats',

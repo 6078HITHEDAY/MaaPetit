@@ -4,7 +4,7 @@ use std::sync::{LazyLock, Mutex};
 
 use serde::Deserialize;
 
-use super::types::GitHubRelease;
+use super::types::{GitHubAsset, GitHubRelease};
 
 #[derive(Deserialize)]
 pub struct MirrorConfig {
@@ -38,13 +38,19 @@ pub fn remember(releases: &[GitHubRelease]) {
                 .and_then(|s| s.strip_prefix("sha256:"))
             {
                 if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    cache.insert(
-                        asset.browser_download_url.clone(),
-                        AssetIntegrity {
+                    let sha256 = hash.to_ascii_lowercase();
+                    cache
+                        .entry(asset.browser_download_url.clone())
+                        .and_modify(|existing| {
+                            if asset.size > 0 || existing.sha256 != sha256 {
+                                existing.size = asset.size;
+                                existing.sha256 = sha256.clone();
+                            }
+                        })
+                        .or_insert(AssetIntegrity {
                             size: asset.size,
-                            sha256: hash.to_ascii_lowercase(),
-                        },
-                    );
+                            sha256,
+                        });
                 }
             }
         }
@@ -174,6 +180,116 @@ pub fn download_mirrors(url: &str, custom_mirrors: Option<&[String]>) -> Vec<Str
     urls
 }
 
-pub fn proxy_probe_count(custom_mirrors: Option<&[String]>) -> usize {
-    1 + collect_proxy_bases(custom_mirrors).len()
+pub fn has_sourceforge_backup() -> bool {
+    CONFIG.sourceforge_project.is_some()
+}
+
+pub fn sha256sums_url(owner: &str, repo: &str, tag: &str) -> Option<String> {
+    if !is_safe_release_segment(tag) || !tag.starts_with('v') {
+        return None;
+    }
+    Some(format!(
+        "https://github.com/{owner}/{repo}/releases/download/{tag}/MaaPetit-{tag}-SHA256SUMS.txt"
+    ))
+}
+
+fn is_safe_release_segment(value: &str) -> bool {
+    !value.is_empty()
+        && !value.contains("..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+}
+
+/// Build a synthetic `GitHubRelease` from a published `MaaPetit-{tag}-SHA256SUMS.txt` file
+/// so updates continue working with full SHA-256 verification even when `api.github.com`
+/// is rate-limited (HTTP 403) or unavailable.
+pub fn parse_sha256sums_release(
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    content: &str,
+) -> Option<GitHubRelease> {
+    if !is_safe_release_segment(tag) || !tag.starts_with('v') {
+        return None;
+    }
+    let mut assets = Vec::new();
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((hash, rest)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let filename = rest.trim().trim_start_matches('*');
+        if hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            || !filename.starts_with("MaaPetit-")
+            || !is_safe_release_segment(filename)
+            || filename.ends_with("-SHA256SUMS.txt")
+        {
+            continue;
+        }
+        assets.push(GitHubAsset {
+            name: filename.to_string(),
+            browser_download_url: format!(
+                "https://github.com/{owner}/{repo}/releases/download/{tag}/{filename}"
+            ),
+            size: 0,
+            digest: Some(format!("sha256:{}", hash.to_ascii_lowercase())),
+        });
+    }
+    if assets.is_empty() {
+        return None;
+    }
+    Some(GitHubRelease {
+        tag_name: tag.to_string(),
+        name: format!("MaaPetit {tag}"),
+        body: None,
+        prerelease: tag.contains('-'),
+        draft: false,
+        assets,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_sha256sums_into_verified_release_assets() {
+        let sample = "\
+b45533e931f80f633a7b4e07b6b6cec1407781bf854df9098782414f63a68224  MaaPetit-v0.1.16-from-v0.1.15.patch.zip
+4ff7eb6150637a2c3b73986f9d5159cb99800bca5b5efd03a18ad1d15e1f1f0a  MaaPetit-v0.1.16-win-x86_64.zip
+badhash  MaaPetit-v0.1.16-bad.zip
+4ff7eb6150637a2c3b73986f9d5159cb99800bca5b5efd03a18ad1d15e1f1f0a  ../evil.zip
+";
+        let release = parse_sha256sums_release("architect9331", "MaaPetit", "v0.1.16", sample)
+            .expect("should parse valid entries");
+        assert_eq!(release.tag_name, "v0.1.16");
+        assert!(!release.prerelease);
+        assert_eq!(release.assets.len(), 2);
+        assert_eq!(
+            release.assets[0].name,
+            "MaaPetit-v0.1.16-from-v0.1.15.patch.zip"
+        );
+        assert_eq!(
+            release.assets[1].browser_download_url,
+            "https://github.com/architect9331/MaaPetit/releases/download/v0.1.16/MaaPetit-v0.1.16-win-x86_64.zip"
+        );
+        assert_eq!(
+            release.assets[1].digest.as_deref(),
+            Some("sha256:4ff7eb6150637a2c3b73986f9d5159cb99800bca5b5efd03a18ad1d15e1f1f0a")
+        );
+    }
+
+    #[test]
+    fn marks_beta_tag_as_prerelease() {
+        let sample = "4ff7eb6150637a2c3b73986f9d5159cb99800bca5b5efd03a18ad1d15e1f1f0a  MaaPetit-v0.1.17-beta.1-win-x86_64.zip\n";
+        let release =
+            parse_sha256sums_release("architect9331", "MaaPetit", "v0.1.17-beta.1", sample)
+                .expect("should parse beta tag");
+        assert!(release.prerelease);
+    }
 }

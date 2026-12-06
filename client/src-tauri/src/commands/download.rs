@@ -60,7 +60,332 @@ static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
 /// 当前下载的 session ID，用于区分不同的下载任务
 static CURRENT_DOWNLOAD_SESSION: AtomicU64 = AtomicU64::new(0);
 
-/// 获取 GitHub Release 列表，支持可选的 PAT 和代理。
+/// 检测当前 URL 对应的系统代理（优先读取 Windows Internet Settings，其次环境变量）。
+fn detect_system_proxy_for_url(target_url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(target_url).ok()?;
+    let scheme = parsed.scheme();
+    let host = parsed.host_str()?.to_ascii_lowercase();
+
+    #[cfg(windows)]
+    if let Some(proxy) = detect_windows_registry_proxy(scheme, &host) {
+        return Some(proxy);
+    }
+
+    detect_env_proxy(scheme, &host)
+}
+
+#[cfg(windows)]
+fn detect_windows_registry_proxy(scheme: &str, host: &str) -> Option<String> {
+    use winsafe::co::{KEY, REG_OPTION};
+    use winsafe::{RegistryValue, HKEY};
+
+    let key = HKEY::CURRENT_USER
+        .RegOpenKeyEx(
+            Some(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"),
+            REG_OPTION::NoValue,
+            KEY::QUERY_VALUE,
+        )
+        .ok()?;
+
+    let enabled = matches!(
+        key.RegQueryValueEx(Some("ProxyEnable")),
+        Ok(RegistryValue::Dword(v)) if v != 0
+    );
+    if !enabled {
+        return None;
+    }
+
+    let proxy_server = match key.RegQueryValueEx(Some("ProxyServer")) {
+        Ok(RegistryValue::Sz(s)) | Ok(RegistryValue::ExpandSz(s)) => s,
+        _ => return None,
+    };
+
+    if let Ok(RegistryValue::Sz(override_list)) | Ok(RegistryValue::ExpandSz(override_list)) =
+        key.RegQueryValueEx(Some("ProxyOverride"))
+    {
+        if host_matches_proxy_override(host, &override_list) {
+            return None;
+        }
+    }
+
+    parse_windows_proxy_server(&proxy_server, scheme)
+}
+
+fn detect_env_proxy(scheme: &str, host: &str) -> Option<String> {
+    let no_proxy = std::env::var("NO_PROXY")
+        .or_else(|_| std::env::var("no_proxy"))
+        .unwrap_or_default();
+    if !no_proxy.is_empty() && host_matches_no_proxy(host, &no_proxy) {
+        return None;
+    }
+
+    let keys: &[&str] = if scheme.eq_ignore_ascii_case("https") {
+        &[
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+        ]
+    } else {
+        &["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+    };
+
+    for key in keys {
+        if let Ok(value) = std::env::var(key) {
+            if let Some(normalized) = normalize_proxy_url(&value, false) {
+                return Some(normalized);
+            }
+        }
+    }
+    None
+}
+
+fn parse_windows_proxy_server(raw: &str, scheme: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if trimmed.contains('=') {
+        let mut http_proxy = None;
+        let mut https_proxy = None;
+        let mut socks_proxy = None;
+
+        for entry in trimmed.split(';') {
+            let entry = entry.trim();
+            let Some((proto, addr)) = entry.split_once('=') else {
+                continue;
+            };
+            let proto = proto.trim().to_ascii_lowercase();
+            let addr = addr.trim();
+            if addr.is_empty() {
+                continue;
+            }
+            match proto.as_str() {
+                // WinINET `https=127.0.0.1:7890` means an HTTP CONNECT proxy for HTTPS traffic.
+                "https" => https_proxy = normalize_proxy_url(addr, false),
+                "http" => http_proxy = normalize_proxy_url(addr, false),
+                "socks" | "socks5" => socks_proxy = normalize_proxy_url(addr, true),
+                _ => {}
+            }
+        }
+
+        if scheme.eq_ignore_ascii_case("https") {
+            https_proxy.or(http_proxy).or(socks_proxy)
+        } else {
+            http_proxy.or(socks_proxy)
+        }
+    } else {
+        normalize_proxy_url(trimmed, false)
+    }
+}
+
+fn normalize_proxy_url(raw: &str, default_socks: bool) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = if let Some(rest) = trimmed.strip_prefix("socks://") {
+        format!("socks5h://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("socks5://") {
+        format!("socks5h://{rest}")
+    } else if trimmed.contains("://") {
+        trimmed.to_string()
+    } else if default_socks {
+        format!("socks5h://{trimmed}")
+    } else {
+        format!("http://{trimmed}")
+    };
+
+    reqwest::Proxy::all(&normalized).ok()?;
+    Some(normalized)
+}
+
+fn wildcard_matches(pattern: &str, text: &str) -> bool {
+    let p = pattern.as_bytes();
+    let t = text.as_bytes();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_p, mut star_t) = (None, 0usize);
+
+    while ti < t.len() {
+        if pi < p.len() && p[pi].eq_ignore_ascii_case(&t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star_p = Some(pi);
+            pi += 1;
+            star_t = ti;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn is_local_host(host: &str) -> bool {
+    !host.contains('.')
+        || host.eq_ignore_ascii_case("localhost")
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host == "[::1]"
+}
+
+fn host_matches_proxy_override(host: &str, override_list: &str) -> bool {
+    let host_clean = host.trim_matches(|c| c == '[' || c == ']');
+    for raw_rule in override_list.split([';', ',']) {
+        let rule = raw_rule.trim();
+        if rule.is_empty() {
+            continue;
+        }
+        if rule.eq_ignore_ascii_case("<local>") {
+            if is_local_host(host_clean) {
+                return true;
+            }
+            continue;
+        }
+        // Strip optional scheme and port from override entry.
+        let without_scheme = rule
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(rule);
+        let pattern = without_scheme
+            .split('/')
+            .next()
+            .unwrap_or(without_scheme)
+            .split(':')
+            .next()
+            .unwrap_or(without_scheme)
+            .trim();
+        if pattern.is_empty() {
+            continue;
+        }
+        if pattern.contains('*') {
+            if wildcard_matches(pattern, host_clean) {
+                return true;
+            }
+        } else {
+            let trimmed = pattern.trim_start_matches('.');
+            if host_clean.eq_ignore_ascii_case(trimmed)
+                || host_clean
+                    .to_ascii_lowercase()
+                    .ends_with(&format!(".{}", trimmed.to_ascii_lowercase()))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn host_matches_no_proxy(host: &str, no_proxy: &str) -> bool {
+    if no_proxy.split([',', ';']).any(|rule| rule.trim() == "*") {
+        return true;
+    }
+    host_matches_proxy_override(host, no_proxy)
+}
+
+fn describe_proxy(proxy: &str) -> String {
+    match reqwest::Url::parse(proxy) {
+        Ok(parsed) => {
+            let host = parsed.host_str().unwrap_or("");
+            match parsed.port() {
+                Some(port) => format!("{}://{}:{}", parsed.scheme(), host, port),
+                None => format!("{}://{}", parsed.scheme(), host),
+            }
+        }
+        Err(_) => "proxy".to_string(),
+    }
+}
+
+fn host_of_url(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+struct RequestRoute {
+    url: String,
+    proxy: Option<String>,
+    is_github_direct: bool,
+    label: String,
+}
+
+fn build_github_routes(
+    direct_url: &str,
+    mirrors: Vec<String>,
+    explicit_proxy: Option<&str>,
+    custom_mirrors_only: bool,
+    custom_only_mirrors: Vec<String>,
+) -> Vec<RequestRoute> {
+    if custom_mirrors_only && !custom_only_mirrors.is_empty() {
+        return custom_only_mirrors
+            .into_iter()
+            .map(|url| {
+                let label = host_of_url(&url);
+                RequestRoute {
+                    url,
+                    proxy: None,
+                    is_github_direct: false,
+                    label,
+                }
+            })
+            .collect();
+    }
+
+    let mut routes = Vec::new();
+    let direct_host = host_of_url(direct_url);
+    if let Some(proxy) = explicit_proxy.map(str::trim).filter(|s| !s.is_empty()) {
+        routes.push(RequestRoute {
+            url: direct_url.to_string(),
+            proxy: Some(proxy.to_string()),
+            is_github_direct: true,
+            label: format!("{direct_host} (代理)"),
+        });
+    } else {
+        if let Some(sys_proxy) = detect_system_proxy_for_url(direct_url) {
+            info!(
+                "[更新网络] 检测到系统代理，优先尝试: {} -> {}",
+                direct_host,
+                describe_proxy(&sys_proxy)
+            );
+            routes.push(RequestRoute {
+                url: direct_url.to_string(),
+                proxy: Some(sys_proxy),
+                is_github_direct: true,
+                label: format!("{direct_host} (系统代理)"),
+            });
+        }
+        routes.push(RequestRoute {
+            url: direct_url.to_string(),
+            proxy: None,
+            is_github_direct: true,
+            label: direct_host,
+        });
+    }
+
+    for mirror_url in mirrors {
+        let label = host_of_url(&mirror_url);
+        routes.push(RequestRoute {
+            url: mirror_url,
+            proxy: None,
+            is_github_direct: false,
+            label,
+        });
+    }
+    routes
+}
+
+/// 获取 GitHub Release 列表，支持可选的 PAT、手动代理、自动系统代理和镜像站。
 #[tauri::command]
 pub async fn get_github_releases(
     owner: String,
@@ -71,7 +396,7 @@ pub async fn get_github_releases(
     custom_mirrors_only: Option<bool>,
 ) -> Result<Vec<GitHubRelease>, String> {
     let url = format!(
-        "https://api.github.com/repos/{}/{}/releases?per_page=100",
+        "https://api.github.com/repos/{}/{}/releases?per_page=20",
         owner, repo
     );
 
@@ -81,34 +406,30 @@ pub async fn get_github_releases(
     } else {
         Vec::new()
     };
-    let sources = if !custom_only_sources.is_empty() {
-        custom_only_sources
+    let mirrors = if official_repository {
+        update_mirrors::metadata_mirrors(&url, custom_mirrors.as_deref())
     } else {
-        let mut all = vec![url.clone()];
-        if official_repository {
-            all.extend(update_mirrors::metadata_mirrors(
-                &url,
-                custom_mirrors.as_deref(),
-            ));
-        }
-        all
+        Vec::new()
     };
+    let routes = build_github_routes(
+        &url,
+        mirrors,
+        proxy_url.as_deref(),
+        custom_mirrors_only.unwrap_or(false),
+        custom_only_sources,
+    );
+
     let mut errors = Vec::new();
-    for source in &sources {
-        let is_github_direct = source == &url;
-        // Credentials and the user's network proxy belong only to GitHub itself.
+    for route in &routes {
+        // Credentials belong only to GitHub itself.
         let result = fetch_releases(
-            source,
-            if is_github_direct {
+            &route.url,
+            if route.is_github_direct {
                 github_pat.as_deref()
             } else {
                 None
             },
-            if is_github_direct {
-                proxy_url.as_deref()
-            } else {
-                None
-            },
+            route.proxy.as_deref(),
         )
         .await;
         match result {
@@ -117,14 +438,14 @@ pub async fn get_github_releases(
                     .iter()
                     .any(|release| !release.draft && !release.assets.is_empty()) =>
             {
-                info!("[检查更新] 线路可用: {}", source);
+                info!("[检查更新] 线路可用: {} ({})", route.label, route.url);
                 update_mirrors::remember(&releases);
                 return Ok(releases);
             }
-            Ok(_) => errors.push(format!("{source}: 未找到发布包")),
+            Ok(_) => errors.push(format!("{}: 未找到发布包", route.label)),
             Err(error) => {
-                warn!("[检查更新] 线路失败: {}: {}", source, error);
-                errors.push(format!("{source}: {error}"));
+                warn!("[检查更新] 线路失败: {}: {}", route.label, error);
+                errors.push(format!("{}: {error}", route.label));
             }
         }
     }
@@ -147,7 +468,7 @@ fn build_http_client(
     }
     if let Some(proxy) = proxy_url.filter(|s| !s.is_empty()) {
         let reqwest_proxy = reqwest::Proxy::all(proxy).map_err(|e| {
-            error!("代理配置失败: {} (代理地址: {})", e, proxy);
+            error!("代理配置失败: {} (代理地址: {})", e, describe_proxy(proxy));
             format!(
                 "代理配置失败: {}。请检查代理格式是否正确（支持 http:// 或 socks5://）",
                 e
@@ -167,8 +488,8 @@ async fn fetch_releases(
 ) -> Result<Vec<GitHubRelease>, String> {
     let client = build_http_client(
         proxy_url,
-        std::time::Duration::from_secs(3),
-        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(8),
+        std::time::Duration::from_secs(20),
         None,
     )?;
     let mut request = client
@@ -180,9 +501,9 @@ async fn fetch_releases(
     let response = request
         .send()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.without_url().to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.without_url().to_string())?;
     // A mirror index contains only release metadata, never full file manifests.
     if response.content_length().unwrap_or(0) > 8 * 1024 * 1024 {
         return Err("版本索引过大".into());
@@ -193,7 +514,99 @@ async fn fetch_releases(
         .map_err(|e| format!("版本索引无效: {e}"))
 }
 
+async fn fetch_release_from_sha256sums(
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    proxy_url: Option<&str>,
+    custom_mirrors: Option<&[String]>,
+    custom_mirrors_only: bool,
+) -> Result<Option<GitHubRelease>, String> {
+    let Some(checksums_url) = update_mirrors::sha256sums_url(owner, repo, tag) else {
+        return Ok(None);
+    };
+    let custom_only_sources = if custom_mirrors_only {
+        update_mirrors::custom_download_mirrors(&checksums_url, custom_mirrors)
+    } else {
+        Vec::new()
+    };
+    let mirrors = update_mirrors::download_mirrors(&checksums_url, custom_mirrors);
+    let routes = build_github_routes(
+        &checksums_url,
+        mirrors,
+        proxy_url,
+        custom_mirrors_only,
+        custom_only_sources,
+    );
+
+    let mut errors = Vec::new();
+    for route in &routes {
+        let client = match build_http_client(
+            route.proxy.as_deref(),
+            std::time::Duration::from_secs(8),
+            std::time::Duration::from_secs(15),
+            None,
+        ) {
+            Ok(c) => c,
+            Err(err) => {
+                errors.push(format!("{}: {err}", route.label));
+                continue;
+            }
+        };
+        let response = match client.get(&route.url).send().await {
+            Ok(resp) => resp,
+            Err(err) => {
+                let err = err.without_url().to_string();
+                warn!("[检查更新] SHA256SUMS 线路失败: {}: {}", route.label, err);
+                errors.push(format!("{}: {}", route.label, err));
+                continue;
+            }
+        };
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            errors.push(format!("{}: 404", route.label));
+            continue;
+        }
+        let response = match response.error_for_status() {
+            Ok(resp) => resp,
+            Err(err) => {
+                errors.push(format!("{}: {}", route.label, err.without_url()));
+                continue;
+            }
+        };
+        if response.content_length().unwrap_or(0) > 1024 * 1024 {
+            errors.push(format!("{}: 校验清单过大", route.label));
+            continue;
+        }
+        let content = match response.text().await {
+            Ok(text) => text,
+            Err(err) => {
+                errors.push(format!("{}: {err}", route.label));
+                continue;
+            }
+        };
+        if let Some(release) = update_mirrors::parse_sha256sums_release(owner, repo, tag, &content)
+        {
+            info!(
+                "[检查更新] 通过 SHA256SUMS 兜底解析版本 {}: {} ({} 个文件)",
+                tag,
+                route.label,
+                release.assets.len()
+            );
+            update_mirrors::remember(std::slice::from_ref(&release));
+            return Ok(Some(release));
+        }
+        errors.push(format!("{}: 校验清单格式无效", route.label));
+    }
+
+    if errors.is_empty() {
+        Ok(None)
+    } else {
+        Err(format!("SHA256SUMS 兜底失败: {}", errors.join("; ")))
+    }
+}
+
 /// 根据版本号获取 GitHub Release，供 Mirror酱查询版本后的下载流程复用。
+/// 当 GitHub API 触发限流或不可用时，自动回退读取官方发布的 `SHA256SUMS.txt` 清单。
 #[tauri::command]
 pub async fn get_github_release_by_version(
     owner: String,
@@ -204,30 +617,70 @@ pub async fn get_github_release_by_version(
     custom_mirrors: Option<Vec<String>>,
     custom_mirrors_only: Option<bool>,
 ) -> Result<Option<GitHubRelease>, String> {
-    let releases = get_github_releases(
-        owner,
-        repo,
-        github_pat,
-        proxy_url,
-        custom_mirrors,
-        custom_mirrors_only,
-    )
-    .await?;
     let normalize = |v: &str| {
         v.trim_start_matches(|c| c == 'v' || c == 'V')
             .to_lowercase()
     };
     let target_normalized = normalize(&target_version);
 
-    for release in releases {
-        if !release.draft && normalize(&release.tag_name) == target_normalized {
-            info!(
-                "找到匹配的 Release: {} (tag: {})",
-                release.name, release.tag_name
-            );
-            return Ok(Some(release));
+    let api_result = get_github_releases(
+        owner.clone(),
+        repo.clone(),
+        github_pat,
+        proxy_url.clone(),
+        custom_mirrors.clone(),
+        custom_mirrors_only,
+    )
+    .await;
+
+    let api_error = match api_result {
+        Ok(releases) => {
+            for release in releases {
+                if !release.draft && normalize(&release.tag_name) == target_normalized {
+                    info!(
+                        "找到匹配的 Release: {} (tag: {})",
+                        release.name, release.tag_name
+                    );
+                    return Ok(Some(release));
+                }
+            }
+            None
         }
+        Err(err) => {
+            warn!(
+                "GitHub API 查询版本 {} 失败，尝试 SHA256SUMS 兜底: {}",
+                target_version, err
+            );
+            Some(err)
+        }
+    };
+
+    if format!("{owner}/{repo}") == update_mirrors::CONFIG.repository && !target_normalized.is_empty()
+    {
+        let tag = format!("v{}", target_version.trim_start_matches(['v', 'V']));
+        match fetch_release_from_sha256sums(
+            &owner,
+            &repo,
+            &tag,
+            proxy_url.as_deref(),
+            custom_mirrors.as_deref(),
+            custom_mirrors_only.unwrap_or(false),
+        )
+        .await
+        {
+            Ok(Some(release)) => return Ok(Some(release)),
+            Ok(None) => {}
+            Err(fallback_err) => {
+                if let Some(err) = api_error {
+                    return Err(format!("{err}; {fallback_err}"));
+                }
+                warn!("{}", fallback_err);
+            }
+        }
+    } else if let Some(err) = api_error {
+        return Err(err);
     }
+
     warn!("未找到匹配的 Release: target_version={}", target_version);
     Ok(None)
 }
@@ -266,21 +719,39 @@ pub async fn download_file(
         })
         .transpose()?;
     let mut expected = update_mirrors::integrity(&url).or(supplied_integrity);
-    if official_asset.is_some() && expected.is_none() {
-        let (owner, repo) = update_mirrors::CONFIG.repository.split_once('/').unwrap();
-        let lookup = get_github_releases(
-            owner.into(),
-            repo.into(),
-            None,
-            proxy_url.clone(),
-            custom_mirrors.clone(),
-            custom_mirrors_only,
-        );
-        tokio::select! {
-            _ = download_cancelled(session_id) => return Err("下载已取消".into()),
-            _ = lookup => {}
+    if let Some((tag, _)) = official_asset.as_ref() {
+        if expected.is_none() {
+            let (owner, repo) = update_mirrors::CONFIG.repository.split_once('/').unwrap();
+            let sha_lookup = fetch_release_from_sha256sums(
+                owner,
+                repo,
+                tag,
+                proxy_url.as_deref(),
+                custom_mirrors.as_deref(),
+                custom_mirrors_only.unwrap_or(false),
+            );
+            tokio::select! {
+                _ = download_cancelled(session_id) => return Err("下载已取消".into()),
+                _ = sha_lookup => {}
+            }
+            expected = update_mirrors::integrity(&url);
         }
-        expected = update_mirrors::integrity(&url);
+        if expected.is_none() {
+            let (owner, repo) = update_mirrors::CONFIG.repository.split_once('/').unwrap();
+            let lookup = get_github_releases(
+                owner.into(),
+                repo.into(),
+                None,
+                proxy_url.clone(),
+                custom_mirrors.clone(),
+                custom_mirrors_only,
+            );
+            tokio::select! {
+                _ = download_cancelled(session_id) => return Err("下载已取消".into()),
+                _ = lookup => {}
+            }
+            expected = update_mirrors::integrity(&url);
+        }
     }
     let custom_only_sources = if expected.is_some() && custom_mirrors_only.unwrap_or(false) {
         update_mirrors::custom_download_mirrors(&url, custom_mirrors.as_deref())
@@ -288,29 +759,96 @@ pub async fn download_file(
         Vec::new()
     };
     let use_custom_only = !custom_only_sources.is_empty();
-    let sources = if use_custom_only {
+    let mut has_sf_backup = false;
+    let mut candidates: Vec<DownloadSource> = if use_custom_only {
         custom_only_sources
+            .into_iter()
+            .map(|source_url| DownloadSource {
+                label: host_of_url(&source_url),
+                url: source_url,
+                proxy: None,
+                is_original: false,
+                speed: None,
+            })
+            .collect()
     } else {
-        let mut all = vec![url.clone()];
+        let mut all = Vec::new();
+        let direct_host = host_of_url(&url);
+        if let Some(proxy) = proxy_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            all.push(DownloadSource {
+                url: url.clone(),
+                proxy: Some(proxy.to_string()),
+                label: format!("{direct_host} (代理)"),
+                is_original: true,
+                speed: None,
+            });
+        } else if official_asset.is_some() {
+            if let Some(sys_proxy) = detect_system_proxy_for_url(&url) {
+                info!(
+                    "[下载] 检测到系统代理，优先尝试: {} -> {}",
+                    direct_host,
+                    describe_proxy(&sys_proxy)
+                );
+                all.push(DownloadSource {
+                    url: url.clone(),
+                    proxy: Some(sys_proxy),
+                    label: format!("{direct_host} (系统代理)"),
+                    is_original: true,
+                    speed: None,
+                });
+            }
+            all.push(DownloadSource {
+                url: url.clone(),
+                proxy: None,
+                label: direct_host,
+                is_original: true,
+                speed: None,
+            });
+        } else {
+            // Non-GitHub downloads (e.g. MirrorChyan CDN) try direct first for domestic speed,
+            // falling back to the detected system proxy only if direct fails.
+            all.push(DownloadSource {
+                url: url.clone(),
+                proxy: None,
+                label: direct_host.clone(),
+                is_original: true,
+                speed: None,
+            });
+            if let Some(sys_proxy) = detect_system_proxy_for_url(&url) {
+                all.push(DownloadSource {
+                    url: url.clone(),
+                    proxy: Some(sys_proxy),
+                    label: format!("{direct_host} (系统代理)"),
+                    is_original: true,
+                    speed: None,
+                });
+            }
+        }
         // Public/custom mirrors require a published SHA-256; never install unchecked mirror data.
         if expected.is_some() {
-            all.extend(update_mirrors::download_mirrors(
-                &url,
-                custom_mirrors.as_deref(),
-            ));
+            let mirrors = update_mirrors::download_mirrors(&url, custom_mirrors.as_deref());
+            has_sf_backup = update_mirrors::has_sourceforge_backup() && !mirrors.is_empty();
+            for mirror_url in mirrors {
+                all.push(DownloadSource {
+                    label: host_of_url(&mirror_url),
+                    url: mirror_url,
+                    proxy: None,
+                    is_original: false,
+                    speed: None,
+                });
+            }
         }
         all
     };
-    let mut candidates: Vec<_> = sources
-        .into_iter()
-        .map(|url| DownloadSource { url, speed: None })
-        .collect();
+    let probe_count = candidates
+        .len()
+        .saturating_sub(usize::from(has_sf_backup));
     if !use_custom_only
         && official_asset.is_some()
         && expected
             .as_ref()
             .is_some_and(|asset| asset.size > 1024 * 1024)
-        && candidates.len() > 1
+        && probe_count > 1
     {
         let _ = app.emit(
             "download-progress",
@@ -327,10 +865,8 @@ pub async fn download_file(
             _ = download_cancelled(session_id) => return Err("下载已取消".into()),
             _ = rank_download_sources(
                 &mut candidates,
-                &url,
-                proxy_url.as_deref(),
                 expected.as_ref().unwrap().size,
-                update_mirrors::proxy_probe_count(custom_mirrors.as_deref()),
+                probe_count,
             ) => {}
         }
     }
@@ -340,10 +876,7 @@ pub async fn download_file(
         if is_download_cancelled(session_id) {
             return Err("下载已取消".into());
         }
-        let name = reqwest::Url::parse(source)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_default();
+        let name = &candidate.label;
         info!(
             "[下载] 使用线路: {} ({}/{})",
             name,
@@ -353,13 +886,10 @@ pub async fn download_file(
         let result = download_file_attempt(
             app.clone(),
             source.clone(),
+            name.clone(),
             save_path.clone(),
             total_size,
-            if source == &url {
-                proxy_url.clone()
-            } else {
-                None
-            },
+            candidate.proxy.clone(),
             session_id,
             expected.clone(),
             official_asset.is_some(),
@@ -390,30 +920,27 @@ pub async fn download_file(
 
 struct DownloadSource {
     url: String,
+    proxy: Option<String>,
+    label: String,
+    is_original: bool,
     speed: Option<u64>,
 }
 
 /// Compare only GitHub and the free GH-Proxy nodes; paid-capacity backups stay last.
 async fn rank_download_sources(
     sources: &mut [DownloadSource],
-    original: &str,
-    proxy: Option<&str>,
     size: u64,
     probe_count: usize,
 ) {
     let count = probe_count.min(sources.len());
     let speeds = futures_util::future::join_all(sources[..count].iter().map(|source| {
-        probe_download_speed(
-            &source.url,
-            if source.url == original { proxy } else { None },
-            size,
-        )
+        probe_download_speed(&source.url, source.proxy.as_deref(), size)
     }))
     .await;
     for (source, speed) in sources[..count].iter_mut().zip(speeds) {
         info!(
             "[下载测速] {}: {:?} KiB/s",
-            source.url,
+            source.label,
             speed.map(|s| s / 1024)
         );
         source.speed = speed;
@@ -425,7 +952,7 @@ async fn rank_download_sources(
             source
                 .speed
                 .unwrap_or(0)
-                .saturating_mul(if source.url == original { 120 } else { 100 }),
+                .saturating_mul(if source.is_original { 120 } else { 100 }),
         )
     });
 }
@@ -437,7 +964,7 @@ async fn probe_download_speed(url: &str, proxy: Option<&str>, size: u64) -> Opti
     const SAMPLE: u64 = 512 * 1024;
     // The outer deadline keeps partial samples from becoming reqwest errors.
     let client =
-        build_http_client(proxy, Duration::from_secs(3), Duration::from_secs(7), None).ok()?;
+        build_http_client(proxy, Duration::from_secs(4), Duration::from_secs(7), None).ok()?;
     let start = Instant::now();
     let deadline = start + Duration::from_secs(6);
     let response = tokio::time::timeout_at(
@@ -510,6 +1037,7 @@ async fn download_cancelled(session_id: u64) {
 async fn download_file_attempt(
     app: tauri::AppHandle,
     url: String,
+    source_name: String,
     save_path: String,
     total_size: Option<u64>,
     proxy_url: Option<String>,
@@ -532,20 +1060,20 @@ async fn download_file_attempt(
 
     // 构建 HTTP 客户端和请求
     if let Some(proxy) = proxy_url.as_deref().filter(|s| !s.is_empty()) {
-        info!("[下载] 使用代理: {}", proxy);
+        info!("[下载] 使用代理: {}", describe_proxy(proxy));
     } else {
         info!("[下载] 直连（无代理）");
     }
     let client = build_http_client(
         proxy_url.as_deref(),
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(10),
         std::time::Duration::from_secs(1800), // 30 分钟超时，足够下载大文件但防止无限挂起
-        Some(std::time::Duration::from_secs(20)),
+        Some(std::time::Duration::from_secs(30)),
     )?;
 
     let response = tokio::select! {
         _ = download_cancelled(session_id) => return Err("下载已取消".into()),
-        response = tokio::time::timeout(Duration::from_secs(15), client.get(&url).send()) => {
+        response = tokio::time::timeout(Duration::from_secs(25), client.get(&url).send()) => {
             response.map_err(|_| "连接线路超时".to_string())?
                 .map_err(|e| format!("请求失败: {}", e.without_url()))?
         }
@@ -598,7 +1126,7 @@ async fn download_file_attempt(
         .as_ref()
         .map(|asset| asset.size)
         .filter(|size| *size > 0)
-        .or(total_size)
+        .or_else(|| total_size.filter(|size| *size > 0))
         .or(content_length)
         .unwrap_or(0);
 
@@ -634,10 +1162,6 @@ async fn download_file_attempt(
 
     // 启动独立任务定期上报进度，避免在下载循环中因 emit 阻塞导致”卡卡停停”
     let app_for_emitter = app.clone();
-    let source_name = reqwest::Url::parse(&url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .unwrap_or_default();
     let source_for_emitter = source_name.clone();
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let progress_guard = ProgressEmitterGuard(Some(stop_tx));
@@ -1005,4 +1529,64 @@ fn parse_content_disposition(header: &str) -> Option<String> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_windows_proxy_server_formats() {
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:7890", "https").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("http=127.0.0.1:7890;https=127.0.0.1:7891;ftp=127.0.0.1:7892", "https")
+                .as_deref(),
+            Some("http://127.0.0.1:7891")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("http=127.0.0.1:7890;socks=127.0.0.1:10808", "https")
+                .as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("socks=127.0.0.1:10808", "https").as_deref(),
+            Some("socks5h://127.0.0.1:10808")
+        );
+        assert_eq!(
+            parse_windows_proxy_server("socks5://127.0.0.1:10808", "https").as_deref(),
+            Some("socks5h://127.0.0.1:10808")
+        );
+        assert_eq!(parse_windows_proxy_server("   ", "https"), None);
+    }
+
+    #[test]
+    fn matches_windows_proxy_override_and_no_proxy_rules() {
+        let override_list = "localhost;127.*;10.*;192.168.*;*.cn;<local>";
+        assert!(host_matches_proxy_override("localhost", override_list));
+        assert!(host_matches_proxy_override("127.0.0.1", override_list));
+        assert!(host_matches_proxy_override("intranet", override_list));
+        assert!(host_matches_proxy_override("mirror.example.cn", override_list));
+        assert!(!host_matches_proxy_override("api.github.com", override_list));
+        assert!(!host_matches_proxy_override("github.com", override_list));
+
+        assert!(host_matches_no_proxy("api.github.com", "github.com"));
+        assert!(host_matches_no_proxy("api.github.com", ".github.com"));
+        assert!(host_matches_no_proxy("api.github.com", "*"));
+        assert!(!host_matches_no_proxy("mygithub.com", "github.com"));
+    }
+
+    #[test]
+    fn describe_proxy_hides_credentials() {
+        assert_eq!(
+            describe_proxy("http://alice:secret@127.0.0.1:7890"),
+            "http://127.0.0.1:7890"
+        );
+        assert_eq!(
+            describe_proxy("socks5h://127.0.0.1:10808"),
+            "socks5h://127.0.0.1:10808"
+        );
+    }
 }

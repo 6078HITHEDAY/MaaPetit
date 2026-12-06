@@ -35,6 +35,7 @@ export function InstallConfirmModal() {
     installError,
     downloadStatus,
     downloadProgress,
+    downloadError,
     justUpdatedInfo,
     setShowInstallConfirmModal,
     setInstallStatus,
@@ -406,6 +407,7 @@ export function InstallConfirmModal() {
                     <DownloadProgressBar
                       downloadStatus={downloadStatus}
                       downloadProgress={downloadProgress}
+                      downloadError={downloadError}
                       fileSize={updateInfo.fileSize}
                       downloadSource={updateInfo.downloadSource}
                       showActions={false}

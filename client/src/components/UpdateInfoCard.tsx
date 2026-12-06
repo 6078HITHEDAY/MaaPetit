@@ -191,6 +191,7 @@ function SlowDownloadHint({ onClick }: { onClick: () => void }) {
 interface DownloadProgressBarProps {
   downloadStatus: DownloadStatus;
   downloadProgress: DownloadProgress | null;
+  downloadError?: string | null;
   fileSize?: number;
   downloadSource?: 'mirrorchyan' | 'github';
   /** 下载完成时的安装按钮点击回调 */
@@ -209,6 +210,7 @@ interface DownloadProgressBarProps {
 export function DownloadProgressBar({
   downloadStatus,
   downloadProgress,
+  downloadError,
   fileSize,
   downloadSource,
   onInstallClick,
@@ -285,6 +287,11 @@ export function DownloadProgressBar({
           </button>
         )}
       </div>
+
+      {/* 下载失败原因 */}
+      {downloadStatus === 'failed' && downloadError && (
+        <div className="text-xs text-error break-all leading-relaxed">{downloadError}</div>
+      )}
 
       {/* 下载来源标识 */}
       {downloadSource && (

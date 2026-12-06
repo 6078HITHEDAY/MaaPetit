@@ -38,9 +38,11 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
     mirrorChyanSettings,
     downloadStatus,
     downloadProgress,
+    downloadError,
     setDownloadStatus,
     setDownloadProgress,
     setDownloadSavePath,
+    setDownloadError,
     resetDownloadState,
     setShowInstallConfirmModal,
   } = useAppStore();
@@ -49,6 +51,7 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
   const startDownload = useCallback(async () => {
     if (!updateInfo?.downloadUrl) return;
 
+    setDownloadError(null);
     setDownloadStatus('downloading');
     setDownloadProgress({
       downloadedSize: 0,
@@ -81,6 +84,7 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
       if (result.success) {
         // 使用实际保存路径（可能与请求路径不同，如果从 302 重定向检测到正确文件名）
         setDownloadSavePath(result.actualSavePath);
+        setDownloadError(null);
         setDownloadStatus('completed');
         // 保存待安装更新信息，以便下次启动时自动安装
         savePendingUpdateInfo({
@@ -95,10 +99,12 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
           timestamp: Date.now(),
         });
       } else {
+        setDownloadError(result.error || null);
         setDownloadStatus('failed');
       }
     } catch (error) {
       loggers.ui.error('下载失败:', error);
+      setDownloadError(error instanceof Error ? error.message : String(error));
       setDownloadStatus('failed');
     }
   }, [
@@ -108,6 +114,7 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
     setDownloadStatus,
     setDownloadProgress,
     setDownloadSavePath,
+    setDownloadError,
   ]);
 
   // 自动下载已由 App.tsx 在检查更新后立即触发，此处不再重复处理
@@ -353,6 +360,7 @@ export function UpdatePanel({ onClose, anchorRef }: UpdatePanelProps) {
             <DownloadProgressBar
               downloadStatus={downloadStatus}
               downloadProgress={downloadProgress}
+              downloadError={downloadError}
               fileSize={updateInfo.fileSize}
               downloadSource={updateInfo.downloadSource}
               onInstallClick={handleInstallNow}

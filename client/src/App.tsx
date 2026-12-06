@@ -220,6 +220,7 @@ function App() {
     setDownloadStatus,
     setDownloadProgress,
     setDownloadSavePath,
+    setDownloadError,
     setJustUpdatedInfo,
     setShowInstallConfirmModal,
     showInstallConfirmModal,
@@ -261,6 +262,7 @@ function App() {
       setDownloadStatus: state.setDownloadStatus,
       setDownloadProgress: state.setDownloadProgress,
       setDownloadSavePath: state.setDownloadSavePath,
+      setDownloadError: state.setDownloadError,
       setJustUpdatedInfo: state.setJustUpdatedInfo,
       setShowInstallConfirmModal: state.setShowInstallConfirmModal,
       showInstallConfirmModal: state.showInstallConfirmModal,
@@ -465,6 +467,7 @@ function App() {
       if (!updateResult.downloadUrl || downloadStartedRef.current) return;
 
       downloadStartedRef.current = true;
+      setDownloadError(null);
       setDownloadStatus('downloading');
       setDownloadProgress({
         downloadedSize: 0,
@@ -498,6 +501,7 @@ function App() {
         if (result.success) {
           // 使用实际保存路径（可能与请求路径不同，如果从 302 重定向检测到正确文件名）
           setDownloadSavePath(result.actualSavePath);
+          setDownloadError(null);
           setDownloadStatus('completed');
           log.info('更新下载完成');
 
@@ -517,6 +521,7 @@ function App() {
           // 尝试自动安装更新
           tryAutoInstallUpdate();
         } else {
+          setDownloadError(result.error || null);
           setDownloadStatus('failed');
           // 下载失败时重置标志，允许后续重新下载（如填入 CDK 后切换下载源）
           downloadStartedRef.current = false;
@@ -524,12 +529,13 @@ function App() {
         }
       } catch (error) {
         log.error('更新下载出错:', error);
+        setDownloadError(error instanceof Error ? error.message : String(error));
         setDownloadStatus('failed');
         // 下载出错时也重置标志
         downloadStartedRef.current = false;
       }
     },
-    [setDownloadStatus, setDownloadProgress, setDownloadSavePath, tryAutoInstallUpdate],
+    [setDownloadStatus, setDownloadProgress, setDownloadSavePath, setDownloadError, tryAutoInstallUpdate],
   );
 
   const checkAutomaticUpdate = useCallback(async (background = false) => {
