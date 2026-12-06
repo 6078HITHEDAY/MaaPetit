@@ -2934,7 +2934,7 @@ def aim_and_cast_reticle(
             if ret.state == "hit" and hit_allowed:
                 # When a live AI fish center has been observed on THIS locked aiming camera AND
                 # mouse gain is calibrated for this PC, if the reticle only caught the outer rim
-                # of the solid lock (48-110 px away), apply ONE bounded center-nudge with instant
+                # of the solid lock (32-110 px away), apply ONE bounded center-nudge with instant
                 # rollback if it ever slips off the solid ring. Never nudge toward stale pre-aim
                 # coordinates before the aiming camera has re-anchored (`live_fish_synced`).
                 if (
@@ -2949,9 +2949,9 @@ def aim_and_cast_reticle(
                     edge_dx = target_x - ret.cx
                     edge_dy = target_y - ret.cy
                     edge_dist = math.hypot(edge_dx, edge_dy)
-                    if 48.0 < edge_dist <= 110.0:
+                    if 32.0 < edge_dist <= 110.0:
                         center_nudges_done += 1
-                        step_frac = min(55.0, edge_dist * 0.60) / edge_dist
+                        step_frac = min(55.0, edge_dist * 0.65) / edge_dist
                         cdx = int(max(-240, min(240, round(edge_dx * step_frac * gain_x))))
                         cdy = int(max(-180, min(180, round(edge_dy * step_frac * gain_y))))
                         if abs(cdx) >= 16 or abs(cdy) >= 16:

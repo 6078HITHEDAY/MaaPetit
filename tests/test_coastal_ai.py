@@ -461,6 +461,29 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(len(moves_2), 1)
         self.assertEqual(res2.drop_xy, (492, 340))
 
+        # Case 3: moderate overshoot at 518 (38px from 480, between 32..48px) -> triggers one safe center-nudge!
+        moves_3: list[tuple[int, int]] = []
+        seq_3 = iter([
+            cv_mod.CastReticle("miss", 620, 340, 0.9, 0.45, 18, 120),
+            cv_mod.CastReticle("hit", 518, 340, 0.95, 0.96, 0, 195),
+            cv_mod.CastReticle("hit", 494, 340, 0.95, 0.97, 0, 198),
+        ])
+        coastal.detect_cast_reticle = lambda _f, **kw: next(seq_3, None)
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves_3.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
+        ):
+            res3 = cv_mod.aim_and_cast_reticle(
+                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
+            )
+
+        self.assertEqual(res3.status, "hit_cast")
+        self.assertEqual(len(moves_3), 2)
+        self.assertEqual(res3.drop_xy, (494, 340))
+
     def test_aim_reticle_ai_center_nudge_rolls_back_immediately_when_slipping_off_solid(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
