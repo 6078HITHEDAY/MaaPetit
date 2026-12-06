@@ -1,8 +1,9 @@
 """Registration-free ONNX AI vision detectors for 《星布谷地》(Petit Planet) fishing.
 
-Runs directly on OpenCV's bundled `cv2.dnn` CPU backend (`opencv-python>=4.10`) with
-zero extra Python dependencies, loading ONNX weights from memory buffers so Windows
-install paths containing non-ASCII characters work reliably:
+Runs pure-CPU ONNX inference with zero extra Python dependencies by reusing
+MaaFramework's bundled `maafw/onnxruntime_maa.dll` via `ctypes` (with automatic
+fallback to OpenCV's `cv2.dnn` CPU backend), loading ONNX weights from memory
+buffers so Windows install paths containing non-ASCII characters work reliably:
 
 1. `FishDetectorAI` (`resource/model/fish/fish_det.onnx`, YOLOv8n 640x384):
    Detects ordinary fish shadows / schools (`class 0`) and gold-rimmed high-quality
@@ -25,6 +26,7 @@ import cv2
 import numpy as np
 
 from daily.runtime import RESOURCE
+from ort_ctypes import OrtCtypesSession, create_ort_session
 
 
 FISH_MODEL_PATH = RESOURCE / "model" / "fish" / "fish_det.onnx"
@@ -71,14 +73,23 @@ class PierObstacleState:
     pier_top_y: float | None = None
 
 
-def _load_onnx_net(model_path: Path):
-    """Load an ONNX network from bytes so non-ASCII Windows paths never fail."""
-    if not hasattr(cv2, "dnn") or not hasattr(cv2.dnn, "readNetFromONNX"):
-        return None
+def _load_onnx_net(model_path: Path, *, prefer_ort: bool = True):
+    """Load an ONNX network from bytes so non-ASCII Windows paths never fail.
+
+    Prefers MaaFramework's bundled `onnxruntime_maa.dll` via `ctypes` for ~2x faster
+    and ~7-11x lower-CPU pure-CPU inference, falling back transparently to `cv2.dnn`
+    whenever the DLL is unavailable or initialization fails.
+    """
     if not model_path.is_file():
         return None
     raw = model_path.read_bytes()
     if not raw:
+        return None
+    if prefer_ort:
+        ort_sess = create_ort_session(raw)
+        if ort_sess is not None:
+            return ort_sess
+    if not hasattr(cv2, "dnn") or not hasattr(cv2.dnn, "readNetFromONNX"):
         return None
     net = cv2.dnn.readNetFromONNX(raw)
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
@@ -86,8 +97,23 @@ def _load_onnx_net(model_path: Path):
     return net
 
 
+def _infer_net(net, blob: np.ndarray) -> np.ndarray:
+    if hasattr(net, "run"):
+        return net.run(blob)
+    net.setInput(blob)
+    return net.forward()
+
+
+def _net_backend_name(net) -> str:
+    if net is None:
+        return "none"
+    if isinstance(net, OrtCtypesSession):
+        return "onnxruntime"
+    return "opencv_dnn"
+
+
 class FishDetectorAI:
-    """Thread-safe YOLOv8n ONNX fish & gold-fish detector (`cv2.dnn` CPU)."""
+    """Thread-safe YOLOv8n ONNX fish & gold-fish detector (ORT CPU with `cv2.dnn` fallback)."""
 
     def __init__(
         self,
@@ -95,16 +121,28 @@ class FishDetectorAI:
         *,
         input_w: int = _FISH_INPUT_W,
         input_h: int = _FISH_INPUT_H,
+        prefer_ort: bool = True,
     ) -> None:
         self.model_path = Path(model_path)
         self.input_w = int(input_w)
         self.input_h = int(input_h)
         self._lock = threading.Lock()
-        self._net = _load_onnx_net(self.model_path)
+        self._net = _load_onnx_net(self.model_path, prefer_ort=prefer_ort)
 
     @property
     def ready(self) -> bool:
         return self._net is not None
+
+    @property
+    def backend(self) -> str:
+        return _net_backend_name(self._net)
+
+    def close(self) -> None:
+        with self._lock:
+            net = self._net
+            self._net = None
+        if isinstance(net, OrtCtypesSession):
+            net.close()
 
     def _letterbox(self, bgr: np.ndarray) -> tuple[np.ndarray, float, int, int]:
         h, w = bgr.shape[:2]
@@ -143,8 +181,7 @@ class FishDetectorAI:
             canvas, 1.0 / 255.0, (self.input_w, self.input_h), swapRB=True, crop=False
         )
         with self._lock:
-            self._net.setInput(blob)
-            out = self._net.forward()
+            out = _infer_net(self._net, blob)
 
         if out.ndim == 3:
             out = out[0]
@@ -260,16 +297,28 @@ class CoastalSegmenterAI:
         *,
         input_w: int = _SEG_INPUT_W,
         input_h: int = _SEG_INPUT_H,
+        prefer_ort: bool = True,
     ) -> None:
         self.model_path = Path(model_path)
         self.input_w = int(input_w)
         self.input_h = int(input_h)
         self._lock = threading.Lock()
-        self._net = _load_onnx_net(self.model_path)
+        self._net = _load_onnx_net(self.model_path, prefer_ort=prefer_ort)
 
     @property
     def ready(self) -> bool:
         return self._net is not None
+
+    @property
+    def backend(self) -> str:
+        return _net_backend_name(self._net)
+
+    def close(self) -> None:
+        with self._lock:
+            net = self._net
+            self._net = None
+        if isinstance(net, OrtCtypesSession):
+            net.close()
 
     def segment(
         self,
@@ -287,8 +336,7 @@ class CoastalSegmenterAI:
             small, 1.0 / 255.0, (self.input_w, self.input_h), swapRB=True, crop=False
         )
         with self._lock:
-            self._net.setInput(blob)
-            out = self._net.forward()
+            out = _infer_net(self._net, blob)
 
         logits = out[0] if out.ndim == 4 else out  # (3, H, W)
         logits = logits - np.max(logits, axis=0, keepdims=True)
@@ -405,7 +453,13 @@ def reset_ai_models() -> None:
     """Reset lazy singletons (useful in offline unit tests)."""
     global _FISH_DETECTOR, _FISH_DETECTOR_INIT, _COASTAL_SEG, _COASTAL_SEG_INIT
     with _SINGLETON_LOCK:
+        old_det = _FISH_DETECTOR
+        old_seg = _COASTAL_SEG
         _FISH_DETECTOR = None
         _FISH_DETECTOR_INIT = False
         _COASTAL_SEG = None
         _COASTAL_SEG_INIT = False
+    if old_det is not None:
+        old_det.close()
+    if old_seg is not None:
+        old_seg.close()

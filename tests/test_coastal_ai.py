@@ -103,17 +103,94 @@ class TestCoastalAIHelpers(unittest.TestCase):
             self.skipTest("requires OpenCV dnn module")
         if ai_mod.COASTAL_SEG_MODEL_PATH.is_file():
             seg = ai_mod.CoastalSegmenterAI()
-            self.assertTrue(seg.ready)
-            res = seg.segment(np.zeros((720, 1280, 3), dtype=np.uint8))
-            self.assertIsNotNone(res)
-            assert res is not None
-            self.assertEqual(res.ocean_mask.shape, (720, 1280))
-            self.assertEqual(res.pier_mask.shape, (720, 1280))
+            try:
+                self.assertTrue(seg.ready)
+                res = seg.segment(np.zeros((720, 1280, 3), dtype=np.uint8))
+                self.assertIsNotNone(res)
+                assert res is not None
+                self.assertEqual(res.ocean_mask.shape, (720, 1280))
+                self.assertEqual(res.pier_mask.shape, (720, 1280))
+            finally:
+                seg.close()
         if ai_mod.FISH_MODEL_PATH.is_file():
             det = ai_mod.FishDetectorAI()
-            self.assertTrue(det.ready)
-            hits = det.detect(np.zeros((720, 1280, 3), dtype=np.uint8))
-            self.assertIsInstance(hits, list)
+            try:
+                self.assertTrue(det.ready)
+                hits = det.detect(np.zeros((720, 1280, 3), dtype=np.uint8))
+                self.assertIsInstance(hits, list)
+            finally:
+                det.close()
+
+    def test_ort_ctypes_backend_matches_cv2_dnn_and_falls_back_cleanly(self) -> None:
+        if not hasattr(cv_mod.cv2, "dnn"):
+            self.skipTest("requires OpenCV dnn module")
+        import ort_ctypes as ort_mod
+
+        # 1. Fallback path: when ORT session creation returns None (e.g. missing DLL),
+        # both detectors transparently fall back to opencv_dnn.
+        if ai_mod.COASTAL_SEG_MODEL_PATH.is_file():
+            with patch.object(ai_mod, "create_ort_session", return_value=None):
+                seg_fb = ai_mod.CoastalSegmenterAI()
+                try:
+                    self.assertTrue(seg_fb.ready)
+                    self.assertEqual(seg_fb.backend, "opencv_dnn")
+                finally:
+                    seg_fb.close()
+
+        # 2. When bundled maafw/onnxruntime_maa.dll is present, verify ORT ctypes runs,
+        # produces numerically equivalent outputs to cv2.dnn, and handles close() safely.
+        dll = ort_mod.find_onnxruntime_dll()
+        if dll is None:
+            return
+
+        rng = np.random.default_rng(42)
+        frame = rng.integers(0, 256, size=(720, 1280, 3), dtype=np.uint8)
+
+        if ai_mod.COASTAL_SEG_MODEL_PATH.is_file():
+            seg_ort = ai_mod.CoastalSegmenterAI(prefer_ort=True)
+            seg_cv = ai_mod.CoastalSegmenterAI(prefer_ort=False)
+            try:
+                self.assertEqual(seg_ort.backend, "onnxruntime")
+                self.assertEqual(seg_cv.backend, "opencv_dnn")
+                small = cv_mod.cv2.resize(frame, (seg_ort.input_w, seg_ort.input_h), interpolation=cv_mod.cv2.INTER_AREA)
+                blob = cv_mod.cv2.dnn.blobFromImage(
+                    small, 1.0 / 255.0, (seg_ort.input_w, seg_ort.input_h), swapRB=True, crop=False
+                )
+                out_ort = ai_mod._infer_net(seg_ort._net, blob)
+                out_cv = ai_mod._infer_net(seg_cv._net, blob)
+                self.assertEqual(out_ort.shape, out_cv.shape)
+                self.assertLess(float(np.max(np.abs(out_ort - out_cv))), 5e-4)
+            finally:
+                seg_ort.close()
+                seg_cv.close()
+
+        if ai_mod.FISH_MODEL_PATH.is_file():
+            det_ort = ai_mod.FishDetectorAI(prefer_ort=True)
+            det_cv = ai_mod.FishDetectorAI(prefer_ort=False)
+            try:
+                self.assertEqual(det_ort.backend, "onnxruntime")
+                self.assertEqual(det_cv.backend, "opencv_dnn")
+                canvas, _, _, _ = det_ort._letterbox(frame)
+                blob = cv_mod.cv2.dnn.blobFromImage(
+                    canvas, 1.0 / 255.0, (det_ort.input_w, det_ort.input_h), swapRB=True, crop=False
+                )
+                out_ort = ai_mod._infer_net(det_ort._net, blob)
+                out_cv = ai_mod._infer_net(det_cv._net, blob)
+                self.assertEqual(out_ort.shape, out_cv.shape)
+                # Class probabilities (rows 4..5) match within 5e-4; pixel coords (0..640) within 1e-2 px.
+                self.assertLess(float(np.max(np.abs(out_ort[0, 4:, :] - out_cv[0, 4:, :]))), 5e-4)
+                self.assertLess(float(np.max(np.abs(out_ort[0, :4, :] - out_cv[0, :4, :]))), 1e-2)
+                # Closing twice must be idempotent and subsequent run() must fail cleanly.
+                raw_sess = det_ort._net
+                det_ort.close()
+                det_ort.close()
+                self.assertFalse(det_ort.ready)
+                self.assertEqual(det_ort.backend, "none")
+                with self.assertRaises(ort_mod.OrtCtypesError):
+                    raw_sess.run(blob)
+            finally:
+                det_ort.close()
+                det_cv.close()
 
     def test_pier_bypass_detours_inland_and_reacquires_same_ocean_side(self) -> None:
         action = cf_mod.CoastalFishingAction()
