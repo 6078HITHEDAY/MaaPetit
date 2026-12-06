@@ -172,8 +172,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertTrue(ok)
-        # Should have stepped back briefly, yawed inland (+dx for ocean_side="left"), then yawed back (-dx).
+        # Should step back, walk inland (+dx), parallel (-dx), seaward (-dx), and square back (+dx) with net-zero yaw!
         self.assertIn("timed:('backward',)", held_keys)
+        self.assertEqual(held_keys.count("down:forward"), 3)
+        self.assertEqual(sum(yaws), 0)
         self.assertTrue(any(dx > 0 for dx in yaws))
         self.assertTrue(any(dx < 0 for dx in yaws))
 
