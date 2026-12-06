@@ -241,4 +241,4 @@ MaaPetit 为不同垂钓场景提供三种专用自动钓鱼模式，均已建�
 - MaaPetit 为开源项目，所有代码与构建流程均公开在 GitHub；部分安全软件可能对未签名可执行文件或键鼠模拟组件产生误报，请从官方 Releases 或 Mirror酱下载并将解压目录加入白名单。
 
 **Q：遇到新 Bug 或识别异常如何反馈？**
-- 欢迎加入 **QQ 交流群：1131051992**，或在 [GitHub Issues](https://github.com/architect9331/MaaPetit/issues) 提交反馈；附带客户端导出的日志包与游戏分辨率/场景说明能帮助我们最快定位修复。
+- 欢迎加入 **用户 QQ 群：1131051992（1 群） / 1139251633（2 群）**，或在 [GitHub Issues](https://github.com/architect9331/MaaPetit/issues) 提交反馈；附带客户端导出的日志包与游戏分辨率/场景说明能帮助我们最快定位修复。

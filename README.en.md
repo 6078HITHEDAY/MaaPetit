@@ -12,7 +12,7 @@
 [![Stars](https://img.shields.io/github/stars/architect9331/MaaPetit?color=d6a24a)](https://github.com/architect9331/MaaPetit/stargazers)
 [![Downloads](https://img.shields.io/github/downloads/architect9331/MaaPetit/total?color=4a9f76)](https://github.com/architect9331/MaaPetit/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-237483)](https://github.com/architect9331/MaaPetit/releases)
-[![QQ Group](https://img.shields.io/badge/QQ%20Group-1131051992-4c8bf5)](#community--feedback)
+[![QQ Group](https://img.shields.io/badge/QQ%20Group-1131051992%20%7C%201139251633-4c8bf5)](#community--feedback)
 [![License](https://img.shields.io/badge/license-AGPL--3.0--only-54665e)](LICENSE)
 
 Built with image recognition and MaaFramework, covering *Petit Planet* daily reward claims, 3D auto-navigation, multi-scenario auto-fishing, resident exploration assist, and three built-in offline planning workbenches for crops & compost, flower hybridizing, and cooking recipes.
@@ -104,9 +104,12 @@ Pull requests, real in-game screenshots, and feedback are always welcome. See [B
 
 ## Community & Feedback
 
-**QQ Group: 1131051992**
+- 💬 **User QQ Groups**: **1131051992** (Group 1) / **1139251633** (Group 2)  
+  For usage questions, feature requests, in-game screenshots, and casual chatting (join either group).
+- 👨‍💻 **Developer QQ Group**: **1136899996**  
+  Dedicated to development discussion and code contributions. (For general usage questions, please go to the user groups above.)
 
-For questions, bug reports, or feature requests, join the QQ group or open a [GitHub Issue](https://github.com/architect9331/MaaPetit/issues).
+You can also open a [GitHub Issue](https://github.com/architect9331/MaaPetit/issues) for bug reports or suggestions.
 
 If MaaPetit saves you time, please consider giving it a [⭐ Star](https://github.com/architect9331/MaaPetit)!
 

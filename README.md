@@ -12,7 +12,7 @@
 [![Stars](https://img.shields.io/github/stars/architect9331/MaaPetit?color=d6a24a)](https://github.com/architect9331/MaaPetit/stargazers)
 [![下载量](https://img.shields.io/github/downloads/architect9331/MaaPetit/total?color=4a9f76)](https://github.com/architect9331/MaaPetit/releases)
 [![平台](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-237483)](https://github.com/architect9331/MaaPetit/releases)
-[![QQ群](https://img.shields.io/badge/QQ群-1131051992-4c8bf5)](#交流与反馈)
+[![QQ用户群](https://img.shields.io/badge/QQ用户群-1131051992%20%7C%201139251633-4c8bf5)](#交流与反馈)
 [![许可](https://img.shields.io/badge/license-AGPL--3.0--only-54665e)](LICENSE)
 
 基于图像识别与 MaaFramework 构建，覆盖《星布谷地》日常领奖、3D 自动寻路、多场景自动钓鱼、常驻探索辅助，以及农作物、花朵杂交与料理食谱三大内置规划工作台。
@@ -102,9 +102,12 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 
 ## 交流与反馈
 
-**QQ 交流群：1131051992**
+- 💬 **用户 QQ 群**：**1131051992**（1 群） / **1139251633**（2 群）  
+  使用问题、功能建议、实机截图反馈与闲聊摸鱼，欢迎加入交流（任选其一即可）。
+- 👨‍💻 **开发 QQ 群**：**1136899996**  
+  这是干活群，欢迎开发者加入一起造轮子！（仅限技术讨论、代码贡献与开发调试，日常使用问题请去用户群哦）
 
-使用问题、功能建议，欢迎在群里交流，也可以提交 [Issue](https://github.com/architect9331/MaaPetit/issues)。
+也可以直接提交 [GitHub Issue](https://github.com/architect9331/MaaPetit/issues) 反馈问题或建议。
 
 如果 MaaPetit 帮你省下了时间，欢迎点个 [⭐ Star](https://github.com/architect9331/MaaPetit) 支持我们！
 

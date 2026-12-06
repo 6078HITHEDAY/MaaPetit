@@ -240,4 +240,4 @@ Click the gear icon in the top-right corner to open **Settings**:
 - MaaPetit is open source with public code and build workflows on GitHub. Some antivirus engines trigger false positives on unsigned binaries or input-simulation helpers—download only from official GitHub Releases or MirrorChyan and add the extracted folder to exclusions.
 
 **Q: How do I report a bug or recognition issue?**
-- Join **QQ Group: 1131051992** or open a [GitHub Issue](https://github.com/architect9331/MaaPetit/issues). Attaching the exported log archive along with your game resolution and scene details helps us diagnose and fix it much faster.
+- Join **User QQ Groups: 1131051992 (Group 1) / 1139251633 (Group 2)** or open a [GitHub Issue](https://github.com/architect9331/MaaPetit/issues). Attaching the exported log archive along with your game resolution and scene details helps us diagnose and fix it much faster.
