@@ -957,6 +957,18 @@ class Exploration(Runtime):
         """Reel a hooked fish with initial lift hold, red-line pulsing, and background support."""
         from fishing_vision import run_reel_loop
 
+        detect_reticle = None
+        if getattr(self, "_coastal_reticle_vision", None) is None:
+            try:
+                from coastal_vision import CoastalVision
+
+                cv_inst = CoastalVision()
+                self._coastal_reticle_vision = cv_inst if cv_inst.reticle_ready else False
+            except Exception:
+                self._coastal_reticle_vision = False
+        if self._coastal_reticle_vision:
+            detect_reticle = self._coastal_reticle_vision.detect_cast_reticle
+
         return run_reel_loop(
             adapter,
             vision,
@@ -965,6 +977,7 @@ class Exploration(Runtime):
             is_stopped=lambda: self.stopped,
             now_fn=wall_time.monotonic,
             detect_dialogue=self._detector.detect if self._detector.ready else None,
+            detect_reticle=detect_reticle,
             reel_timeout=45.0,
             allow_background=not adapter.capture_requires_foreground,
         )

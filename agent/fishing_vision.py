@@ -155,9 +155,9 @@ RED_CLEAR_CONFIRM_FRAMES = 1
 # Backward-compatible aliases (old pulsed-tap naming).
 RED_TAP_PULSE_S = RED_HOLD_S
 RED_TAP_INTERVAL_S = RED_HOLD_S + RED_RELEASE_S
-# Universal anti-snap safety heartbeat: caps continuous hold well below the 0.80s snap ceiling
-# (~91% duty cycle) even if red-line HSV detection is blinded by HDR, occlusion, short close-range
-# lines, or extreme camera angles.
+# HDR red-blind safety heartbeat: caps continuous hold well below the 0.80s snap ceiling
+# (~91% duty cycle) ONLY when Windows HDR is active (washing out HSV red detection).
+# Normal SDR sessions keep 100% pure continuous hold whenever no red line is present.
 HDR_HEARTBEAT_HOLD_S = 0.48
 HDR_HEARTBEAT_RELEASE_S = 0.045
 # Minimum continuous hold before an entry-red flush fires (avoids double-flushing on 1-frame flicker).
@@ -721,6 +721,21 @@ def set_left_hold(adapter, held: bool, *, allow_background: bool = False) -> boo
     return False
 
 
+def _is_idle_hud(vision: FishingVision, frame: np.ndarray | None) -> bool:
+    """Return True when the bottom-right HUD shows the player is back in idle (not cast/reeling)."""
+    if frame is None:
+        return False
+    if getattr(vision, "tool_tab_ready", False):
+        is_vis = getattr(vision, "is_tool_visible", None)
+        if callable(is_vis) and is_vis(frame):
+            return True
+    if getattr(vision, "rod_action_ready", False):
+        is_eq = getattr(vision, "is_fishing_rod_equipped", None)
+        if callable(is_eq) and is_eq(frame):
+            return True
+    return False
+
+
 def retract_cast_and_wait(
     runtime,
     adapter,
@@ -729,26 +744,31 @@ def retract_cast_and_wait(
     timeout_s: float = 2.4,
     retries: int = 2,
 ) -> bool:
-    """Click LMB to retract an idle fishing line and wait until the Tab tool badge returns.
+    """Click LMB to retract an idle fishing line and wait until the idle HUD returns.
 
-    Prevents the next cast iteration from starting mid-retract animation and falsely
-    assuming the line is still cast.
+    Guards against accidentally casting an already-idle rod by verifying the idle HUD
+    is still hidden before every click attempt.
     """
     from task_control import task_time
 
+    hud_checkable = bool(getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))
     attempts = max(1, int(retries))
-    for _ in range(attempts):
+    for attempt in range(attempts):
         if runtime.stopped:
             return False
+        if attempt > 0 and hud_checkable:
+            pre = runtime.capture()
+            if _is_idle_hud(vision, pre):
+                return True
         adapter.click_mouse(0, seconds=0.08)
-        if not vision.tool_tab_ready:
+        if not hud_checkable:
             runtime.sleep(1.8)
             return True
         deadline = task_time.monotonic() + timeout_s
         while task_time.monotonic() < deadline and not runtime.stopped:
             runtime.sleep(0.15)
             frame = runtime.capture()
-            if frame is not None and vision.is_tool_visible(frame):
+            if _is_idle_hud(vision, frame):
                 return True
     return False
 
@@ -772,6 +792,7 @@ def run_reel_loop(
     is_stopped,
     now_fn,
     detect_dialogue=None,
+    detect_reticle=None,
     reel_timeout: float = 45.0,
     allow_background: bool = True,
     initial_lift_s: float = INITIAL_LIFT_HOLD_S,
@@ -796,10 +817,14 @@ def run_reel_loop(
         2. While red persists: hold up to `red_hold_s` (160ms, ~78% duty cycle) while continuing
            to capture frames every ~50ms for instant catch/dialogue detection, then flush 45ms.
         3. On red clear: resume continuous hold immediately with zero dead-release wait.
-    - Universal anti-snap heartbeat: enabled by default (`hdr_guard=None` or `True`), inserting a
-      brief 45ms micro-release every 480ms (~91% duty cycle) even if red HSV detection is blinded
-      by HDR, splash/foliage occlusion, short close-range lines, or unusual camera angles,
-      guaranteeing zero 0.80s snaps across all fish profiles.
+    - HDR red-blind failsafe: enabled automatically ONLY when Windows HDR is active (or
+      `hdr_guard=True`), inserting a brief 45ms micro-release every 480ms (~91% duty cycle)
+      when HDR washes out HSV red detection. Normal SDR sessions keep 100% pure continuous
+      hold whenever no red line is present, so non-struggle fish never suffer unnecessary
+      releases or post-catch recasts.
+    - Anti-recast guards: never re-press LMB after a micro-release if the idle HUD (`Tab` or idle
+      rod icon) or catch dialogue has returned, and immediately abort if a cast-aiming reticle
+      appears during a non-red hold.
     """
     eff_red_hold = max(0.04, float(red_hold_s if red_hold_s is not None else red_tap_pulse))
     eff_red_release = max(
@@ -810,9 +835,10 @@ def run_reel_loop(
             else max(0.035, float(red_tap_interval) - eff_red_hold)
         ),
     )
-    use_hdr_heartbeat = True if hdr_guard is None else bool(hdr_guard)
+    use_hdr_heartbeat = _detect_windows_hdr_active() if hdr_guard is None else bool(hdr_guard)
     eff_hb_hold = max(0.15, float(heartbeat_hold_s))
     eff_hb_release = max(0.035, float(heartbeat_release_s))
+    hud_checkable = bool(getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))
 
     reel_start = now_fn()
     reel_deadline = reel_start + reel_timeout
@@ -846,8 +872,8 @@ def run_reel_loop(
         return ok
 
     def _flush_and_rehold(release_s: float) -> bool:
-        """Drop LMB for a crisp `release_s` (single-frame snap reset + state-exit unlock), then re-hold."""
-        nonlocal outcome
+        """Drop LMB for a crisp `release_s`, verify not back in idle/dialogue, then re-hold."""
+        nonlocal outcome, dialogue_frame
         _hold(False)
         if sleep_fn(release_s) is False:
             outcome = "stopped"
@@ -855,6 +881,15 @@ def run_reel_loop(
         if is_stopped():
             outcome = "stopped"
             return False
+        chk = capture_frame()
+        if chk is not None:
+            if detect_dialogue is not None and detect_dialogue(chk) is not None:
+                outcome = "new_catch"
+                dialogue_frame = chk
+                return False
+            if hud_checkable and (now_fn() - reel_start) >= 0.80 and _is_idle_hud(vision, chk):
+                outcome = "caught"
+                return False
         if not _can_drive() or not _hold(True):
             outcome = "focus_lost"
             return False
@@ -889,9 +924,9 @@ def run_reel_loop(
                 dialogue_frame = frame
                 break
 
-            # Priority 2: Bottom-right Tab icon returned -> catch completed.
-            if vision.tool_tab_ready and elapsed >= 1.0:
-                if vision.is_tool_visible(frame):
+            # Priority 2: Bottom-right idle HUD (Tab or idle rod icon) returned -> catch/retract completed.
+            if hud_checkable and elapsed >= 0.80:
+                if _is_idle_hud(vision, frame):
                     tab_visible_streak += 1
                     if tab_visible_streak >= 2:
                         _hold(False)
@@ -905,6 +940,14 @@ def run_reel_loop(
                 if not _hold(True):
                     outcome = "focus_lost"
                     break
+                if sleep_fn(0.05) is False:
+                    outcome = "stopped"
+                    break
+                continue
+
+            # If idle HUD was just spotted on this frame, never release & re-press LMB (which would
+            # start a brand-new aim/cast from idle); hold steady one more frame to confirm exit.
+            if tab_visible_streak > 0:
                 if sleep_fn(0.05) is False:
                     outcome = "stopped"
                     break
@@ -965,6 +1008,13 @@ def run_reel_loop(
                 if use_hdr_heartbeat:
                     held_s = (now - hold_started_at) if hold_started_at is not None else 0.0
                     if held_s >= eff_hb_hold:
+                        # A cast-aiming reticle never exists while reeling a hooked fish; if one
+                        # is visible while LMB is held, we accidentally started aiming from idle
+                        # -> release and exit immediately instead of looping cast/retract.
+                        if detect_reticle is not None and detect_reticle(frame) is not None:
+                            _hold(False)
+                            outcome = "caught"
+                            break
                         if not _flush_and_rehold(eff_hb_release):
                             break
                         if sleep_fn(0.05) is False:

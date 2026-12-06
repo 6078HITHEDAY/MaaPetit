@@ -617,6 +617,7 @@ class BazaarBridgeFishingAction(CustomAction):
         record_harvest: bool,
         harvest_counts: Counter[str],
         cast_idx: int,
+        detect_reticle=None,
     ) -> tuple[str, int]:
         """Confirm cast, watch real floating bobber for bite/escape, reel in, and dismiss dialogue."""
         eats_added = 0
@@ -805,6 +806,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 is_stopped=lambda: runtime.stopped,
                 now_fn=task_time.monotonic,
                 detect_dialogue=detector.detect,
+                detect_reticle=detect_reticle,
                 reel_timeout=reel_timeout,
                 allow_background=False,
                 red_line_bounds=BAZAAR_RED_LINE_ROI,
@@ -1123,6 +1125,11 @@ class BazaarBridgeFishingAction(CustomAction):
                 record_harvest=record_harvest,
                 harvest_counts=harvest_counts,
                 cast_idx=casts + casts_added,
+                detect_reticle=(
+                    getattr(coastal_vision, "detect_cast_reticle", None)
+                    if getattr(coastal_vision, "reticle_ready", False)
+                    else None
+                ),
             )
             eats_added += eat_inc
             if outcome == "stopped" or runtime.stopped:

@@ -454,6 +454,11 @@ class FishingAction(CustomAction):
                         is_stopped=lambda: runtime.stopped,
                         now_fn=task_time.monotonic,
                         detect_dialogue=detector.detect,
+                        detect_reticle=(
+                            coastal_vision.detect_cast_reticle
+                            if coastal_vision.reticle_ready
+                            else None
+                        ),
                         reel_timeout=reel_timeout,
                         allow_background=not adapter.capture_requires_foreground,
                     )

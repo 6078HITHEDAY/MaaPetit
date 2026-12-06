@@ -2033,14 +2033,14 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertGreaterEqual(len(r2_holds), 3)
         self.assertLess(max(r2_holds), 0.25)
 
-    def test_short_close_range_red_line_detected_and_default_heartbeat_active(self) -> None:
+    def test_short_close_range_red_line_detected_and_sdr_stays_pure_hold(self) -> None:
         # 1. Close-range 107px red line near lower water band (y=470..535) must be detected (< old 130px floor).
         canvas = np.full((720, 1280, 3), (180, 120, 20), dtype=np.uint8)
         cv_mod.cv2.line(canvas, (640, 470), (725, 535), (30, 30, 245), thickness=2)
         seg = fv_mod.FishingVision.detect_red_line(canvas)
         self.assertIsNotNone(seg)
 
-        # 2. Default run_reel_loop (hdr_guard=None) keeps universal anti-snap heartbeat ON.
+        # 2. Default SDR run_reel_loop (HDR off, no red line) keeps 100% pure continuous hold (1 down, 1 up).
         adapter = self._FakeClockAdapter()
 
         def _sleep(sec: float) -> bool:
@@ -2052,6 +2052,88 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             is_tool_visible=lambda _f: adapter.now >= 3.00,
             detect_red_line=lambda _f, region=None: None,
         )
+        with patch.object(fv_mod, "_detect_windows_hdr_active", return_value=False):
+            res = fv_mod.run_reel_loop(
+                adapter,
+                vision,
+                capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+                sleep_fn=_sleep,
+                is_stopped=lambda: False,
+                now_fn=lambda: adapter.now,
+                reel_timeout=10.0,
+            )
+        self.assertEqual(res.outcome, "caught")
+        self.assertEqual([kind for _, kind in adapter.events], ["down", "up"])
+
+    def test_heartbeat_never_represses_lmb_when_idle_returns_before_or_during_flush(self) -> None:
+        """Regression test: HDR heartbeat micro-release must never start a fresh cast from idle."""
+        # Case 1: Idle HUD appears right as initial_lift_s ends (1st frame of Tab visible at 1.10s).
+        adapter1 = self._FakeClockAdapter()
+
+        def _sleep1(sec: float) -> bool:
+            adapter1.now += sec
+            return True
+
+        vision1 = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter1.now >= 1.10,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        res1 = fv_mod.run_reel_loop(
+            adapter1,
+            vision1,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep1,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter1.now,
+            reel_timeout=10.0,
+            hdr_guard=True,
+        )
+        self.assertEqual(res1.outcome, "caught")
+        downs1 = [ts for ts, kind in adapter1.events if kind == "down"]
+        self.assertEqual(len(downs1), 1, f"must never re-press LMB once idle returns: {adapter1.events}")
+
+        # Case 2: Idle HUD returns right during the 45ms micro-release inside _flush_and_rehold.
+        adapter2 = self._FakeClockAdapter()
+
+        def _sleep2(sec: float) -> bool:
+            adapter2.now += sec
+            return True
+
+        # Idle appears at t=1.13s (after flush released LMB at ~1.10s, before 45ms release finishes at ~1.145s).
+        vision2 = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter2.now >= 1.13,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        res2 = fv_mod.run_reel_loop(
+            adapter2,
+            vision2,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep2,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter2.now,
+            reel_timeout=10.0,
+            hdr_guard=True,
+        )
+        self.assertEqual(res2.outcome, "caught")
+        downs2 = [ts for ts, kind in adapter2.events if kind == "down"]
+        self.assertEqual(len(downs2), 1, f"must exit inside flush without re-holding on idle: {adapter2.events}")
+
+    def test_accidental_aim_reticle_aborts_reel_loop_immediately(self) -> None:
+        """If a cast-aiming reticle appears while holding LMB in run_reel_loop, abort immediately."""
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: False,  # Aiming hides Tab!
+            detect_red_line=lambda _f, region=None: None,
+        )
+        ret_obj = object()
         res = fv_mod.run_reel_loop(
             adapter,
             vision,
@@ -2059,20 +2141,14 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             sleep_fn=_sleep,
             is_stopped=lambda: False,
             now_fn=lambda: adapter.now,
-            reel_timeout=10.0,
+            detect_reticle=lambda _f: ret_obj if adapter.now >= 1.10 else None,
+            reel_timeout=45.0,
+            hdr_guard=True,
         )
         self.assertEqual(res.outcome, "caught")
-        holds_after_lift: list[float] = []
-        down_at: float | None = None
-        for ts, kind in adapter.events:
-            if kind == "down":
-                down_at = ts
-            elif kind == "up" and down_at is not None:
-                if down_at >= fv_mod.INITIAL_LIFT_HOLD_S:
-                    holds_after_lift.append(ts - down_at)
-                down_at = None
-        self.assertGreaterEqual(len(holds_after_lift), 3)
-        self.assertLess(max(holds_after_lift), 0.56)
+        self.assertLess(adapter.now, 2.0)
+        self.assertEqual(len([ts for ts, kind in adapter.events if kind == "down"]), 1)
+        self.assertNotIn(0, adapter.buttons)
 
 
 if __name__ == "__main__":
