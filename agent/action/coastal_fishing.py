@@ -529,7 +529,9 @@ class CoastalFishingAction(CustomAction):
         """
         adapter.release()
         inland_sign = 1 if ocean_side == "left" else -1
-        fwd_b = adapter.get("forward")
+        fwd_b = adapter.bindings.get("forward")
+        if fwd_b is None:
+            return False
 
         # 1. If already close to the pier side corner, step back briefly so we don't snag.
         if near_feet_px >= 2500:

@@ -134,11 +134,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pass
 
         class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward"}
+
             def release(self):
                 pass
-
-            def get(self, name: str):
-                return name
 
             def _down(self, key):
                 held_keys.append(f"down:{key}")
@@ -195,11 +194,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pass
 
         class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward"}
+
             def release(self):
                 pass
-
-            def get(self, name: str):
-                return name
 
             def _down(self, _key):
                 pass
