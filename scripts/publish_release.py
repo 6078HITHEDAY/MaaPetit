@@ -12,7 +12,7 @@ import subprocess
 import urllib.error
 import urllib.request
 
-from incremental import HISTORY_LIMIT, archive_files, build_updates, validate_snapshot
+from incremental import HISTORY_LIMIT, archive_files, build_updates, parse_semver_key, validate_snapshot
 from release import verify_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,14 +75,15 @@ def digest(path: Path) -> str:
 
 def previous_baselines(version: str) -> list[dict]:
     # Bootstrap once from the last full archive. Subsequent releases carry the
-    # rolling file manifests, so CI need not download ten historical runtimes.
-    if not SEMVER_RE.fullmatch(version):
+    # rolling file manifests (supporting both stable and -beta/-rc prereleases),
+    # so CI need not download ten historical runtimes.
+    current = parse_semver_key(version)
+    if current is None:
         return []
-    current = tuple(map(int, version.split(".")))
     versions = [
-        (tuple(map(int, tag.split("."))), release)
+        (key, release)
         for tag, release in published_releases().items()
-        if SEMVER_RE.fullmatch(tag) and tuple(map(int, tag.split("."))) < current
+        if (key := parse_semver_key(tag)) is not None and key < current
     ]
     if not versions:
         return []
@@ -108,10 +109,16 @@ def previous_baselines(version: str) -> list[dict]:
             raise ValueError("Baseline manifest does not match its release")
         snapshots = [validate_snapshot(manifest),
                      *(validate_snapshot(item) for item in manifest.get("baselines", []))]
-        unique = {item["version"]: item for item in snapshots
-                  if tuple(map(int, item["version"].split("."))) < current}
-        return sorted(unique.values(), key=lambda item: tuple(map(int, item["version"].split("."))),
-                      reverse=True)[:HISTORY_LIMIT]
+        unique = {
+            item["version"]: item
+            for item in snapshots
+            if (key := parse_semver_key(item["version"])) is not None and key < current
+        }
+        return sorted(
+            unique.values(),
+            key=lambda item: parse_semver_key(item["version"]),
+            reverse=True,
+        )[:HISTORY_LIMIT]
     return [{"version": tag.removeprefix("v"), "files": archive_files(downloaded)}]
 
 

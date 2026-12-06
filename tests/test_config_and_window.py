@@ -157,6 +157,22 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
         self.assertEqual(len(main_windows), 1)
         self.assertIs(main_windows[0].get("create"), False)
 
+    def test_incremental_baselines_support_prerelease_semver_ordering(self) -> None:
+        import incremental
+
+        ordered = ["0.1.16", "0.1.17-beta.1", "0.1.17-beta.2", "0.1.17-beta.10", "0.1.17"]
+        keys = [incremental.parse_semver_key(v) for v in ordered]
+        self.assertTrue(all(k is not None for k in keys))
+        self.assertEqual(keys, sorted(keys))
+        self.assertIsNone(incremental.parse_semver_key("not-a-version"))
+
+        h_a = "a" * 64
+        h_b = "b" * 64
+        snap = incremental.validate_snapshot(
+            {"version": "0.1.17-beta.1", "files": {"interface.json": h_a, "MaaPetit.exe": h_b}}
+        )
+        self.assertEqual(snap["version"], "0.1.17-beta.1")
+
 
 if __name__ == "__main__":
     unittest.main()

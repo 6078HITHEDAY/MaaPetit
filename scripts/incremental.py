@@ -10,6 +10,20 @@ import zipfile
 
 HISTORY_LIMIT = 10
 PROTECTED = {"config", "cache", "logs", "debug", ".git", ".build", "artifacts"}
+_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
+
+
+def parse_semver_key(version: str) -> tuple[tuple[int, int, int], int, tuple[tuple[int, int | str], ...]] | None:
+    """Return a SemVer 2.0.0 ordering key where 0.1.16 < 0.1.17-beta.1 < 0.1.17-beta.2 < 0.1.17."""
+    match = _VERSION_RE.fullmatch(version)
+    if match is None:
+        return None
+    core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    prerelease = match.group(4)
+    if not prerelease:
+        return (core, 1, ())
+    parts = tuple((0, int(part)) if part.isdigit() else (1, part) for part in prerelease.split("."))
+    return (core, 0, parts)
 
 
 def checked_path(name: str) -> str:
@@ -40,7 +54,7 @@ def archive_files(path: Path) -> dict[str, str]:
 
 
 def validate_snapshot(snapshot):
-    if not isinstance(snapshot, dict) or not re.fullmatch(r"\d+\.\d+\.\d+", snapshot.get("version", "")):
+    if not isinstance(snapshot, dict) or parse_semver_key(snapshot.get("version", "")) is None:
         raise ValueError("Invalid baseline version")
     files = snapshot.get("files")
     if not isinstance(files, dict) or not {"interface.json", "MaaPetit.exe"} <= files.keys():
