@@ -2453,5 +2453,84 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(next(frames, "exhausted"), "exhausted")
 
 
+class TestCoastalInlandEdgeNudge(unittest.TestCase):
+    def test_inland_edge_nudge_succeeds_for_both_ocean_sides(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        for ocean_side, inland_key, expected_yaw in (("left", "right", 55), ("right", "left", -55)):
+            calls: list[tuple[tuple[str, ...], float, bool]] = []
+            yaws: list[tuple[int, int]] = []
+            released = []
+            runtime = SimpleNamespace(
+                stopped=False,
+                controller=object(),
+                sleep=lambda _s: True,
+            )
+            adapter = SimpleNamespace(release=lambda: released.append(True))
+
+            def _fake_walk(_rt, _ad, keys, duration, *, ocean_side=None, tracker=None, stop_if_ocean_lost=False, **kw):
+                del _rt, _ad, ocean_side, tracker, kw
+                calls.append((tuple(keys), duration, stop_if_ocean_lost))
+                return "done"
+
+            with (
+                patch.object(action, "_walk_guarded", side_effect=_fake_walk),
+                patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws.append((dx, dy))),
+            ):
+                ok = action._try_inland_edge_nudge(runtime, adapter, ocean_side)
+
+            self.assertTrue(ok)
+            self.assertEqual(len(released), 1)
+            self.assertEqual(
+                calls,
+                [
+                    (("backward", inland_key), 0.30, True),
+                    ((inland_key,), 0.35, True),
+                    (("forward",), 0.85, True),
+                ],
+            )
+            self.assertEqual(yaws, [(expected_yaw, 0)])
+
+    def test_inland_edge_nudge_aborts_immediately_on_inland_block_or_ocean_lost(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        for fail_step, reason in ((0, "stalled"), (0, "ocean_lost"), (1, "ocean_lost"), (1, "stalled")):
+            calls: list[tuple[str, ...]] = []
+            yaws: list[tuple[int, int]] = []
+            runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
+            adapter = SimpleNamespace(release=lambda: None)
+
+            def _fake_walk(_rt, _ad, keys, _dur, **kw):
+                del _rt, _ad, _dur, kw
+                idx = len(calls)
+                calls.append(tuple(keys))
+                return reason if idx == fail_step else "done"
+
+            with (
+                patch.object(action, "_walk_guarded", side_effect=_fake_walk),
+                patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws.append((dx, dy))),
+            ):
+                ok = action._try_inland_edge_nudge(runtime, adapter, "left")
+
+            self.assertFalse(ok)
+            self.assertEqual(len(calls), fail_step + 1)
+            self.assertEqual(yaws, [])
+
+    def test_inland_edge_nudge_returns_false_when_forward_step_stalls_at_dead_end(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        for final_res in ("stalled", "ocean_lost"):
+            results = iter(["done", "done", final_res])
+            yaws: list[tuple[int, int]] = []
+            runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
+            adapter = SimpleNamespace(release=lambda: None)
+
+            with (
+                patch.object(action, "_walk_guarded", side_effect=lambda *_a, **_kw: next(results)),
+                patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws.append((dx, dy))),
+            ):
+                ok = action._try_inland_edge_nudge(runtime, adapter, "right")
+
+            self.assertFalse(ok)
+            self.assertEqual(yaws, [(-55, 0)])
+
+
 if __name__ == "__main__":
     unittest.main()

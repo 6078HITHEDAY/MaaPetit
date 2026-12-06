@@ -1120,6 +1120,63 @@ class CoastalFishingAction(CustomAction):
             runtime.log(f"检测到海岸尽头或障碍，已掉头沿反方向继续巡逻（海面位于{side_cn}）。")
         return new_side
 
+    def _try_inland_edge_nudge(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        ocean_side: str,
+        *,
+        tracker: CoastalAdaptiveTracker | None = None,
+    ) -> bool:
+        """Step briefly inland and clear minor shoreline collider bumps before falling back to a U-turn.
+
+        Every movement step uses motion- and ocean-guarded walking so real dead-end rocks,
+        cliffs, or narrow coves abort immediately and let the caller run a full 180-deg turnaround.
+        """
+        adapter.release()
+        inland_key = "right" if ocean_side == "left" else "left"
+        inland_yaw = 55 if ocean_side == "left" else -55
+
+        res = self._walk_guarded(
+            runtime,
+            adapter,
+            ("backward", inland_key),
+            0.30,
+            ocean_side=ocean_side,
+            tracker=tracker,
+            stop_if_ocean_lost=True,
+        )
+        if runtime.stopped or res != "done":
+            return False
+
+        res = self._walk_guarded(
+            runtime,
+            adapter,
+            (inland_key,),
+            0.35,
+            ocean_side=ocean_side,
+            tracker=tracker,
+            stop_if_ocean_lost=True,
+        )
+        if runtime.stopped or res != "done":
+            return False
+
+        relative_camera(runtime.controller, inland_yaw, 0)
+        runtime.sleep(0.06)
+        if runtime.stopped:
+            return False
+
+        res = self._walk_guarded(
+            runtime,
+            adapter,
+            ("forward",),
+            0.85,
+            ocean_side=ocean_side,
+            tracker=tracker,
+            stop_if_ocean_lost=True,
+        )
+        return (not runtime.stopped) and res == "done"
+
     def run(self, context, argv):
         runtime = Runtime(context)
         fishing_vision = FishingVision()
@@ -1137,7 +1194,7 @@ class CoastalFishingAction(CustomAction):
         auto_eat = bool(params.get("auto_eat", True))
         record_harvest = bool(params.get("record_harvest", True))
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
-        desired_offset_px = max(80.0, min(260.0, float(params.get("coast_offset_px", 140.0))))
+        desired_offset_px = max(50.0, min(260.0, float(params.get("coast_offset_px", 85.0))))
 
         if not fishing_vision.bite_ready:
             runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动海岸巡逻钓鱼。")
@@ -1179,6 +1236,7 @@ class CoastalFishingAction(CustomAction):
         lost_coast_ticks = 0
         turn_in_place_ticks = 0
         last_turnaround_walk = -999.0
+        last_inland_nudge_walk = -999.0
         quick_stall_streak = 0
         fish_confirm_streak = 0
         fish_miss_grace = 0
@@ -1937,6 +1995,36 @@ class CoastalFishingAction(CustomAction):
                                 trigger_turnaround = True
 
                 if trigger_turnaround:
+                    if (
+                        quick_stall_streak == 0
+                        and coast.ocean_ratio >= 0.08
+                        and (walk_time - last_inland_nudge_walk) >= 6.0
+                    ):
+                        if walking:
+                            adapter._up(fwd_b)
+                            walking = False
+                        last_inland_nudge_walk = walk_time
+                        nudged = self._try_inland_edge_nudge(
+                            runtime,
+                            adapter,
+                            ocean_side,
+                            tracker=adaptive_tracker,
+                        )
+                        if runtime.stopped:
+                            return False
+                        if nudged:
+                            stall_ticks = 0
+                            lost_coast_ticks = 0
+                            turn_in_place_ticks = 0
+                            place_history.clear()
+                            place_warned = False
+                            prev_motion_frame = None
+                            stall_grace_until = task_time.monotonic() + 1.6
+                            runtime.log(
+                                "贴海前行轻微受阻，已向内陆轻绕一小步越过障碍并继续同向巡逻。",
+                                detail=True,
+                            )
+                            continue
                     if not _do_turnaround(sample_frame=frame):
                         break
                     continue
