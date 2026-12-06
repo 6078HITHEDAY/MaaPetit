@@ -134,7 +134,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pass
 
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward"}
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
 
             def release(self):
                 pass
@@ -145,20 +145,45 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def _up(self, key):
                 held_keys.append(f"up:{key}")
 
-        # Sequence: inland walk sees pier clear -> pass walk sees pier clear -> shoreline re-acquired!
-        clear_pier = np.zeros((720, 1280), dtype=np.uint8)
-        ocean_left = np.zeros((720, 1280), dtype=np.uint8)
-        ocean_left[:, :460] = 255
+        # Realistic closed-loop sequence as the wooden pier moves relative to player (640, 420):
+        # 1) Pier ahead overlapping player (x=0..760, y=40..220) -> keep strafing right
+        # 2) Pier shifted left clear of player (x=0..530, y=40..220) -> stop right, start forward
+        # 3) Pier beside player (x=0..530, y=260..440) -> keep walking forward
+        # 4) Pier trailing edge passed player feet (x=0..530, y=460..640) -> stop forward, strafe left
+        # 5) Back on normal shoreline lane (ocean left x<480, no pier) -> done!
+        ocean_inland = np.zeros((720, 1280), dtype=np.uint8)
+        ocean_inland[:, :180] = 255
+        ocean_shore = np.zeros((720, 1280), dtype=np.uint8)
+        ocean_shore[:, :480] = 255
+
+        p1 = np.zeros((720, 1280), dtype=np.uint8)
+        p1[40:220, :760] = 255
+        p2 = np.zeros((720, 1280), dtype=np.uint8)
+        p2[40:220, :530] = 255
+        p3 = np.zeros((720, 1280), dtype=np.uint8)
+        p3[260:440, :530] = 255
+        p4 = np.zeros((720, 1280), dtype=np.uint8)
+        p4[460:640, :530] = 255
+        p5 = np.zeros((720, 1280), dtype=np.uint8)
+
+        seg_seq = iter([
+            (ocean_inland, p1),
+            (ocean_inland, p2),
+            (ocean_inland, p3),
+            (ocean_inland, p4),
+            (ocean_shore, p5),
+            (ocean_shore, p5),
+        ])
 
         t_now = [0.0]
 
         def _fake_mono():
-            t_now[0] += 0.55
+            t_now[0] += 0.12
             return t_now[0]
 
         with (
             patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, _dy: yaws.append(dx)),
-            patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean_left, clear_pier)),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (ocean_shore, p5))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
             patch.object(action, "_hold_keys_timed", side_effect=lambda _a, keys, _s: held_keys.append(f"timed:{keys}")),
@@ -172,12 +197,13 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertTrue(ok)
-        # Should step back, walk inland (+dx), parallel (-dx), seaward (-dx), and square back (+dx) with net-zero yaw!
-        self.assertIn("timed:('backward',)", held_keys)
-        self.assertEqual(held_keys.count("down:forward"), 3)
-        self.assertEqual(sum(yaws), 0)
-        self.assertTrue(any(dx > 0 for dx in yaws))
-        self.assertTrue(any(dx < 0 for dx in yaws))
+        # Closed-loop pier-relative strafe/forward/strafe uses ZERO camera yaw!
+        self.assertEqual(yaws, [])
+        self.assertIn("timed:('backward', 'right')", held_keys)
+        self.assertEqual(
+            [k for k in held_keys if k.startswith("down:")],
+            ["down:right", "down:forward", "down:left"],
+        )
 
     def test_pier_bypass_returns_false_when_inland_route_stalls(self) -> None:
         action = cf_mod.CoastalFishingAction()
@@ -196,7 +222,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 pass
 
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward"}
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
 
             def release(self):
                 pass

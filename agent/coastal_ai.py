@@ -66,6 +66,9 @@ class PierObstacleState:
     pier_cx: float | None
     pier_bottom_y: float | None
     blocking_center: bool
+    pier_left_x: float | None = None
+    pier_right_x: float | None = None
+    pier_top_y: float | None = None
 
 
 def _load_onnx_net(model_path: Path):
@@ -340,13 +343,16 @@ def analyze_pier_obstacle(
     cx0, cx1 = int(w * 0.34), int(w * 0.66)
     center_px = int(np.count_nonzero(pier_mask[cy0:cy1, cx0:cx1]))
 
+    # Compute robust full-frame pier bounding edges (2nd/98th percentile over main pier body)
+    # so closed-loop bypass can servo directly off the pier's exact relative position to (640, 420).
+    all_ys, all_xs = np.nonzero(pier_mask)
+    pier_left_x = float(np.percentile(all_xs, 2))
+    pier_right_x = float(np.percentile(all_xs, 98))
+    pier_top_y = float(np.percentile(all_ys, 2))
+    pier_bottom_y = float(np.percentile(all_ys, 98))
+
     ys, xs = np.nonzero(ahead_roi)
-    if xs.size > 0:
-        pier_cx = float(x0) + float(np.mean(xs))
-        pier_bottom_y = float(y0) + float(np.percentile(ys, 90))
-    else:
-        pier_cx = None
-        pier_bottom_y = None
+    pier_cx = (float(x0) + float(np.mean(xs))) if xs.size > 0 else float(np.mean(all_xs))
 
     blocking_center = center_px >= 6000 or near_feet_px >= 2500
     detected = ahead_px >= ahead_min_px and (blocking_center or ahead_px >= 32000)
@@ -358,6 +364,9 @@ def analyze_pier_obstacle(
         pier_cx=pier_cx,
         pier_bottom_y=pier_bottom_y,
         blocking_center=blocking_center,
+        pier_left_x=pier_left_x,
+        pier_right_x=pier_right_x,
+        pier_top_y=pier_top_y,
     )
 
 

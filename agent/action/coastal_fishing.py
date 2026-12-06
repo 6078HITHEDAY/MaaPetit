@@ -521,131 +521,143 @@ class CoastalFishingAction(CustomAction):
         tracker: CoastalAdaptiveTracker | None = None,
         near_feet_px: int = 0,
     ) -> bool:
-        """Proactively detour inland around a wooden coastal pier and resume on the same `ocean_side`.
+        """Proactively detour inland around a wooden coastal pier using closed-loop pier-mask servoing.
+
+        Keeps the top-down camera heading fixed (zero blind mouse yaw!) and moves purely via
+        2D screen-space strafe/forward (`A`/`D`/`W`) guided directly by the pier's live pixel
+        edges relative to the player at `(640, 420)`:
+          1. Strafe inland until the pier's inland-most edge clears the player by `~85 px`.
+          2. Walk forward past the pier (actively hugging the ramp edge if it widens/angles)
+             until the pier's trailing edge (`pier_top_y`) slides past the player's feet (`>= 445 px`)
+             or exits the frame.
+          3. Strafe seaward right behind the pier until the shoreline returns to the normal
+             walking offset (`ocean_ratio >= 0.14` and `steer_err_x` near zero).
 
         Returns True when the pier has been cleared and the original coastline side is
-        re-acquired; returns False if the inland detour is blocked (caller falls back to
-        `_turn_around`).
+        re-acquired; returns False if the inland detour is physically blocked (caller falls
+        back to `_turn_around`).
         """
         adapter.release()
-        inland_sign = 1 if ocean_side == "left" else -1
         fwd_b = adapter.bindings.get("forward")
-        if fwd_b is None:
+        inland_key = "right" if ocean_side == "left" else "left"
+        seaward_key = "left" if ocean_side == "left" else "right"
+        inland_b = adapter.bindings.get(inland_key)
+        seaward_b = adapter.bindings.get(seaward_key)
+        if fwd_b is None or inland_b is None or seaward_b is None:
             return False
 
-        # 1. If already close to the pier side corner, step back briefly so we don't snag.
+        player_x = 640.0
+        player_feet_y = 420.0
+        clear_margin_x = 85.0
+        hug_min_x = 60.0
+
+        def _inland_clearance(p_st) -> float | None:
+            """Horizontal clearance (px) between player_x and the pier's inland-most edge (>0 = clear)."""
+            if ocean_side == "left":
+                return (player_x - p_st.pier_right_x) if p_st.pier_right_x is not None else None
+            return (p_st.pier_left_x - player_x) if p_st.pier_left_x is not None else None
+
+        # 0. If already hugging a pier corner at feet, step diagonally back-inland briefly to unstick.
         if near_feet_px >= 2500:
-            self._hold_keys_timed(adapter, ("backward",), 0.35)
+            self._hold_keys_timed(adapter, ("backward", inland_key), 0.32)
             if runtime.stopped:
                 return False
 
-        # 2. Yaw gently (~45 deg) inland and jog just past the wooden pier ramp tip.
-        #    Keep exact symmetric yaw angles (+inland -> -inland -> -ocean -> +ocean = 0 net yaw)
-        #    so the character hugs tightly around the pier and returns on the original heading.
-        yaw_steps = 2
-        yaw_step_dx = inland_sign * 130
-        for _ in range(yaw_steps):
-            if runtime.stopped:
-                return False
-            relative_camera(runtime.controller, yaw_step_dx, 0)
-            runtime.sleep(0.05)
-
+        # 1. Pure inland strafe until the pier's inland-most edge clears `player_x` by >= 85 px.
         stalled_inland = False
         prev_f = runtime.capture()
         inland_stall = 0
         t_start = task_time.monotonic()
-        inland_walk_s = 0.0
-        adapter._down(fwd_b)
+        adapter._down(inland_b)
         try:
             while not runtime.stopped:
-                runtime.sleep(0.15)
+                runtime.sleep(0.11)
                 elapsed = task_time.monotonic() - t_start
-                inland_walk_s = elapsed
                 cur_f = runtime.capture()
                 oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
                 p_st = analyze_pier_obstacle(pr_c)
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
-                if mot < 1.6:
+                clr = _inland_clearance(p_st)
+                if p_st.total_px < 4000 or (clr is not None and clr >= clear_margin_x and not p_st.blocking_center):
+                    break
+                if mot < 1.3:
                     inland_stall += 1
                 else:
                     inland_stall = 0
-                if inland_stall >= 4:
+                if inland_stall >= 6:
                     stalled_inland = True
                     break
-                if elapsed >= 0.45 and not p_st.blocking_center and p_st.ahead_px < 12000:
-                    break
-                if elapsed >= 1.05:
+                if elapsed >= 3.0:
                     break
         finally:
-            adapter._up(fwd_b)
+            adapter._up(inland_b)
 
         if runtime.stopped or stalled_inland:
             return False
 
-        # 3. Turn back parallel to the coast (exact inverse of step 2) and pass tightly along the pier.
-        for _ in range(yaw_steps):
-            if runtime.stopped:
-                return False
-            relative_camera(runtime.controller, -yaw_step_dx, 0)
-            runtime.sleep(0.05)
-
+        # 2. Walk straight forward past the pier (actively feathering inland strafe if the ramp
+        #    edge widens or angles inward) until the pier's trailing edge slides past player feet.
         stalled_pass = False
-        extra_inland_yaw = 0
+        holding_inland = False
         prev_f = runtime.capture()
         pass_stall = 0
         t_pass = task_time.monotonic()
         adapter._down(fwd_b)
         try:
             while not runtime.stopped:
-                runtime.sleep(0.15)
+                runtime.sleep(0.11)
                 elapsed = task_time.monotonic() - t_pass
                 cur_f = runtime.capture()
                 oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
                 p_st = analyze_pier_obstacle(pr_c)
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
-                if mot < 1.6:
+
+                # Pier cleared once it leaves frame OR its top/trailing edge drops past player's feet.
+                if p_st.total_px < 3500 or (
+                    p_st.pier_top_y is not None and p_st.pier_top_y >= player_feet_y + 25.0
+                ):
+                    break
+
+                clr = _inland_clearance(p_st)
+                pier_still_ahead = p_st.pier_top_y is None or p_st.pier_top_y < player_feet_y + 10.0
+                need_more_inland = pier_still_ahead and (
+                    p_st.blocking_center or (clr is not None and clr < hug_min_x)
+                )
+                if need_more_inland and not holding_inland:
+                    adapter._down(inland_b)
+                    holding_inland = True
+                elif holding_inland and (not need_more_inland) and (clr is None or clr >= clear_margin_x):
+                    adapter._up(inland_b)
+                    holding_inland = False
+
+                if mot < 1.3:
                     pass_stall += 1
                 else:
                     pass_stall = 0
-                if pass_stall >= 5:
+                if pass_stall >= 6:
                     stalled_pass = True
                     break
-                if p_st.blocking_center and extra_inland_yaw < 90:
-                    relative_camera(runtime.controller, inland_sign * 75, 0)
-                    extra_inland_yaw += 75
-                elif elapsed >= 0.65 and not p_st.blocking_center and p_st.ahead_px < 6000:
-                    break
-                if elapsed >= 1.65:
+                if elapsed >= 5.0:
                     break
         finally:
+            if holding_inland:
+                adapter._up(inland_b)
             adapter._up(fwd_b)
 
         if runtime.stopped or stalled_pass:
             return False
 
-        # 4. Walk diagonally back toward the shoreline FIRST, stopping immediately once the ocean
-        #    re-enters view, then square back parallel to the original coastline heading.
-        if extra_inland_yaw > 0:
-            relative_camera(runtime.controller, -inland_sign * extra_inland_yaw, 0)
-            runtime.sleep(0.05)
-
-        return_steps = 2
-        return_dx = -inland_sign * 120
-        for _ in range(return_steps):
-            if runtime.stopped:
-                return False
-            relative_camera(runtime.controller, return_dx, 0)
-            runtime.sleep(0.05)
-
-        max_return_s = max(0.75, min(1.40, inland_walk_s + 0.40))
-        t_ret = task_time.monotonic()
+        # 3. Strafe smoothly back seaward right behind the pier until back on the normal shoreline lane.
         reacquired = False
-        adapter._down(fwd_b)
+        prev_f = runtime.capture()
+        ret_stall = 0
+        t_ret = task_time.monotonic()
+        adapter._down(seaward_b)
         try:
             while not runtime.stopped:
-                runtime.sleep(0.14)
+                runtime.sleep(0.11)
                 elapsed = task_time.monotonic() - t_ret
                 cur_f = runtime.capture()
                 oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
@@ -656,26 +668,35 @@ class CoastalFishingAction(CustomAction):
                     ocean_mask=oc_c,
                 )
                 p_st = analyze_pier_obstacle(pr_c)
+                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                prev_f = cur_f
+
+                on_lane = (
+                    coast_c.steer_err_x is not None
+                    and (
+                        (ocean_side == "left" and coast_c.steer_err_x >= -65.0)
+                        or (ocean_side == "right" and coast_c.steer_err_x <= 65.0)
+                    )
+                )
                 if (
-                    (coast_c.ocean_ratio >= 0.12 or coast_c.front_ocean_ratio >= 0.15)
-                    and not p_st.blocking_center
-                ):
+                    (coast_c.ocean_ratio >= 0.14 and on_lane)
+                    or coast_c.front_ocean_ratio >= 0.30
+                ) and not p_st.blocking_center:
                     reacquired = True
                     break
-                if elapsed >= max_return_s:
+                if mot < 1.3:
+                    ret_stall += 1
+                else:
+                    ret_stall = 0
+                if ret_stall >= 6:
+                    break
+                if elapsed >= 3.2:
                     break
         finally:
-            adapter._up(fwd_b)
+            adapter._up(seaward_b)
 
         if runtime.stopped:
             return False
-
-        # Square camera cleanly back to the original parallel coastline heading.
-        for _ in range(return_steps):
-            if runtime.stopped:
-                return False
-            relative_camera(runtime.controller, -return_dx, 0)
-            runtime.sleep(0.05)
 
         final_f = runtime.capture()
         final_oc, _ = segment_coastal_scene(final_f, tracker=tracker)
