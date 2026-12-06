@@ -2531,6 +2531,94 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(yaws, [(-55, 0)])
 
+    def test_walk_guarded_side_aware_ocean_probe_ignores_opposite_sand_hallucination(self) -> None:
+        """Seaward shoal probe must ignore opposite-side shaded-sand false positives and stop on real seaward/ahead ocean."""
+        h, w = 100, 200
+        # Frame 0 (initial): empty; Frame 1: opposite-side (lower-left) false positive; Frame 2: real right-side ocean
+        false_left = np.zeros((h, w), dtype=np.uint8)
+        false_left[58:, :50] = 255  # 21% of left half, 0% of right half and 0% of front corridor
+        real_right = np.zeros((h, w), dtype=np.uint8)
+        real_right[:50, 130:] = 255  # 35% of right half
+
+        masks = iter([false_left, real_right])
+        captured = [0]
+
+        def _capture():
+            captured[0] += 1
+            return np.full((h, w, 3), captured[0] * 30, dtype=np.uint8)
+
+        runtime = SimpleNamespace(stopped=False, capture=_capture, sleep=lambda _s: True)
+        adapter = SimpleNamespace(
+            bindings={"forward": Binding("key", ord("W"))},
+            _down=lambda _b: None,
+            _up=lambda _b: None,
+        )
+
+        with (
+            patch.object(
+                cf_mod,
+                "segment_coastal_scene",
+                side_effect=lambda _f, tracker=None: (next(masks), np.zeros((h, w), dtype=np.uint8)),
+            ),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+        ):
+            res = cf_mod.CoastalFishingAction._walk_guarded(
+                runtime,
+                adapter,
+                ("forward",),
+                1.0,
+                ocean_side="right",
+                stop_on_ocean=True,
+                step_s=0.12,
+            )
+
+        self.assertEqual(res, "ocean")
+        # 1 initial capture + 2 step captures (skipped false_left on step 1, stopped on real_right on step 2)
+        self.assertEqual(captured[0], 3)
+
+    def test_walk_guarded_stop_on_front_ocean_halts_at_outer_waterline(self) -> None:
+        """Wide-shoal seaward steps stop early once deep water enters the front-center corridor."""
+        h, w = 100, 200
+        far_side_only = np.zeros((h, w), dtype=np.uint8)
+        far_side_only[65:, 155:] = 255  # Only bottom-right corner visible; front corridor empty
+        front_rim = np.zeros((h, w), dtype=np.uint8)
+        front_rim[:45, 50:150] = 255  # Deep ocean reached ahead in front corridor
+
+        masks = iter([far_side_only, front_rim])
+        captured = [0]
+
+        def _capture():
+            captured[0] += 1
+            return np.full((h, w, 3), captured[0] * 25, dtype=np.uint8)
+
+        runtime = SimpleNamespace(stopped=False, capture=_capture, sleep=lambda _s: True)
+        adapter = SimpleNamespace(
+            bindings={"forward": Binding("key", ord("W"))},
+            _down=lambda _b: None,
+            _up=lambda _b: None,
+        )
+
+        with (
+            patch.object(
+                cf_mod,
+                "segment_coastal_scene",
+                side_effect=lambda _f, tracker=None: (next(masks), np.zeros((h, w), dtype=np.uint8)),
+            ),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+        ):
+            res = cf_mod.CoastalFishingAction._walk_guarded(
+                runtime,
+                adapter,
+                ("forward",),
+                1.35,
+                ocean_side="right",
+                stop_on_front_ocean=True,
+                step_s=0.12,
+            )
+
+        self.assertEqual(res, "ocean")
+        self.assertEqual(captured[0], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
