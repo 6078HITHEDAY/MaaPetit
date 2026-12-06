@@ -2619,7 +2619,10 @@ def aim_and_cast_reticle(
     hit_cast = False
     abort_triggered = False
     last_ret: CastReticle | None = None
-    first_live_snap = fish_detector is not None
+    # Holding LMB pans/zooms the aiming camera in both coastal and Bazaar modes, so
+    # `initial_target` is in pre-aim coordinates until re-anchored on the locked aiming camera.
+    first_live_snap = True
+    live_fish_synced = False
     last_frame = runtime.capture()
 
     def _detect_reticle(img: np.ndarray, hint: tuple[int, int] | None = None) -> CastReticle | None:
@@ -2727,14 +2730,15 @@ def aim_and_cast_reticle(
                 hit_allowed = False
 
             if ret.state == "hit" and hit_allowed:
-                # When high-precision AI fish center is known and the reticle only caught the
-                # outer rim of the solid lock (44-110 px away), apply ONE bounded center-nudge
-                # with immediate rollback if it ever slips off the solid ring. This lands the
-                # bobber close to the fish's mouth/body (faster bite, fewer swimming-away misses)
-                # without risking a confirmed solid lock.
+                # When a live AI fish center has been observed on THIS locked aiming camera AND
+                # mouse gain is calibrated for this PC, if the reticle only caught the outer rim
+                # of the solid lock (48-110 px away), apply ONE bounded center-nudge with instant
+                # rollback if it ever slips off the solid ring. Never nudge toward stale pre-aim
+                # coordinates before the aiming camera has re-anchored (`live_fish_synced`).
                 if (
                     center_nudges_done == 0
-                    and not first_live_snap
+                    and live_fish_synced
+                    and gain_calibrated
                     and target_source in ("ai_fish", "ai_gold")
                     and target_x is not None
                     and target_y is not None
@@ -2743,11 +2747,11 @@ def aim_and_cast_reticle(
                     edge_dx = target_x - ret.cx
                     edge_dy = target_y - ret.cy
                     edge_dist = math.hypot(edge_dx, edge_dy)
-                    if 44.0 < edge_dist <= 110.0:
+                    if 48.0 < edge_dist <= 110.0:
                         center_nudges_done += 1
-                        step_frac = min(70.0, edge_dist * 0.75) / edge_dist
-                        cdx = int(max(-280, min(280, round(edge_dx * step_frac * gain_x))))
-                        cdy = int(max(-210, min(210, round(edge_dy * step_frac * gain_y))))
+                        step_frac = min(55.0, edge_dist * 0.60) / edge_dist
+                        cdx = int(max(-240, min(240, round(edge_dx * step_frac * gain_x))))
+                        cdy = int(max(-180, min(180, round(edge_dy * step_frac * gain_y))))
                         if abs(cdx) >= 16 or abs(cdy) >= 16:
                             prev_ret = ret
                             prev_move = (cdx, cdy)
@@ -2904,8 +2908,8 @@ def aim_and_cast_reticle(
                 fishes = select_fish_shadows(all_fishes, quality_policy)
                 if fishes:
                     if first_live_snap:
-                        # Holding LMB zooms and pans the aiming camera (~1.7x in Bazaar canal),
-                        # so re-anchor onto the closest live fish to the reticle on the first aim frame.
+                        # Holding LMB pans/zooms the aiming camera, so re-anchor onto the closest
+                        # live fish to the reticle on the first locked-camera detection.
                         first_live_snap = False
                         picked = min(
                             fishes,
@@ -2914,6 +2918,7 @@ def aim_and_cast_reticle(
                         target_x, target_y = picked.cx, picked.cy
                         target_is_gold = picked.is_gold
                         target_source = picked.source
+                        live_fish_synced = True
                         fish_vx, fish_vy = 0.0, 0.0
                         vel_samples = 0
                         last_fish_at = now_t
@@ -2922,6 +2927,7 @@ def aim_and_cast_reticle(
                             target_x, target_y = fishes[0].cx, fishes[0].cy
                             target_is_gold = True
                             target_source = fishes[0].source
+                            live_fish_synced = True
                             fish_vx, fish_vy = 0.0, 0.0
                             vel_samples = 0
                             last_fish_at = now_t
@@ -2943,11 +2949,13 @@ def aim_and_cast_reticle(
                                 target_x, target_y = nearest.cx, nearest.cy
                                 target_is_gold = target_is_gold or nearest.is_gold
                                 target_source = nearest.source
+                                live_fish_synced = True
                                 last_fish_at = now_t
                             elif ret.state == "red" or not strict:
                                 target_x, target_y = fishes[0].cx, fishes[0].cy
                                 target_is_gold = fishes[0].is_gold
                                 target_source = fishes[0].source
+                                live_fish_synced = True
                                 fish_vx, fish_vy = 0.0, 0.0
                                 vel_samples = 0
                                 last_fish_at = now_t
@@ -2955,6 +2963,7 @@ def aim_and_cast_reticle(
                         target_x, target_y = fishes[0].cx, fishes[0].cy
                         target_is_gold = fishes[0].is_gold
                         target_source = fishes[0].source
+                        live_fish_synced = True
                         fish_vx, fish_vy = 0.0, 0.0
                         vel_samples = 0
                         last_fish_at = now_t
@@ -3073,15 +3082,17 @@ def aim_and_cast_reticle(
                 else:
                     if ret.state == "red":
                         scale_boost = 1.05
-                        max_dx, max_dy = 680, 260
+                        max_dx, max_dy = 620, 250
                     elif gain_calibrated:
-                        # Gain is calibrated for this PC -> jump directly onto the AI fish center
-                        # in 1-2 moves instead of creeping in small 85px steps.
-                        scale_boost = 0.96
-                        max_dx, max_dy = 680, 260
-                    else:
+                        # Gain is calibrated for this PC -> jump directly toward the live fish
+                        # center in 1-2 moves instead of creeping in tiny steps.
                         scale_boost = 0.92
-                        max_dx, max_dy = 520, 240
+                        max_dx, max_dy = 620, 250
+                    else:
+                        # First uncalibrated step stays conservative so high-sensitivity PCs
+                        # never overshoot past the fish before measuring true mouse gain.
+                        scale_boost = 0.85
+                        max_dx, max_dy = 320, 210
                     dx = int(max(-max_dx, min(max_dx, round(ex * gain_x * scale_boost))))
                     # Note: relative_camera caps |dy| <= 300; stay safely within +-260.
                     dy = int(max(-max_dy, min(max_dy, round(ey * gain_y * scale_boost))))
