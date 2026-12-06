@@ -18,7 +18,12 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
 )
 from food_vision import (
+    FOOD_SLOT_ROI,
+    FOOD_Z_ROI,
     FoodStatus,
+    FoodVision,
+    LOW_STAMINA_STRIP_ROI,
+    LOW_STAMINA_TOAST_CC_THRESHOLD,
     OVEREAT_BUBBLE_ROI,
     OVEREAT_CHOICE_ROI,
     VK_ESCAPE,
@@ -178,6 +183,61 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
             DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
         )
         self.assertEqual(matched, "继续食用")
+
+    def test_dual_track_low_stamina_toast_triggers_eat_when_hunger_nonzero(self) -> None:
+        fv = FoodVision()
+        self.assertTrue(fv.ready)
+        self.assertTrue(fv.toast_ready)
+        self.assertIsNotNone(fv._z_tpl)
+        self.assertIsNotNone(fv._empty_gray)
+        self.assertIsNotNone(fv._no_stamina_gray)
+
+        def _make_frame(*, with_toast: bool, configured_food: bool, pill_dark_bgr=(66, 72, 79)):
+            frame = np.full((720, 1280, 3), (210, 222, 220), dtype=np.uint8)
+            # Place either empty placeholder or a colorful dish inside FOOD_SLOT_ROI first,
+            # then overlay the bottom-edge [Z] keycap inside FOOD_Z_ROI (matching real HUD layering).
+            fx, fy, fw, fh = FOOD_SLOT_ROI
+            if configured_food:
+                frame[fy : fy + fh, fx : fx + fw] = (40, 180, 210)
+            else:
+                eh, ew = fv._empty_gray.shape[:2]
+                empty_bgr = np.repeat(fv._empty_gray[:, :, None], 3, axis=2)
+                frame[fy + 4 : fy + 4 + eh, fx + 4 : fx + 4 + ew] = empty_bgr
+            zx, zy, _, _ = FOOD_Z_ROI
+            zh, zw = fv._z_tpl.shape[:2]
+            frame[zy + 4 : zy + 4 + zh, zx + 4 : zx + 4 + zw] = fv._z_tpl
+            if with_toast:
+                # Paint the top-center dark toast pill and paste the "没有力气" glyphs.
+                frame[162:208, 410:872] = pill_dark_bgr
+                th, tw = fv._no_stamina_gray.shape[:2]
+                toast_bgr = np.repeat(fv._no_stamina_gray[:, :, None], 3, axis=2)
+                frame[173 : 173 + th, 432 : 432 + tw] = toast_bgr
+            return frame
+
+        # Non-zero hunger + low-stamina toast + configured food -> triggers Track 2!
+        st_pos = fv.inspect(_make_frame(with_toast=True, configured_food=True))
+        self.assertTrue(st_pos.hud_visible)
+        self.assertFalse(st_pos.hunger_zero)
+        self.assertTrue(st_pos.low_stamina_toast)
+        self.assertTrue(st_pos.food_configured)
+        self.assertTrue(st_pos.should_eat)
+        self.assertGreaterEqual(st_pos.toast_score, LOW_STAMINA_TOAST_CC_THRESHOLD)
+
+        # Non-zero hunger + low-stamina toast + EMPTY food slot -> must NOT press Z!
+        st_empty = fv.inspect(_make_frame(with_toast=True, configured_food=False))
+        self.assertTrue(st_empty.hud_visible)
+        self.assertTrue(st_empty.low_stamina_toast)
+        self.assertFalse(st_empty.food_configured)
+        self.assertFalse(st_empty.should_eat)
+
+        # Dark toast pill WITHOUT "没有力气" text (e.g. another toast) -> rejected!
+        other_toast = _make_frame(with_toast=False, configured_food=True)
+        other_toast[162:208, 410:872] = (66, 72, 79)
+        sx, sy, sw, sh = LOW_STAMINA_STRIP_ROI
+        self.assertEqual(other_toast[sy : sy + sh, sx : sx + sw].shape[:2], (sh, sw))
+        st_other = fv.inspect(other_toast)
+        self.assertFalse(st_other.low_stamina_toast)
+        self.assertFalse(st_other.should_eat)
 
     def test_perform_safe_eat_waits_for_slow_animation_without_double_z(self) -> None:
         # Hunger stays 0 for 3 polls while chewing (~1.5-2.0s), then updates to >0 on poll 4.

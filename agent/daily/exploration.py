@@ -638,7 +638,7 @@ class Exploration(Runtime):
     PICKUP_COOLDOWN = 0.24
     FISHING_INTERVAL = 0.10
     FISHING_COOLDOWN = 0.80
-    AUTO_EAT_INTERVAL = 0.80
+    AUTO_EAT_INTERVAL = 0.60
     AUTO_EAT_COOLDOWN = 4.20
     AUTO_EAT_GUARD = 2.40
     AUTO_JUMP_INTERVAL = 0.10
@@ -1534,9 +1534,14 @@ class Exploration(Runtime):
                                         eat_cooldown_until = last_eat_at + cooldown
                                         schedule.cooldowns["auto_eat"] = cooldown
                                         eat_blocks_stamina_tools = True
-                                        if eats == 1 or eats % 10 == 0:
+                                        if eats == 1 or eats % 10 == 0 or food_st.low_stamina_toast:
+                                            trigger_reason = (
+                                                "检测到力气不足提示"
+                                                if food_st.low_stamina_toast and not food_st.hunger_zero
+                                                else "饥饿值为 0"
+                                            )
                                             self.log(
-                                                f"自动吃食物已触发 {eats} 次（饥饿值为 0，已按 Z）。",
+                                                f"自动吃食物已触发 {eats} 次（{trigger_reason}，已按 Z）。",
                                                 detail=True,
                                             )
                                 elif eat_stall_streak < 2:
