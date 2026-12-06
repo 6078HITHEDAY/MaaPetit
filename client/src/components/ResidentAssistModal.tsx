@@ -65,20 +65,20 @@ const CATEGORIES: readonly CategoryMeta[] = [
   {
     id: 'explore',
     icon: Compass,
-    badgeTone: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
-    countTone: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
+    badgeTone: 'bg-sky-500/16 text-sky-700 dark:text-sky-300',
+    countTone: 'bg-sky-500/16 text-sky-700 dark:text-sky-300',
   },
   {
     id: 'activity',
     icon: Fish,
-    badgeTone: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
-    countTone: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+    badgeTone: 'bg-emerald-500/16 text-emerald-700 dark:text-emerald-300',
+    countTone: 'bg-emerald-500/16 text-emerald-700 dark:text-emerald-300',
   },
   {
     id: 'claim',
     icon: Gift,
-    badgeTone: 'bg-amber-500/12 text-amber-600 dark:text-amber-400',
-    countTone: 'bg-amber-500/12 text-amber-600 dark:text-amber-400',
+    badgeTone: 'bg-amber-500/16 text-amber-700 dark:text-amber-300',
+    countTone: 'bg-amber-500/16 text-amber-700 dark:text-amber-300',
   },
 ];
 
@@ -207,19 +207,19 @@ export function ResidentAssistModal({
                 <h2 className="text-[15px] font-semibold tracking-tight text-text-primary">
                   {t('residentAssist.modalTitle')}
                 </h2>
-                <span className="rounded bg-bg-tertiary px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary">
+                <span className="rounded border border-border/70 bg-bg-tertiary px-1.5 py-0.5 font-mono text-xs font-medium leading-none text-text-primary/90">
                   {hotkeyLabel}
                 </span>
                 <span
                   className={clsx(
-                    'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium leading-none',
+                    'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold leading-none',
                     assistEnabled
                       ? assistStatus === 'running'
-                        ? 'bg-accent/15 text-accent'
+                        ? 'bg-accent/18 text-accent'
                         : assistStatus === 'error'
-                          ? 'bg-warning/15 text-warning'
+                          ? 'bg-warning/18 text-warning'
                           : 'bg-bg-tertiary text-text-secondary'
-                      : 'bg-bg-tertiary text-text-muted',
+                      : 'bg-bg-tertiary text-text-secondary',
                   )}
                 >
                   <span
@@ -230,14 +230,14 @@ export function ResidentAssistModal({
                           ? 'bg-accent animate-pulse'
                           : assistStatus === 'error'
                             ? 'bg-warning'
-                            : 'bg-text-muted'
-                        : 'bg-text-muted/60',
+                            : 'bg-text-secondary'
+                        : 'bg-text-secondary/70',
                     )}
                   />
                   {getExplorationStatusLabel(assistStatus)}
                 </span>
               </div>
-              <p className="mt-1 text-xs text-text-muted">
+              <p className="mt-1 text-xs text-text-secondary">
                 {t('residentAssist.modalSubtitle', {
                   selected: selectedCount,
                   total: totalCount,
@@ -249,12 +249,12 @@ export function ResidentAssistModal({
           <div className="flex items-center gap-2.5">
             <label
               className={clsx(
-                'relative flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors',
+                'relative flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors',
                 assistEnabled
                   ? assistStatus === 'error'
                     ? 'border-warning/45 bg-warning/12 text-warning'
-                    : 'border-accent/40 bg-accent/10 text-accent'
-                  : 'border-border/70 bg-bg-secondary text-text-primary hover:border-accent/35 hover:bg-bg-hover',
+                    : 'border-accent/40 bg-accent/12 text-accent'
+                  : 'border-border/80 bg-bg-secondary text-text-primary hover:border-accent/35 hover:bg-bg-hover',
                 selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
               )}
               title={t('residentAssist.masterTooltip')}
@@ -273,7 +273,7 @@ export function ResidentAssistModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl p-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary"
+              className="rounded-xl p-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary"
               aria-label={t('residentAssist.closeConfig')}
             >
               <X className="h-5 w-5" />
@@ -298,7 +298,7 @@ export function ResidentAssistModal({
             return (
               <section
                 key={category.id}
-                className="rounded-xl border border-border/60 bg-bg-primary/35 p-3.5 space-y-2.5"
+                className="rounded-xl border border-border/70 bg-bg-primary/45 p-3.5 space-y-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -315,20 +315,20 @@ export function ResidentAssistModal({
                     </h3>
                     <span
                       className={clsx(
-                        'rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none',
-                        groupSelected > 0 ? category.countTone : 'bg-bg-tertiary text-text-muted',
+                        'rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums leading-none',
+                        groupSelected > 0 ? category.countTone : 'bg-bg-tertiary text-text-secondary',
                       )}
                     >
                       {groupSelected}/{items.length}
                     </span>
-                    <span className="hidden truncate text-xs text-text-muted sm:inline">
+                    <span className="hidden truncate text-xs text-text-secondary sm:inline">
                       · {t(`residentAssist.groups.${category.id}.desc`)}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleToggleCategory(category.id, !allOn)}
-                    className="rounded-lg border border-border/70 bg-bg-secondary/80 px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-accent/45 hover:text-accent"
+                    className="rounded-lg border border-border/80 bg-bg-secondary/90 px-2.5 py-1 text-xs font-medium text-text-primary/90 transition-colors hover:border-accent/45 hover:text-accent"
                   >
                     {allOn
                       ? t('residentAssist.disableGroup')
@@ -352,7 +352,7 @@ export function ResidentAssistModal({
                             ? isLive && assistStatus === 'error'
                               ? 'border-warning/45 bg-warning/10'
                               : 'border-accent/40 bg-accent/8'
-                            : 'border-border/65 bg-bg-secondary/65 hover:border-border hover:bg-bg-hover/55',
+                            : 'border-border/70 bg-bg-secondary/80 hover:border-border-strong hover:bg-bg-hover/65',
                         )}
                       >
                         <div className="flex min-w-0 items-start gap-2.5">
@@ -361,9 +361,9 @@ export function ResidentAssistModal({
                               'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
                               checked
                                 ? isLive && assistStatus === 'error'
-                                  ? 'bg-warning/15 text-warning'
+                                  ? 'bg-warning/18 text-warning'
                                   : category.badgeTone
-                                : 'bg-bg-tertiary text-text-muted',
+                                : 'bg-bg-tertiary text-text-secondary',
                             )}
                           >
                             <Icon className="h-4 w-4" />
@@ -377,7 +377,7 @@ export function ResidentAssistModal({
                                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
                               )}
                             </div>
-                            <p className="mt-1 text-[11.5px] leading-relaxed text-text-muted">
+                            <p className="mt-1 text-xs leading-relaxed text-text-secondary">
                               {itemHint}
                             </p>
                           </div>
@@ -409,7 +409,7 @@ export function ResidentAssistModal({
             <button
               type="button"
               onClick={handleResetDefaults}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border/75 bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-text-primary"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border/80 bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-primary/90 transition-colors hover:border-accent/45 hover:text-accent"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {t('residentAssist.resetDefaults')}
@@ -418,19 +418,19 @@ export function ResidentAssistModal({
               type="button"
               onClick={handleDisableAll}
               disabled={selectedCount === 0}
-              className="rounded-xl border border-border/75 bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-warning/40 hover:text-warning disabled:opacity-45"
+              className="rounded-xl border border-border/80 bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-primary/90 transition-colors hover:border-warning/45 hover:text-warning disabled:opacity-45"
             >
               {t('residentAssist.disableAll')}
             </button>
           </div>
           <div className="flex items-center gap-3">
-            <span className="hidden text-xs text-text-muted md:inline">
+            <span className="hidden text-xs text-text-secondary md:inline">
               {t('residentAssist.expandedSaveHint')}
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl bg-accent px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              className="rounded-xl bg-accent px-4 py-1.5 text-xs font-semibold text-on-accent transition-colors hover:bg-accent-hover"
             >
               {t('residentAssist.done')}
             </button>

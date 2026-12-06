@@ -228,10 +228,10 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       {/* 顶部双状态条：日切倒计时 + 格连菜市 */}
       <div className="grid grid-cols-2 gap-2">
         <div
-          className="flex flex-col justify-between gap-1 rounded-xl border border-border/60 bg-bg-primary/60 px-2.5 py-2"
+          className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2"
           title={t('quickAssist.resetTooltip', { dayKey, countdown: resetCountdown })}
         >
-          <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] text-text-muted">
+          <span className="inline-flex items-center gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
             <Clock className="h-3.5 w-3.5 shrink-0 text-accent" />
             <span className="truncate">{t('quickAssist.resetTileLabel')}</span>
           </span>
@@ -243,20 +243,20 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         <button
           type="button"
           onClick={() => openCropWorkbench('market')}
-          className="flex flex-col justify-between gap-1 rounded-xl border border-border/60 bg-bg-primary/60 px-2.5 py-2 text-left transition-colors hover:border-accent/45 hover:bg-accent/8 group"
+          className="flex flex-col justify-between gap-1 rounded-xl border border-border/70 bg-bg-primary/70 px-2.5 py-2 text-left transition-colors hover:border-accent/45 hover:bg-accent/10 group"
           title={`${t('quickAssist.marketNextCountdown', {
             next: market.nextLabel,
             countdown: market.countdown,
           })} · ${t('quickAssist.cropMarketOpenTooltip')}`}
         >
           <span className="flex w-full items-center justify-between gap-1 min-w-0">
-            <span className="inline-flex items-center gap-1 min-w-0 text-[11px]">
-              <Store className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-sky-400" />
-              <span className="truncate font-medium text-text-secondary group-hover:text-accent transition-colors">
+            <span className="inline-flex items-center gap-1 min-w-0 text-xs">
+              <Store className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-300" />
+              <span className="truncate font-medium text-text-primary/90 group-hover:text-accent transition-colors">
                 {t('quickAssist.marketTitle')}
               </span>
             </span>
-            <span className="shrink-0 rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium leading-none text-sky-600 dark:text-sky-400">
+            <span className="shrink-0 rounded bg-sky-500/18 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-sky-700 dark:text-sky-300">
               {market.label}
             </span>
           </span>
@@ -264,9 +264,9 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             <span className="truncate text-[13px] font-semibold text-text-primary tabular-nums">
               {market.countdown}
             </span>
-            <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] text-text-muted tabular-nums group-hover:text-accent transition-colors">
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-text-secondary tabular-nums group-hover:text-accent transition-colors">
               <span>{marketNextClock}</span>
-              <ChevronRight className="h-3 w-3" />
+              <ChevronRight className="h-3.5 w-3.5" />
             </span>
           </span>
         </button>
@@ -280,16 +280,16 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             setFlowerJumpTarget(null);
             setFlowerOpen(true);
           }}
-          className="flex flex-col items-center gap-1.5 rounded-xl border border-border/60 bg-bg-primary/60 px-2 py-2.5 text-center transition-colors hover:border-accent/45 hover:bg-accent/8 group"
+          className="flex flex-col items-center gap-1.5 rounded-xl border border-border/70 bg-bg-primary/70 px-2 py-2.5 text-center transition-colors hover:border-accent/45 hover:bg-accent/10 group"
           title={t('quickAssist.flowerWorkbenchTooltip')}
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-pink-500/12 text-pink-500 dark:text-pink-400 transition-transform group-hover:scale-105">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-pink-500/16 text-pink-600 dark:text-pink-300 transition-transform group-hover:scale-105">
             <Flower2 className="h-4 w-4" />
           </span>
-          <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-text-primary group-hover:text-accent transition-colors">
+          <span className="max-w-full truncate text-[12.5px] font-semibold leading-tight text-text-primary group-hover:text-accent transition-colors">
             {t('quickAssist.flowerTileTitle')}
           </span>
-          <span className="max-w-full truncate text-[10.5px] leading-tight text-text-muted">
+          <span className="max-w-full truncate text-[11.5px] leading-tight text-text-secondary">
             {t('quickAssist.flowerTileSub')}
           </span>
         </button>
@@ -297,16 +297,16 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         <button
           type="button"
           onClick={() => openCropWorkbench('radiant')}
-          className="flex flex-col items-center gap-1.5 rounded-xl border border-border/60 bg-bg-primary/60 px-2 py-2.5 text-center transition-colors hover:border-accent/45 hover:bg-accent/8 group"
+          className="flex flex-col items-center gap-1.5 rounded-xl border border-border/70 bg-bg-primary/70 px-2 py-2.5 text-center transition-colors hover:border-accent/45 hover:bg-accent/10 group"
           title={t('quickAssist.cropWorkbenchTooltip')}
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 transition-transform group-hover:scale-105">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/16 text-emerald-700 dark:text-emerald-300 transition-transform group-hover:scale-105">
             <Sprout className="h-4 w-4" />
           </span>
-          <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-text-primary group-hover:text-accent transition-colors">
+          <span className="max-w-full truncate text-[12.5px] font-semibold leading-tight text-text-primary group-hover:text-accent transition-colors">
             {t('quickAssist.cropTileTitle')}
           </span>
-          <span className="max-w-full truncate text-[10.5px] leading-tight text-text-muted">
+          <span className="max-w-full truncate text-[11.5px] leading-tight text-text-secondary">
             {t('quickAssist.cropTileSub')}
           </span>
         </button>
@@ -314,16 +314,16 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         <button
           type="button"
           onClick={() => setCookingOpen(true)}
-          className="flex flex-col items-center gap-1.5 rounded-xl border border-border/60 bg-bg-primary/60 px-2 py-2.5 text-center transition-colors hover:border-accent/45 hover:bg-accent/8 group"
+          className="flex flex-col items-center gap-1.5 rounded-xl border border-border/70 bg-bg-primary/70 px-2 py-2.5 text-center transition-colors hover:border-accent/45 hover:bg-accent/10 group"
           title={t('quickAssist.cookingWorkbenchTooltip')}
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 transition-transform group-hover:scale-105">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/16 text-amber-700 dark:text-amber-300 transition-transform group-hover:scale-105">
             <ChefHat className="h-4 w-4" />
           </span>
-          <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-text-primary group-hover:text-accent transition-colors">
+          <span className="max-w-full truncate text-[12.5px] font-semibold leading-tight text-text-primary group-hover:text-accent transition-colors">
             {t('quickAssist.cookingTileTitle')}
           </span>
-          <span className="max-w-full truncate text-[10.5px] leading-tight text-text-muted">
+          <span className="max-w-full truncate text-[11.5px] leading-tight text-text-secondary">
             {t('quickAssist.cookingTileSub')}
           </span>
         </button>
@@ -338,7 +338,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
               ? assistStatus === 'error'
                 ? 'border-warning/50 bg-warning/10'
                 : 'border-accent/40 bg-accent/8'
-              : 'border-border/70 bg-bg-primary/60',
+              : 'border-border/70 bg-bg-primary/70',
           )}
         >
           {/* 统一总开关行 */}
@@ -352,8 +352,8 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
                   assistEnabled
                     ? assistStatus === 'error'
-                      ? 'bg-warning/15 text-warning'
-                      : 'bg-accent/15 text-accent'
+                      ? 'bg-warning/18 text-warning'
+                      : 'bg-accent/18 text-accent'
                     : 'bg-bg-tertiary text-text-secondary',
                 )}
               >
@@ -364,18 +364,18 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   <span className="text-[13px] font-semibold text-text-primary">
                     {t('residentAssist.title')}
                   </span>
-                  <span className="rounded bg-bg-tertiary px-1.5 py-0.5 font-mono text-[10.5px] leading-none text-text-secondary">
+                  <span className="rounded border border-border/70 bg-bg-tertiary px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none text-text-primary/90">
                     {dialogueHotkey}
                   </span>
                   {assistEnabled && (
                     <span
                       className={clsx(
-                        'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-none',
+                        'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none',
                         assistStatus === 'running'
-                          ? 'bg-accent/15 text-accent'
+                          ? 'bg-accent/18 text-accent'
                           : assistStatus === 'error'
-                            ? 'bg-warning/15 text-warning'
-                            : 'bg-bg-secondary text-text-muted',
+                            ? 'bg-warning/18 text-warning'
+                            : 'bg-bg-secondary text-text-secondary',
                       )}
                     >
                       <span
@@ -385,14 +385,14 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                             ? 'bg-accent animate-pulse'
                             : assistStatus === 'error'
                               ? 'bg-warning'
-                              : 'bg-text-muted',
+                              : 'bg-text-secondary',
                         )}
                       />
                       {getExplorationStatusLabel(assistStatus)}
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 truncate text-[11.5px] text-text-muted">
+                <p className="mt-0.5 truncate text-xs text-text-secondary">
                   {assistError ||
                     (selectedCount > 0
                       ? t('residentAssist.selectedCountShort', {
@@ -417,7 +417,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           <button
             type="button"
             onClick={() => setAssistModalOpen(true)}
-            className="block w-full border-t border-border/55 text-left transition-colors hover:bg-bg-hover/40 group"
+            className="block w-full border-t border-border/60 text-left transition-colors hover:bg-bg-hover/45 group"
             aria-haspopup="dialog"
             aria-expanded={assistModalOpen}
           >
@@ -427,27 +427,27 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   <span
                     key={item.key}
                     className={clsx(
-                      'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium',
+                      'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium',
                       assistEnabled
-                        ? 'bg-accent/15 text-accent'
-                        : 'bg-bg-tertiary/90 text-text-secondary',
+                        ? 'border-accent/30 bg-accent/16 text-accent'
+                        : 'border-border/65 bg-bg-tertiary text-text-primary/90',
                     )}
                   >
                     {t(`residentAssist.features.${item.key}.shortLabel`)}
                   </span>
                 ))
               ) : (
-                <span className="text-xs text-text-muted">
+                <span className="text-xs text-text-secondary">
                   {t('residentAssist.clickToConfigure')}
                 </span>
               )}
             </div>
-            <div className="flex items-center justify-between border-t border-border/40 bg-bg-secondary/35 px-3 py-1.5 text-[11.5px] font-medium text-text-secondary transition-colors group-hover:text-accent">
+            <div className="flex items-center justify-between border-t border-border/50 bg-bg-secondary/45 px-3 py-1.5 text-xs font-medium text-text-primary/90 transition-colors group-hover:text-accent">
               <span className="inline-flex items-center gap-1.5">
-                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <SlidersHorizontal className="h-3.5 w-3.5 text-text-secondary group-hover:text-accent transition-colors" />
                 <span>{t('residentAssist.manageSwitches')}</span>
               </span>
-              <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-text-muted group-hover:text-accent">
+              <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-text-secondary group-hover:text-accent transition-colors">
                 <span>
                   {selectedCount}/{totalCount}
                 </span>
