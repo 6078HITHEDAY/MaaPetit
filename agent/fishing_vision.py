@@ -576,9 +576,15 @@ class FishingVision:
         roi = frame[ry : ry + rh, rx : rx + rw]
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
-        mask_high = cv2.inRange(hsv, np.array([150, 60, 100], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
-        mask_low = cv2.inRange(hsv, np.array([0, 190, 150], dtype=np.uint8), np.array([8, 255, 255], dtype=np.uint8))
-        red_mask = cv2.bitwise_or(mask_high, mask_low)
+        # Game danger fishing line is vivid bright red RGBA(1.0, 0.175, 0.175).
+        # - High hue [165, 179]: cool/water-blended red; excludes purple Bazaar tiles (H<=162)
+        #   and dull wet shoreline sand borders (S<=95, V<=135).
+        # - Pure red [0, 2]: matches linear/sRGB and gamma-blended bright red over foam/sunset.
+        # - Warm red [3, 6]: high saturation excludes salmon sand, sunset wood, and non-danger orange.
+        mask_high = cv2.inRange(hsv, np.array([165, 110, 145], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
+        mask_pure = cv2.inRange(hsv, np.array([0, 130, 165], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
+        mask_warm = cv2.inRange(hsv, np.array([3, 185, 155], dtype=np.uint8), np.array([6, 255, 255], dtype=np.uint8))
+        red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high, mask_pure), mask_warm)
 
         if int(cv2.countNonZero(red_mask)) < 60:
             return None
@@ -615,6 +621,7 @@ class FishingVision:
         sample_count = 40
         thicknesses: list[int] = []
         hit_samples = 0
+        flank_red_hits = 0
         for i in range(sample_count):
             t = (i + 0.5) / sample_count
             cx = x1 + (x2 - x1) * t
@@ -648,12 +655,20 @@ class FishingVision:
                 else:
                     break
             thicknesses.append(width)
+            # Isolated thin fishing line has non-red water on both perpendicular flanks;
+            # solid red outfits/banners/roofs fill the ±7..12px flanking bands.
+            for d in (-12, -9, -7, 7, 9, 12):
+                px = int(round(cx + nx * d))
+                py = int(round(cy + ny * d))
+                if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
+                    flank_red_hits += 1
 
         if hit_samples < 26 or not thicknesses:
             return None
         median_thickness = float(np.median(thicknesses))
-        max_thickness = 5.5 if best_len < 130.0 else 6.5
-        if median_thickness > max_thickness:
+        if median_thickness > 6.5:
+            return None
+        if (flank_red_hits / max(1, hit_samples * 6)) > 0.18:
             return None
 
         ys, xs = np.nonzero(red_mask)

@@ -2150,6 +2150,40 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(len([ts for ts, kind in adapter.events if kind == "down"]), 1)
         self.assertNotIn(0, adapter.buttons)
 
+    def test_detect_red_line_rejects_wet_shore_purple_bridge_and_red_outfit(self) -> None:
+        """True vivid red lines pass while dull wet sand, purple bridge edges, orange lines, and solid red outfits fail."""
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+
+        # 1. Real game danger red (direct sRGB & gamma-encoded pure red) over water must pass.
+        for bgr in ((45, 45, 255), (115, 115, 255)):
+            canvas = np.full((720, 1280, 3), (150, 125, 50), dtype=np.uint8)
+            cv_mod.cv2.line(canvas, (480, 380), (650, 270), bgr, thickness=3, lineType=cv_mod.cv2.LINE_AA)
+            self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(canvas))
+
+        # 2. Dull wet mauve-brown beach shoreline edge (H~168, S~68, V~115) must be rejected.
+        wet_shore = np.full((720, 1280, 3), (150, 125, 50), dtype=np.uint8)
+        shore_bgr = tuple(int(x) for x in cv_mod.cv2.cvtColor(np.uint8([[[168, 68, 115]]]), cv_mod.cv2.COLOR_HSV2BGR)[0, 0])
+        cv_mod.cv2.line(wet_shore, (350, 440), (580, 420), shore_bgr, thickness=3)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(wet_shore))
+
+        # 3. Starry Bazaar purple-lavender bridge edge (H~155, S~78, V~160) must be rejected.
+        bazaar = np.full((720, 1280, 3), (160, 130, 60), dtype=np.uint8)
+        purple_bgr = tuple(int(x) for x in cv_mod.cv2.cvtColor(np.uint8([[[155, 78, 160]]]), cv_mod.cv2.COLOR_HSV2BGR)[0, 0])
+        cv_mod.cv2.line(bazaar, (400, 440), (620, 445), purple_bgr, thickness=3)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(bazaar))
+
+        # 4. Non-danger orange warning line (RGB 255,132,42 -> BGR 42,132,255) must be rejected.
+        orange = np.full((720, 1280, 3), (150, 125, 50), dtype=np.uint8)
+        cv_mod.cv2.line(orange, (480, 380), (680, 260), (42, 132, 255), thickness=3)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(orange))
+
+        # 5. Solid red outfit with white dorsal stripe (flanks filled with red) must be rejected.
+        outfit = np.full((720, 1280, 3), (150, 125, 50), dtype=np.uint8)
+        cv_mod.cv2.rectangle(outfit, (620, 290), (660, 440), (20, 30, 230), -1)
+        cv_mod.cv2.line(outfit, (640, 295), (640, 435), (240, 240, 240), thickness=4)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(outfit))
+
 
 if __name__ == "__main__":
     unittest.main()
