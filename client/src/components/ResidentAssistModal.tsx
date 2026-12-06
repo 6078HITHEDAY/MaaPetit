@@ -211,7 +211,7 @@ export function ResidentAssistModal({
           <div className="flex items-center gap-3">
             <label
               className={clsx(
-                'flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
+                'relative flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
                 assistEnabled
                   ? 'border-accent/40 bg-accent/12 text-accent'
                   : 'border-border bg-bg-secondary text-text-primary hover:bg-bg-hover',
@@ -292,7 +292,7 @@ export function ResidentAssistModal({
                       <label
                         key={item.key}
                         className={clsx(
-                          'flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3 transition-colors',
+                          'relative flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3 transition-colors',
                           checked
                             ? isLive && assistStatus === 'error'
                               ? 'border-warning/45 bg-warning/10'
