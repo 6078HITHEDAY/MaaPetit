@@ -1694,6 +1694,104 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         # Rotated inland (+175 x 7) before locking on reverse coast (-175 x 1)
         self.assertEqual(yaw_moves[:7], [175] * 7)
 
+    def test_reacquire_lost_coast_stops_on_boulder_sidesteps_and_safely_aborts_if_inland(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        empty_oc = np.zeros((720, 1280), dtype=np.uint8)
+        empty_pr = np.zeros((720, 1280), dtype=np.uint8)
+        found_oc = np.zeros((720, 1280), dtype=np.uint8)
+        found_oc[:, :400] = 255  # ocean on left (> 20%)
+
+        key_events: list[tuple[str, str]] = []
+
+        class _WalkAdapter:
+            bindings = {"forward": "W", "backward": "S", "left": "A", "right": "D"}
+
+            def release(self):
+                pass
+
+            def check(self):
+                pass
+
+            def _down(self, b):
+                key_events.append(("down", b))
+
+            def _up(self, b):
+                key_events.append(("up", b))
+
+            def wait(self, _s, restore=False):
+                pass
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+        )
+
+        # Case 1: Ocean is simply behind the camera -> in-place 360 scan recovers with ZERO forward steps.
+        scan_calls = {"n": 0}
+
+        def _seg_scan(_f, **_kw):
+            scan_calls["n"] += 1
+            return (found_oc, empty_pr) if scan_calls["n"] == 5 else (empty_oc, empty_pr)
+
+        with (
+            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_scan),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+        ):
+            side, ok = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0)
+        self.assertEqual((side, ok), ("left", True))
+        self.assertEqual(key_events, [])
+
+        # Case 2: Blocked by a boulder on probe 0 (mot=0.0 -> stalled) -> must back off ("S") and
+        # sidestep ("D"), then recover when ocean appears on the next clear leg.
+        key_events.clear()
+        walk_calls = {"n": 0}
+
+        def _fake_walk(_rt, _ad, keys, _dur, **kw):
+            key_events.append(("walk", "+".join(keys)))
+            walk_calls["n"] += 1
+            if walk_calls["n"] == 1:
+                return "stalled"
+            if walk_calls["n"] == 4:
+                return "ocean"
+            return "done"
+
+        seg_after_hit = {"hit": False}
+
+        def _seg_case2(_f, **_kw):
+            if walk_calls["n"] >= 4:
+                return (found_oc, empty_pr)
+            return (empty_oc, empty_pr)
+
+        with (
+            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_case2),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(action, "_walk_guarded", side_effect=_fake_walk),
+        ):
+            side2, ok2 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0)
+        self.assertEqual((side2, ok2), ("left", True))
+        self.assertEqual(key_events, [("walk", "forward"), ("walk", "backward"), ("walk", "right"), ("walk", "forward")])
+
+        # Case 3: Completely inland with zero ocean in every direction -> terminates cleanly as (None, False).
+        key_events.clear()
+        with (
+            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, empty_pr)),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=0.0),
+        ):
+            side3, ok3 = action._reacquire_lost_coast(rt, _WalkAdapter(), "left", desired_offset_px=140.0)
+        self.assertEqual((side3, ok3), (None, False))
+        # Every pressed key must be cleanly released.
+        downs = [k for op, k in key_events if op == "down"]
+        ups = [k for op, k in key_events if op == "up"]
+        self.assertEqual(len(downs), len(ups))
+        self.assertGreater(len(downs), 0)
+
     def test_strict_solid_releases_without_lead_nudge_and_graded_cancel_cooldown(self) -> None:
         import navigation.controller as nav_ctrl
         import task_control as tc_mod
