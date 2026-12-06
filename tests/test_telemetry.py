@@ -211,6 +211,89 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertNotIn("maapetit.bazaar_bridge_fishing", reg_mod._TELEMETRY_SILENT_ACTIONS)
         self.assertNotIn("maapetit.fishing", reg_mod._TELEMETRY_SILENT_ACTIONS)
 
+    def test_daily_quotas_reset_on_app_version_change_preserving_client_id(self) -> None:
+        import datetime
+        import json
+        import coastal_samples as cs
+
+        today = datetime.date.today().isoformat()
+        legacy_cid = "a1b2c3d4e5f6"
+
+        with tempfile.TemporaryDirectory() as td:
+            tq_path = Path(td) / "telemetry_quota.json"
+            sq_path = Path(td) / "coastal_sample_quota.json"
+
+            # Legacy v0.1.12 quota files (no "version" key) already exhausted today.
+            tq_path.write_text(
+                json.dumps({"date": today, "count": tm.DAILY_EVENT_LIMIT, "env_sent": True, "client_id": legacy_cid}),
+                encoding="utf-8",
+            )
+            sq_path.write_text(
+                json.dumps({"date": today, "count": cs.DAILY_SAMPLE_LIMIT, "client_id": legacy_cid}),
+                encoding="utf-8",
+            )
+
+            # Upgrading to 0.1.13 resets both quotas immediately while keeping client_id.
+            cid_t = tm._reserve_telemetry_slot(is_env_profile=True, path=tq_path, version="0.1.13")
+            cid_s = cs._reserve_daily_slot(path=sq_path, version="0.1.13")
+            self.assertEqual(cid_t, legacy_cid)
+            self.assertEqual(cid_s, legacy_cid)
+
+            # Same version on the same day keeps counting and enforces env_sent + daily cap.
+            self.assertIsNone(tm._reserve_telemetry_slot(is_env_profile=True, path=tq_path, version="0.1.13"))
+            for _ in range(tm.DAILY_EVENT_LIMIT - 1):
+                self.assertEqual(tm._reserve_telemetry_slot(path=tq_path, version="0.1.13"), legacy_cid)
+            self.assertIsNone(tm._reserve_telemetry_slot(path=tq_path, version="0.1.13"))
+
+            for _ in range(cs.DAILY_SAMPLE_LIMIT - 1):
+                self.assertEqual(cs._reserve_daily_slot(path=sq_path, version="0.1.13"), legacy_cid)
+            self.assertIsNone(cs._reserve_daily_slot(path=sq_path, version="0.1.13"))
+
+            # Upgrading again to 0.1.14 resets both quotas again and still preserves client_id.
+            self.assertEqual(tm._reserve_telemetry_slot(is_env_profile=True, path=tq_path, version="0.1.14"), legacy_cid)
+            self.assertEqual(cs._reserve_daily_slot(path=sq_path, version="0.1.14"), legacy_cid)
+
+            tq_saved = json.loads(tq_path.read_text(encoding="utf-8"))
+            sq_saved = json.loads(sq_path.read_text(encoding="utf-8"))
+            self.assertEqual((tq_saved["version"], tq_saved["count"], tq_saved["client_id"]), ("0.1.14", 1, legacy_cid))
+            self.assertEqual((sq_saved["version"], sq_saved["count"], sq_saved["client_id"]), ("0.1.14", 1, legacy_cid))
+
+    def test_emit_env_profile_once_reemits_after_version_bump(self) -> None:
+        posted: list[str] = []
+
+        def _fake_post(url, body, version, client_id):
+            posted.append(version)
+
+        class _SyncThread:
+            def __init__(self, target, args=(), **_kw):
+                self._target = target
+                self._args = args
+
+            def start(self):
+                self._target(*self._args)
+
+        base_env = {
+            "PI_MAAPETIT_COASTAL_SAMPLES": "1",
+            "PI_MAAPETIT_DEV_MODE": "0",
+            "PI_MAAPETIT_COASTAL_UPLOAD_URL": "https://diagnostics.maanikki.cn/maapetit-diagnostics/coastal-samples/upload",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            qpath = Path(td) / "telemetry_quota.json"
+            with (
+                patch.object(tm, "_post_event", side_effect=_fake_post),
+                patch.object(tm.threading, "Thread", _SyncThread),
+                patch.object(tm, "_ENV_SENT_DAY", None),
+                patch.object(tm, "_ENV_SENT_VERSION", None),
+                patch.object(tm, "collect_environment_metadata", return_value={"hdr": False}),
+            ):
+                with patch.dict(os.environ, {**base_env, "PI_MAAPETIT_APP_VERSION": "0.1.12"}, clear=False):
+                    self.assertTrue(tm.emit_env_profile_once(quota_path=qpath))
+                    self.assertFalse(tm.emit_env_profile_once(quota_path=qpath))
+                with patch.dict(os.environ, {**base_env, "PI_MAAPETIT_APP_VERSION": "0.1.13"}, clear=False):
+                    self.assertTrue(tm.emit_env_profile_once(quota_path=qpath))
+                    self.assertFalse(tm.emit_env_profile_once(quota_path=qpath))
+        self.assertEqual(posted, ["0.1.12", "0.1.13"])
+
 
 if __name__ == "__main__":
     unittest.main()

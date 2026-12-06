@@ -52,6 +52,7 @@ _CAPTURE_MS: deque[float] = deque(maxlen=64)
 _OCR_MS: deque[float] = deque(maxlen=64)
 _LAST_FRAME_WH: tuple[int, int] | None = None
 _ENV_SENT_DAY: str | None = None
+_ENV_SENT_VERSION: str | None = None
 
 
 def resolve_telemetry_url() -> str:
@@ -202,8 +203,13 @@ def record_task_metrics(**kwargs) -> None:
             bag[str(k)] = v
 
 
-def _load_telemetry_quota(path: Path) -> dict:
+def _current_app_version() -> str:
+    return os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:24]
+
+
+def _load_telemetry_quota(path: Path, *, version: str | None = None) -> dict:
     today = datetime.date.today().isoformat()
+    cur_ver = _current_app_version() if version is None else str(version).strip()[:24]
     sample_client_id = ""
     try:
         sample_state = _load_sample_quota_state(_SAMPLE_QUOTA_FILE)
@@ -216,23 +222,38 @@ def _load_telemetry_quota(path: Path) -> dict:
             cid = str(raw.get("client_id") or sample_client_id).strip()
             if len(cid) != 12 or any(c not in "0123456789abcdef" for c in cid):
                 cid = secrets.token_hex(6)
-            if raw.get("date") == today:
+            stored_ver = str(raw.get("version") or "").strip()[:24]
+            same_day = raw.get("date") == today
+            same_version = (not cur_ver) or (stored_ver == cur_ver)
+            if same_day and same_version:
                 return {
                     "date": today,
+                    "version": cur_ver or stored_ver,
                     "count": max(0, int(raw.get("count", 0))),
                     "env_sent": bool(raw.get("env_sent", False)),
                     "client_id": cid,
                 }
-            return {"date": today, "count": 0, "env_sent": False, "client_id": cid}
+            return {
+                "date": today,
+                "version": cur_ver or stored_ver,
+                "count": 0,
+                "env_sent": False,
+                "client_id": cid,
+            }
     except Exception:
         pass
     cid = sample_client_id if len(sample_client_id) == 12 else secrets.token_hex(6)
-    return {"date": today, "count": 0, "env_sent": False, "client_id": cid}
+    return {"date": today, "version": cur_ver, "count": 0, "env_sent": False, "client_id": cid}
 
 
-def _reserve_telemetry_slot(*, is_env_profile: bool = False, path: Path = _TELEMETRY_QUOTA_FILE) -> str | None:
+def _reserve_telemetry_slot(
+    *,
+    is_env_profile: bool = False,
+    path: Path = _TELEMETRY_QUOTA_FILE,
+    version: str | None = None,
+) -> str | None:
     with _TELEMETRY_LOCK:
-        state = _load_telemetry_quota(path)
+        state = _load_telemetry_quota(path, version=version)
         if is_env_profile and state.get("env_sent"):
             return None
         if state["count"] >= DAILY_EVENT_LIMIT:
@@ -272,8 +293,13 @@ def emit_event(kind: str, data: dict, *, quota_path: Path = _TELEMETRY_QUOTA_FIL
     if kind not in ALLOWED_KINDS or not isinstance(data, dict) or not telemetry_enabled():
         return False
     url = resolve_telemetry_url()
-    version = os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip() or "0.0.0"
-    client_id = _reserve_telemetry_slot(is_env_profile=(kind == "env_profile"), path=quota_path)
+    raw_version = _current_app_version()
+    version = raw_version or "0.0.0"
+    client_id = _reserve_telemetry_slot(
+        is_env_profile=(kind == "env_profile"),
+        path=quota_path,
+        version=raw_version,
+    )
     if client_id is None:
         return False
 
@@ -302,14 +328,16 @@ def emit_event(kind: str, data: dict, *, quota_path: Path = _TELEMETRY_QUOTA_FIL
 
 
 def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
-    """Emit at most one anonymous environment + performance profile per day."""
-    global _ENV_SENT_DAY
+    """Emit at most one anonymous environment + performance profile per day (and per app version)."""
+    global _ENV_SENT_DAY, _ENV_SENT_VERSION
     if not telemetry_enabled():
         return False
     today = datetime.date.today().isoformat()
-    if _ENV_SENT_DAY == today:
+    cur_ver = _current_app_version()
+    if _ENV_SENT_DAY == today and (not cur_ver or _ENV_SENT_VERSION == cur_ver):
         return False
     _ENV_SENT_DAY = today
+    _ENV_SENT_VERSION = cur_ver
 
     env_meta = collect_environment_metadata()
     perf = get_perf_summary()

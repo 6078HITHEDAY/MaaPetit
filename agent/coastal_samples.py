@@ -336,28 +336,41 @@ def collect_environment_metadata() -> dict:
     return out
 
 
-def _load_quota_state(path: Path) -> dict:
+def _current_app_version() -> str:
+    return os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:32]
+
+
+def _load_quota_state(path: Path, *, version: str | None = None) -> dict:
     today = datetime.date.today().isoformat()
+    cur_ver = _current_app_version() if version is None else str(version).strip()[:32]
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             client_id = str(raw.get("client_id") or "").strip()
             if len(client_id) != 12 or any(c not in "0123456789abcdef" for c in client_id):
                 client_id = secrets.token_hex(6)
-            if raw.get("date") == today:
+            stored_ver = str(raw.get("version") or "").strip()[:32]
+            same_day = raw.get("date") == today
+            same_version = (not cur_ver) or (stored_ver == cur_ver)
+            if same_day and same_version:
                 count = max(0, int(raw.get("count", 0)))
             else:
                 count = 0
-            return {"date": today, "count": count, "client_id": client_id}
+            return {
+                "date": today,
+                "version": cur_ver or stored_ver,
+                "count": count,
+                "client_id": client_id,
+            }
     except Exception:
         pass
-    return {"date": today, "count": 0, "client_id": secrets.token_hex(6)}
+    return {"date": today, "version": cur_ver, "count": 0, "client_id": secrets.token_hex(6)}
 
 
-def _reserve_daily_slot(path: Path = _QUOTA_FILE) -> str | None:
+def _reserve_daily_slot(path: Path = _QUOTA_FILE, *, version: str | None = None) -> str | None:
     """Atomically reserve one of today's daily upload slots; return anonymous client_id or None."""
     with _QUOTA_LOCK:
-        state = _load_quota_state(path)
+        state = _load_quota_state(path, version=version)
         if state["count"] >= DAILY_SAMPLE_LIMIT:
             return None
         state["count"] += 1
@@ -502,7 +515,7 @@ class CoastalSampleCollector:
             return False
 
         bucket, mean_v, warm_diff = _scene_lighting_metrics(frame)
-        client_id = _reserve_daily_slot()
+        client_id = _reserve_daily_slot(version=self.version)
         if client_id is None:
             return False
 
