@@ -320,7 +320,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
         >
           {/* 统一总开关行 */}
           <label
-            className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5"
+            className="relative flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5"
             title={assistError || t('residentAssist.masterTooltip')}
           >
             <div className="min-w-0 flex items-center gap-2">
