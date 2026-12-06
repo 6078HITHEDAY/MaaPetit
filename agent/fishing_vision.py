@@ -143,11 +143,25 @@ ROD_ACTION_CC_THRESHOLD = 0.62
 WHEEL_ROD_CC_THRESHOLD = 0.62
 VK_TAB = 0x09
 
-# Reeling & anti-snap control timings (grounded in 《星布谷地》 fishing mechanics).
+# Reeling & anti-snap control timings (grounded in 《星布谷地》 fishing mechanics:
+# across all 7 sea-fish struggle profiles, continuous pull during a red danger state snaps
+# the line at 0.80s, ANY single non-input render frame resets the danger timer to 0.0s,
+# red-state exit also requires a non-input frame once its duration elapses, and pulling
+# during red always beats releasing by 0.25-1.30 m/s).
 INITIAL_LIFT_HOLD_S = 1.10
-RED_TAP_INTERVAL_S = 0.16
-RED_TAP_PULSE_S = 0.045
-RED_CLEAR_CONFIRM_FRAMES = 2
+RED_HOLD_S = 0.16
+RED_RELEASE_S = 0.045
+RED_CLEAR_CONFIRM_FRAMES = 1
+# Backward-compatible aliases (old pulsed-tap naming).
+RED_TAP_PULSE_S = RED_HOLD_S
+RED_TAP_INTERVAL_S = RED_HOLD_S + RED_RELEASE_S
+# HDR / red-blind safety heartbeat: caps continuous hold well below the 0.80s snap ceiling
+# while preserving ~92% reeling duty cycle when Windows HDR washes out HSV red detection.
+HDR_HEARTBEAT_HOLD_S = 0.48
+HDR_HEARTBEAT_RELEASE_S = 0.040
+# Minimum continuous hold before an entry-red flush fires (avoids double-flushing on 1-frame flicker).
+_RED_ENTRY_MIN_HOLD_S = 0.08
+_RED_EVENT_DEBOUNCE_S = 0.35
 
 
 @dataclass(frozen=True)
@@ -735,6 +749,16 @@ def retract_cast_and_wait(
     return False
 
 
+def _detect_windows_hdr_active() -> bool:
+    """Best-effort check for active Windows HDR display (used to enable anti-snap heartbeat)."""
+    try:
+        from coastal_samples import _is_windows_hdr_enabled
+
+        return bool(_is_windows_hdr_enabled())
+    except Exception:
+        return False
+
+
 def run_reel_loop(
     adapter,
     vision: FishingVision,
@@ -749,21 +773,42 @@ def run_reel_loop(
     initial_lift_s: float = INITIAL_LIFT_HOLD_S,
     red_tap_interval: float = RED_TAP_INTERVAL_S,
     red_tap_pulse: float = RED_TAP_PULSE_S,
+    red_hold_s: float | None = None,
+    red_release_s: float | None = None,
     red_line_bounds: tuple[int, int, int, int] = RED_LINE_ROI,
+    hdr_guard: bool | None = None,
+    heartbeat_hold_s: float = HDR_HEARTBEAT_HOLD_S,
+    heartbeat_release_s: float = HDR_HEARTBEAT_RELEASE_S,
 ) -> ReelResult:
-    """Shared reeling state machine for stationary fishing and resident assist.
+    """Shared reeling state machine for all fishing modes and resident assist.
 
-    - Supports seamless foreground (`SendInput`) and background (`PostMessageW`)
-      left-mouse holding/pulsing without moving the OS cursor or stealing focus.
-    - Holds continuously for `initial_lift_s` right after bite confirmation to
-      ensure a clean hookset and ignore early water-splash false positives.
-    - Locks the active fishing-line region per round (`RoundLineLock`) once
-      geometrically confirmed.
-    - On red tension line: releases continuous hold and switches to low-frequency
-      pulsed tapping (`red_tap_pulse` every `red_tap_interval`) to bleed tension
-      without surrendering reel progress, requiring `RED_CLEAR_CONFIRM_FRAMES`
-      clean frames before resuming continuous hold.
+    Grounded in 《星布谷地》's exact drag/snap rules across all 7 sea-fish struggle profiles:
+    - Safe (white/yellow/orange) phases: 100% continuous left-mouse hold (theoretical max speed).
+    - Red danger phase: continuous input snaps at 0.80s, ANY single non-input render frame resets
+      the snap timer to 0.0s and unlocks state exit once duration elapses, while pulling during
+      red always slows fish escape (or even reels easy fish in). Therefore:
+        1. On red entry (if held >= 80ms): immediately release for a crisp `red_release_s` (45ms,
+           spanning >=1 frame at 30 FPS and >=2 frames at 60 FPS) to flush the snap timer.
+        2. While red persists: hold up to `red_hold_s` (160ms, ~78% duty cycle) while continuing
+           to capture frames every ~50ms for instant catch/dialogue detection, then flush 45ms.
+        3. On red clear: resume continuous hold immediately with zero dead-release wait.
+    - HDR / red-blind failsafe: when Windows HDR is enabled (or `hdr_guard=True`), inserts a
+      brief 40ms micro-release every 480ms (~92% duty cycle) even if red HSV detection is washed
+      out, preventing snaps across all fish profiles.
     """
+    eff_red_hold = max(0.04, float(red_hold_s if red_hold_s is not None else red_tap_pulse))
+    eff_red_release = max(
+        0.035,
+        float(
+            red_release_s
+            if red_release_s is not None
+            else max(0.035, float(red_tap_interval) - eff_red_hold)
+        ),
+    )
+    use_hdr_heartbeat = _detect_windows_hdr_active() if hdr_guard is None else bool(hdr_guard)
+    eff_hb_hold = max(0.15, float(heartbeat_hold_s))
+    eff_hb_release = max(0.035, float(heartbeat_release_s))
+
     reel_start = now_fn()
     reel_deadline = reel_start + reel_timeout
     line_lock = RoundLineLock(bounds=red_line_bounds)
@@ -771,8 +816,9 @@ def run_reel_loop(
     red_active = False
     red_clear_streak = 0
     red_events = 0
+    last_red_seen_at = -1e9
     used_background = False
-    next_tap_at = 0.0
+    hold_started_at: float | None = None
     outcome = "timeout"
     dialogue_frame: np.ndarray | None = None
 
@@ -784,10 +830,30 @@ def run_reel_loop(
         return bool(allow_background and adapter.capturable())
 
     def _hold(want: bool) -> bool:
-        nonlocal used_background
+        nonlocal used_background, hold_started_at
         if want and not adapter.foreground():
             used_background = True
-        return set_left_hold(adapter, want, allow_background=allow_background)
+        ok = set_left_hold(adapter, want, allow_background=allow_background)
+        if not want:
+            hold_started_at = None
+        elif ok and hold_started_at is None:
+            hold_started_at = now_fn()
+        return ok
+
+    def _flush_and_rehold(release_s: float) -> bool:
+        """Drop LMB for a crisp `release_s` (single-frame snap reset + state-exit unlock), then re-hold."""
+        nonlocal outcome
+        _hold(False)
+        if sleep_fn(release_s) is False:
+            outcome = "stopped"
+            return False
+        if is_stopped():
+            outcome = "stopped"
+            return False
+        if not _can_drive() or not _hold(True):
+            outcome = "focus_lost"
+            return False
+        return True
 
     try:
         if not _can_drive() or not _hold(True):
@@ -839,55 +905,71 @@ def run_reel_loop(
                     break
                 continue
 
-            # Priority 4: Red tension line anti-snap -> release hold & pulse-tap safely.
+            # Priority 4: High-duty-cycle red-line anti-snap (160ms hold / 45ms crisp flush).
             red_seg = vision.detect_red_line(frame, region=line_lock.region or red_line_bounds)
             if red_seg is not None:
                 line_lock.observe(red_seg)
                 red_clear_streak = 0
+                held_s = (now - hold_started_at) if hold_started_at is not None else 0.0
                 if not red_active:
                     red_active = True
-                    red_events += 1
-                    _hold(False)
-                    # Brief initial tension relief before starting gentle pulse taps.
-                    next_tap_at = now + 0.06
-                    if sleep_fn(0.05) is False:
+                    if (now - last_red_seen_at) >= _RED_EVENT_DEBOUNCE_S:
+                        red_events += 1
+                    last_red_seen_at = now
+                    if held_s >= _RED_ENTRY_MIN_HOLD_S:
+                        if not _flush_and_rehold(eff_red_release):
+                            break
+                        if sleep_fn(min(0.05, eff_red_hold)) is False:
+                            outcome = "stopped"
+                            break
+                        continue
+                else:
+                    last_red_seen_at = now
+
+                if held_s >= eff_red_hold:
+                    if not _flush_and_rehold(eff_red_release):
+                        break
+                    if sleep_fn(min(0.05, eff_red_hold)) is False:
                         outcome = "stopped"
                         break
-                    continue
-
-                if now >= next_tap_at:
+                else:
                     if not _hold(True):
                         outcome = "focus_lost"
                         break
-                    if sleep_fn(red_tap_pulse) is False:
-                        _hold(False)
-                        outcome = "stopped"
-                        break
-                    _hold(False)
-                    next_tap_at = now_fn() + max(0.05, red_tap_interval - red_tap_pulse)
-                else:
-                    _hold(False)
-                    wait_s = min(0.05, max(0.02, next_tap_at - now))
+                    wait_s = min(0.05, max(0.015, eff_red_hold - held_s))
                     if sleep_fn(wait_s) is False:
                         outcome = "stopped"
                         break
             else:
                 if red_active:
                     red_clear_streak += 1
-                    if red_clear_streak < RED_CLEAR_CONFIRM_FRAMES:
-                        _hold(False)
+                    if red_clear_streak >= RED_CLEAR_CONFIRM_FRAMES:
+                        red_active = False
+                        red_clear_streak = 0
+
+                if use_hdr_heartbeat:
+                    held_s = (now - hold_started_at) if hold_started_at is not None else 0.0
+                    if held_s >= eff_hb_hold:
+                        if not _flush_and_rehold(eff_hb_release):
+                            break
                         if sleep_fn(0.05) is False:
                             outcome = "stopped"
                             break
                         continue
-                    red_active = False
-                    red_clear_streak = 0
-                if not _hold(True):
-                    outcome = "focus_lost"
-                    break
-                if sleep_fn(0.055) is False:
-                    outcome = "stopped"
-                    break
+                    if not _hold(True):
+                        outcome = "focus_lost"
+                        break
+                    wait_s = min(0.055, max(0.015, eff_hb_hold - held_s))
+                    if sleep_fn(wait_s) is False:
+                        outcome = "stopped"
+                        break
+                else:
+                    if not _hold(True):
+                        outcome = "focus_lost"
+                        break
+                    if sleep_fn(0.055) is False:
+                        outcome = "stopped"
+                        break
     finally:
         set_left_hold(adapter, False, allow_background=allow_background)
 

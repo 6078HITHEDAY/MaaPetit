@@ -1772,5 +1772,188 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         self.assertEqual(int(hud[278, 199]), 255)
 
 
+class TestReelLoopOptimalStrategy(unittest.TestCase):
+    class _FakeClockAdapter:
+        def __init__(self, *, fg: bool = True) -> None:
+            self.buttons: set[int] = set()
+            self._fg = fg
+            self.alive = True
+            self.events: list[tuple[float, str]] = []
+            self.now = 0.0
+
+        def window_alive(self) -> bool:
+            return self.alive
+
+        def foreground(self) -> bool:
+            return self._fg
+
+        def capturable(self) -> bool:
+            return True
+
+        def mouse_down(self, btn: int) -> None:
+            self.buttons.add(btn)
+            self.events.append((self.now, "down"))
+
+        def release_mouse(self, btn: int) -> None:
+            self.buttons.discard(btn)
+            self.events.append((self.now, "up"))
+
+    def test_sdr_high_duty_red_pulse_flushes_promptly_and_resumes_immediately(self) -> None:
+        adapter = self._FakeClockAdapter()
+        # Red segment active during t in [1.40, 2.40); catch completes at t >= 3.00.
+        seg = (500, 300, 620, 420)
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        def _detect_red(_frame, region=None):
+            return seg if 1.40 <= adapter.now < 2.40 else None
+
+        def _tool_vis(_frame) -> bool:
+            return adapter.now >= 3.00
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=_tool_vis,
+            detect_red_line=_detect_red,
+        )
+
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=False,
+        )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertEqual(res.red_events, 1)
+        self.assertNotIn(0, adapter.buttons)
+
+        # Compute held/released intervals from recorded mouse events.
+        releases: list[tuple[float, float]] = []
+        holds_during_red: list[float] = []
+        down_at: float | None = None
+        up_at: float | None = None
+        for ts, kind in adapter.events:
+            if kind == "down":
+                if up_at is not None:
+                    releases.append((up_at, ts - up_at))
+                    up_at = None
+                down_at = ts
+            elif kind == "up" and down_at is not None:
+                if down_at >= 1.40 and ts <= 2.60:
+                    holds_during_red.append(ts - down_at)
+                up_at = ts
+                down_at = None
+
+        # Zero releases before red starts (100% hold during white/yellow), and zero releases after red ends!
+        self.assertTrue(all(1.38 <= t_up <= 2.45 for t_up, _ in releases), f"unexpected release timing: {releases}")
+        self.assertGreaterEqual(len(releases), 4)
+        # Every crisp flush spans >= 40ms (covers >=1 frame at 30 FPS and >=2 frames at 60 FPS) and <= 50ms.
+        for t_up, dur in releases:
+            self.assertAlmostEqual(dur, fv_mod.RED_RELEASE_S, delta=1e-6)
+        # During red, every continuous hold stays strictly well below the 0.80s game snap threshold
+        # while maintaining high duty cycle (~75-82% instead of legacy 28%).
+        self.assertTrue(holds_during_red)
+        self.assertLess(max(holds_during_red), 0.25)
+        total_red_rel = sum(dur for t_up, dur in releases if 1.40 <= t_up < 2.40)
+        red_duty = 1.0 - total_red_rel / 1.0
+        self.assertGreater(red_duty, 0.70)
+
+    def test_hdr_guard_caps_continuous_hold_when_red_detection_is_blind(self) -> None:
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter.now >= 3.20,
+            detect_red_line=lambda _f, region=None: None,  # HDR completely blinds red detection
+        )
+
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=True,
+        )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertEqual(res.red_events, 0)
+        self.assertNotIn(0, adapter.buttons)
+
+        # Verify heartbeat micro-releases occur after initial_lift_s, capping continuous hold < 0.60s (< 0.80s snap).
+        holds_after_lift: list[float] = []
+        rels_after_lift: list[float] = []
+        down_at: float | None = None
+        up_at: float | None = None
+        for ts, kind in adapter.events:
+            if kind == "down":
+                if up_at is not None and up_at >= fv_mod.INITIAL_LIFT_HOLD_S:
+                    rels_after_lift.append(ts - up_at)
+                up_at = None
+                down_at = ts
+            elif kind == "up" and down_at is not None:
+                if down_at >= fv_mod.INITIAL_LIFT_HOLD_S:
+                    holds_after_lift.append(ts - down_at)
+                up_at = ts
+                down_at = None
+
+        self.assertGreaterEqual(len(rels_after_lift), 3)
+        for dur in rels_after_lift:
+            self.assertAlmostEqual(dur, fv_mod.HDR_HEARTBEAT_RELEASE_S, delta=1e-6)
+        self.assertTrue(holds_after_lift)
+        self.assertLess(max(holds_after_lift), 0.56)
+
+    def test_red_flicker_is_debounced_without_double_flush(self) -> None:
+        adapter = self._FakeClockAdapter()
+        seg = (500, 300, 620, 420)
+        frame_idx = 0
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        def _detect_red(_frame, region=None):
+            nonlocal frame_idx
+            frame_idx += 1
+            if 1.40 <= adapter.now < 2.00:
+                # Drop 1 frame right after entry to simulate brief splash/flicker.
+                return None if frame_idx == 2 else seg
+            return None
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter.now >= 2.30,
+            detect_red_line=_detect_red,
+        )
+
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=False,
+        )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertEqual(res.red_events, 1)
+        self.assertNotIn(0, adapter.buttons)
+
+
 if __name__ == "__main__":
     unittest.main()
