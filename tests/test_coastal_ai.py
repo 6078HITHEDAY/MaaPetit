@@ -178,7 +178,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         t_now = [0.0]
 
         def _fake_mono():
-            t_now[0] += 0.12
+            t_now[0] += 0.40
             return t_now[0]
 
         with (
@@ -204,6 +204,64 @@ class TestCoastalAIHelpers(unittest.TestCase):
             [k for k in held_keys if k.startswith("down:")],
             ["down:right", "down:forward", "down:left"],
         )
+
+    def test_pier_bypass_still_walks_forward_when_pier_exits_side_edge_in_phase1(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        fwd_ticks = {"n": 0}
+        holding_fwd = {"on": False}
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                if holding_fwd["on"]:
+                    fwd_ticks["n"] += 1
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                pass
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                pass
+
+            def _down(self, key):
+                if key == "forward":
+                    holding_fwd["on"] = True
+
+            def _up(self, key):
+                if key == "forward":
+                    holding_fwd["on"] = False
+
+        # Wide ramp exits side edge after Phase 1 -> empty pier mask when Phase 2 begins.
+        # Phase 2 must NOT exit on tick 1; it must walk forward for the fallback pass duration.
+        empty_pier = np.zeros((720, 1280), dtype=np.uint8)
+        ocean_right = np.zeros((720, 1280), dtype=np.uint8)
+        ocean_right[:, 820:] = 255
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.35
+            return t_now[0]
+
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean_right, empty_pier)),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(), _FakeAdapter(), "right", desired_offset_px=150.0, near_feet_px=0
+            )
+
+        self.assertTrue(ok)
+        # Must walk forward >= 6 ticks (~2.1s), never breaking on tick 1!
+        self.assertGreaterEqual(fwd_ticks["n"], 6)
 
     def test_pier_bypass_returns_false_when_inland_route_stalls(self) -> None:
         action = cf_mod.CoastalFishingAction()

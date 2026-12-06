@@ -598,8 +598,13 @@ class CoastalFishingAction(CustomAction):
 
         # 2. Walk straight forward past the pier (actively feathering inland strafe if the ramp
         #    edge widens or angles inward) until the pier's trailing edge slides past player feet.
+        #    CRITICAL: After clearing a wide ramp in step 1, the pier may temporarily leave the
+        #    side edge of the screen (`total_px < 3500`) BEFORE we have walked forward past it.
+        #    Never exit early on `total_px < 3500` unless we already observed the pier sliding
+        #    past the player's midpoint (`seen_pier_beside`) OR completed the fallback pass time.
         stalled_pass = False
         holding_inland = False
+        seen_pier_beside = False
         prev_f = runtime.capture()
         pass_stall = 0
         t_pass = task_time.monotonic()
@@ -614,14 +619,29 @@ class CoastalFishingAction(CustomAction):
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
 
-                # Pier cleared once it leaves frame OR its top/trailing edge drops past player's feet.
-                if p_st.total_px < 3500 or (
-                    p_st.pier_top_y is not None and p_st.pier_top_y >= player_feet_y + 25.0
-                ):
+                if p_st.total_px >= 3500 and p_st.pier_bottom_y is not None and p_st.pier_bottom_y >= 320.0:
+                    seen_pier_beside = True
+
+                # Pier cleared once its trailing edge visibly drops past player's feet (`>= 445`),
+                # OR it scrolled off the bottom after passing beside the player, OR fallback pass time elapsed.
+                pier_trailing_passed = (
+                    p_st.total_px >= 3500
+                    and p_st.pier_top_y is not None
+                    and p_st.pier_top_y >= player_feet_y + 25.0
+                    and elapsed >= 0.65
+                )
+                pier_scrolled_off_bottom = (
+                    p_st.total_px < 3500
+                    and ((seen_pier_beside and elapsed >= 0.85) or elapsed >= 2.10)
+                )
+                if pier_trailing_passed or pier_scrolled_off_bottom:
                     break
 
                 clr = _inland_clearance(p_st)
-                pier_still_ahead = p_st.pier_top_y is None or p_st.pier_top_y < player_feet_y + 10.0
+                pier_still_ahead = (
+                    p_st.total_px >= 3500
+                    and (p_st.pier_top_y is None or p_st.pier_top_y < player_feet_y + 10.0)
+                )
                 need_more_inland = pier_still_ahead and (
                     p_st.blocking_center or (clr is not None and clr < hug_min_x)
                 )
