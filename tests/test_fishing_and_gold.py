@@ -1807,6 +1807,15 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         self.assertEqual(res_lost, "ocean_lost")
         self.assertEqual(key_events, [("down", "D"), ("up", "D")])
 
+        # Case 5: _walk_guarded ignores the first ~0.25s character turn-around animation
+        # (2 zero-motion startup steps followed by normal motion -> completes cleanly as "done").
+        key_events.clear()
+        mot_seq = iter([0.0, 0.2, 0.4, 3.5, 4.0, 3.8, 3.6, 3.9])
+        with patch.object(cf_mod, "coastal_scene_motion", side_effect=lambda *_a, **_kw: next(mot_seq, 3.5)):
+            res_turn = action._walk_guarded(rt, _WalkAdapter(), ("backward",), 0.95, ocean_side="left")
+        self.assertEqual(res_turn, "done")
+        self.assertEqual(key_events, [("down", "S"), ("up", "S")])
+
     def test_strict_solid_releases_without_lead_nudge_and_graded_cancel_cooldown(self) -> None:
         import navigation.controller as nav_ctrl
         import task_control as tc_mod

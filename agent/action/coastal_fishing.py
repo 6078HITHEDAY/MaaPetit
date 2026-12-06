@@ -563,9 +563,11 @@ class CoastalFishingAction(CustomAction):
                         return "ocean_lost"
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc)
                 prev_f = cur_f
-                if step_i >= 1 and mot < 1.4:
+                # Ignore the initial ~0.25s character turn-around animation (especially when
+                # pressing backward/strafe) so smooth beaches never abort retreats prematurely.
+                if step_i >= 2 and mot < 1.25:
                     stall_ticks += 1
-                    if stall_ticks >= 3:
+                    if stall_ticks >= 4:
                         return "stalled"
                 else:
                     stall_ticks = 0
@@ -1794,8 +1796,13 @@ class CoastalFishingAction(CustomAction):
                     last_err_x = err_x
                     prev_motion_frame = None
                     turn_in_place_ticks += 1
+                    turning_seaward = (
+                        (ocean_side == "left" and err_x < -215.0)
+                        or (ocean_side == "right" and err_x > 215.0)
+                    )
                     if (
                         turn_in_place_ticks == 5
+                        and turning_seaward
                         and coast.ocean_ratio >= 0.08
                         and coast.front_ocean_ratio < 0.40
                     ):
@@ -1806,6 +1813,7 @@ class CoastalFishingAction(CustomAction):
                             0.65,
                             ocean_side=ocean_side,
                             tracker=adaptive_tracker,
+                            stop_if_ocean_lost=True,
                         )
                         if runtime.stopped:
                             return False
