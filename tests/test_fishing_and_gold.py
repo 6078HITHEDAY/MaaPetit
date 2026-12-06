@@ -1828,6 +1828,36 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         self.assertEqual(res_sea, "ocean")
         self.assertEqual(key_events, [("down", "W"), ("up", "W")])
 
+    def test_extend_ocean_with_surf_attaches_bright_foam_without_bleeding_onto_sand_or_snow(self) -> None:
+        if not hasattr(cv_mod.cv2, "connectedComponentsWithStats"):
+            self.skipTest("requires real OpenCV runtime")
+        # Build a 1280x720 sunlit beach:
+        # - x in [0, 300): disconnected bright cool snow bank (must NOT be attached)
+        # - x in [300, 720): warm sunlit dry sand (BGR=135,180,205 -> B-R=-70, must NOT be attached)
+        # - x in [720, 920): bright cool-white surf foam connected to ocean (BGR=225,232,220 -> MUST attach)
+        # - x in [920, 1280): deep ocean mask
+        bgr = np.zeros((720, 1280, 3), dtype=np.uint8)
+        bgr[:, :300] = (235, 225, 215)      # disconnected cool snow
+        bgr[:, 300:720] = (135, 180, 205)   # warm sunlit dry sand
+        bgr[:, 720:920] = (225, 232, 220)   # connected cool-white surf foam
+        bgr[:, 920:] = (200, 195, 130)      # deep turquoise ocean
+        oc = np.zeros((720, 1280), dtype=np.uint8)
+        oc[:, 920:] = 255
+
+        raw_coast = cv_mod.analyze_coastline(bgr, "right", desired_offset_px=140.0, ocean_mask=oc)
+        ext = cv_mod.extend_ocean_with_surf(bgr, oc)
+        surf_coast = cv_mod.analyze_coastline(bgr, "right", desired_offset_px=140.0, ocean_mask=ext)
+
+        # Without surf extension, edge sits at x=920 -> err=+140 (would steer right into the water wall).
+        self.assertIsNotNone(raw_coast.steer_err_x)
+        self.assertGreater(raw_coast.steer_err_x, 100.0)
+        # With surf extension, connected surf foam pulls edge back to ~720-760 -> steers inland!
+        self.assertIsNotNone(surf_coast.steer_err_x)
+        self.assertLess(surf_coast.steer_err_x, 0.0)
+        # Zero bleed onto disconnected snow (x < 300) or warm dry sand (x in 300..700).
+        self.assertEqual(int(np.count_nonzero(ext[:, :300])), 0)
+        self.assertEqual(int(np.count_nonzero(ext[:, 300:700])), 0)
+
     def test_strict_solid_releases_without_lead_nudge_and_graded_cancel_cooldown(self) -> None:
         import navigation.controller as nav_ctrl
         import task_control as tc_mod

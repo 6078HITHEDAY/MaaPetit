@@ -46,6 +46,7 @@ from coastal_vision import (
     coastal_scene_motion,
     detect_fish_shadows,
     detect_ocean_side,
+    extend_ocean_with_surf,
     extract_shore_features,
     match_shore_progress,
     normalize_fish_target_quality,
@@ -1053,11 +1054,12 @@ class CoastalFishingAction(CustomAction):
                     if tracker is not None
                     else segment_open_ocean(frame)
                 )
+                steer_ocean = extend_ocean_with_surf(frame, ocean)
                 coast = analyze_coastline(
                     frame,
                     new_side,
                     desired_offset_px=desired_offset_px,
-                    ocean_mask=ocean,
+                    ocean_mask=steer_ocean,
                 )
                 if coast.has_ahead_coast and coast.steer_err_x is not None:
                     score = (
@@ -1083,11 +1085,12 @@ class CoastalFishingAction(CustomAction):
                             if tracker is not None
                             else segment_open_ocean(frame2)
                         )
+                        steer_ocean2 = extend_ocean_with_surf(frame2, ocean2)
                         coast2 = analyze_coastline(
                             frame2,
                             new_side,
                             desired_offset_px=desired_offset_px,
-                            ocean_mask=ocean2,
+                            ocean_mask=steer_ocean2,
                         )
                         if (
                             coast2.has_ahead_coast
@@ -1573,12 +1576,16 @@ class CoastalFishingAction(CustomAction):
                         fish_confirm_streak = 0
                         fish_miss_grace = 0
 
-                # 6. Coastline visual-servoing steering (pure pursuit along deep-water drop-off).
+                # 6. Coastline visual-servoing steering (pure pursuit along surf/waterline boundary).
+                # Extend deep-ocean mask across attached bright cool-white surf foam for steering
+                # only (fish detection still uses the strict deep-water `ocean` mask) so wide sunlit
+                # surf bands never steer the player into the invisible water collider.
+                steer_ocean = extend_ocean_with_surf(frame, ocean, pier_mask=pier_mask)
                 coast = analyze_coastline(
                     frame,
                     ocean_side,
                     desired_offset_px=desired_offset_px,
-                    ocean_mask=ocean,
+                    ocean_mask=steer_ocean,
                 )
                 patrol_adapt_note = adaptive_tracker.record_patrol_tick(
                     now,

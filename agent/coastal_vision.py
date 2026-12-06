@@ -1232,6 +1232,72 @@ def detect_ocean_side(bgr: np.ndarray, ocean_mask: np.ndarray | None = None) -> 
     return "left" if left_ratio > right_ratio else "right"
 
 
+def extend_ocean_with_surf(
+    bgr: np.ndarray,
+    ocean_mask: np.ndarray,
+    *,
+    pier_mask: np.ndarray | None = None,
+) -> np.ndarray:
+    """Attach connected bright cool-white nearshore surf foam to `ocean_mask` for steering only.
+
+    On sunlit beaches (e.g. daytime bright surf), animated white/pale-aqua surf foam can span
+    180-260 px between the invisible water collider and the deep turquoise ocean mask. Including
+    only cool/neutral bright surf pixels strictly connected to an already-confirmed ocean body
+    (within a bounded nearshore strip, excluding piers, warm dry sand, and the player avatar)
+    keeps coastline steering on walkable sand instead of driving head-first into the water wall.
+    """
+    if (
+        bgr is None
+        or ocean_mask is None
+        or bgr.size == 0
+        or ocean_mask.size == 0
+        or not hasattr(cv2, "connectedComponentsWithStats")
+        or int(np.count_nonzero(ocean_mask)) < 15000
+    ):
+        return ocean_mask
+
+    h, w = ocean_mask.shape[:2]
+    sw, sh = max(16, w // 2), max(16, h // 2)
+    bgr_s = cv2.resize(bgr, (sw, sh), interpolation=cv2.INTER_AREA)
+    oc_s = cv2.resize(ocean_mask, (sw, sh), interpolation=cv2.INTER_NEAREST)
+
+    b = bgr_s[:, :, 0].astype(np.int16)
+    g = bgr_s[:, :, 1].astype(np.int16)
+    r = bgr_s[:, :, 2].astype(np.int16)
+    v = np.maximum(np.maximum(b, g), r)
+
+    # Cool/neutral bright surf foam or pale-aqua shallow surf:
+    # - V >= 165 excludes night shadows, dark boulders, and wet dark sand;
+    # - B >= R - 10 & G >= R - 5 excludes warm dry/sunset sand (B - R ~ -55..-80);
+    # - B - G >= -18 excludes bright yellow-green inland grass.
+    cool_surf = (
+        (v >= 165)
+        & ((b - r) >= -10)
+        & ((g - r) >= -5)
+        & ((b - g) >= -18)
+    ).astype(np.uint8) * 255
+
+    if pier_mask is not None and pier_mask.size > 0:
+        pr_s = cv2.resize(pier_mask, (sw, sh), interpolation=cv2.INTER_NEAREST)
+        cool_surf[pr_s > 0] = 0
+    # Exclude the player avatar silhouette so bright white/cyan outfits never bridge surf inland.
+    cv2.circle(cool_surf, (sw // 2, int(sh * 0.58)), max(12, int(sw * 0.038)), 0, -1)
+
+    near_oc = cv2.dilate(oc_s, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (33, 33)), iterations=5)
+    cand = cv2.bitwise_and(cool_surf, near_oc)
+    if int(np.count_nonzero(cand)) < 400:
+        return ocean_mask
+
+    cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    union = cv2.bitwise_or(oc_s, cand)
+    num, lbl, _, _ = cv2.connectedComponentsWithStats(union)
+    out_s = oc_s.copy()
+    for comp in range(1, num):
+        if np.any(oc_s[lbl == comp] > 0):
+            out_s[lbl == comp] = 255
+    return cv2.resize(out_s, (w, h), interpolation=cv2.INTER_NEAREST)
+
+
 def analyze_coastline(
     bgr: np.ndarray,
     ocean_side: str,
