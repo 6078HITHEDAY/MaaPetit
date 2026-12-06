@@ -1816,6 +1816,18 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         self.assertEqual(res_turn, "done")
         self.assertEqual(key_events, [("down", "S"), ("up", "S")])
 
+        # Case 6: _walk_guarded with stop_on_ocean stops immediately once a wide-shoal seaward probe
+        # pulls open ocean back into view, cleanly releasing the forward key.
+        key_events.clear()
+        seg_steps = iter([(empty_oc, empty_pr), (found_oc, empty_pr)])
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_steps, (found_oc, empty_pr))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=3.5),
+        ):
+            res_sea = action._walk_guarded(rt, _WalkAdapter(), ("forward",), 0.85, ocean_side=None, stop_on_ocean=True)
+        self.assertEqual(res_sea, "ocean")
+        self.assertEqual(key_events, [("down", "W"), ("up", "W")])
+
     def test_strict_solid_releases_without_lead_nudge_and_graded_cancel_cooldown(self) -> None:
         import navigation.controller as nav_ctrl
         import task_control as tc_mod

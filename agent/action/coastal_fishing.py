@@ -1734,7 +1734,30 @@ class CoastalFishingAction(CustomAction):
                         adapter._up(fwd_b)
                         walking = False
                     lost_coast_ticks += 1
-                    if lost_coast_ticks >= 12:
+                    # First rotate up to ~80-90 deg toward the expected ocean side (4 ticks x 135px),
+                    # then take one short motion-guarded seaward step so wide shallow shoals or sandy
+                    # coves pull the water right back into view without ever spinning 180 deg backward
+                    # onto the beach we just came from.
+                    if lost_coast_ticks == 4:
+                        probe_res = self._walk_guarded(
+                            runtime,
+                            adapter,
+                            ("forward",),
+                            0.85,
+                            ocean_side=None,
+                            tracker=adaptive_tracker,
+                            stop_on_ocean=True,
+                        )
+                        if runtime.stopped:
+                            return False
+                        if probe_res == "ocean":
+                            lost_coast_ticks = 0
+                            prev_motion_frame = None
+                            continue
+                        if probe_res == "stalled":
+                            # Blocked by an inland boulder/cliff while probing seaward -> recover now.
+                            lost_coast_ticks = 6
+                    if lost_coast_ticks >= 6:
                         lost_coast_ticks = 0
                         runtime.log("视野内暂未看到深海，正在原地环顾并尝试绕障返回海岸线……", detail=True)
                         rec_side, rec_ok = self._reacquire_lost_coast(
@@ -1768,7 +1791,7 @@ class CoastalFishingAction(CustomAction):
                         runtime.log("已偏离海岸较远且周围未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
                         break
                     # Gently yaw in place toward the expected ocean side to re-acquire shoreline.
-                    search_dx = -165 if ocean_side == "left" else 165
+                    search_dx = -135 if ocean_side == "left" else 135
                     relative_camera(runtime.controller, search_dx, 0)
                     runtime.sleep(0.10)
                     continue
@@ -1786,12 +1809,12 @@ class CoastalFishingAction(CustomAction):
                 if abs(err_x) > 215.0:
                     # Sharp bend (cape/bay/wide coral shoal): turn in place before walking forward.
                     # On wide shallow shoals where we are simply standing far inland from the water
-                    # edge, take one short guarded step forward after turning halfway so we close the
-                    # lateral gap instead of timing out into an unnecessary 180-deg turnaround.
+                    # edge, take one short motion-guarded seaward step after turning partway so we
+                    # close the lateral gap instead of timing out into an unnecessary 180-deg U-turn.
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
-                    dx = int(max(-260, min(260, round(err_x * 0.55))))
+                    dx = int(max(-260, min(260, round(err_x * 0.50))))
                     relative_camera(runtime.controller, dx, 0)
                     last_err_x = err_x
                     prev_motion_frame = None
@@ -1801,10 +1824,10 @@ class CoastalFishingAction(CustomAction):
                         or (ocean_side == "right" and err_x > 215.0)
                     )
                     if (
-                        turn_in_place_ticks == 5
+                        turn_in_place_ticks == 4
                         and turning_seaward
-                        and coast.ocean_ratio >= 0.08
-                        and coast.front_ocean_ratio < 0.40
+                        and coast.ocean_ratio >= 0.03
+                        and coast.front_ocean_ratio < 0.35
                     ):
                         step_res = self._walk_guarded(
                             runtime,
@@ -1813,7 +1836,6 @@ class CoastalFishingAction(CustomAction):
                             0.65,
                             ocean_side=ocean_side,
                             tracker=adaptive_tracker,
-                            stop_if_ocean_lost=True,
                         )
                         if runtime.stopped:
                             return False
