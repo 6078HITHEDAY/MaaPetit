@@ -207,6 +207,30 @@ def _lines_compatible(
     return perp <= max_perp_px
 
 
+def _segments_match_static_bg(
+    seg: tuple[int, int, int, int],
+    bg_seg: tuple[int, int, int, int],
+    *,
+    max_angle_deg: float = 18.0,
+    max_perp_px: float = 28.0,
+    margin_px: float = 36.0,
+) -> bool:
+    """Return True when `seg` overlaps a static background segment sampled during the white-line lift."""
+    if not _lines_compatible(seg, bg_seg, max_angle_deg=max_angle_deg, max_perp_px=max_perp_px):
+        return False
+    bx1, by1, bx2, by2 = bg_seg
+    bvx, bvy = float(bx2 - bx1), float(by2 - by1)
+    blen = math.hypot(bvx, bvy)
+    if blen < 1.0:
+        return False
+    ux, uy = bvx / blen, bvy / blen
+    ax1, ay1, ax2, ay2 = seg
+    p1 = (ax1 - bx1) * ux + (ay1 - by1) * uy
+    p2 = (ax2 - bx1) * ux + (ay2 - by1) * uy
+    lo, hi = (p1, p2) if p1 <= p2 else (p2, p1)
+    return hi >= -margin_px and lo <= blen + margin_px
+
+
 class RoundLineLock:
     """Latch a broad search region around the active fishing line for the current reel round.
 
@@ -561,11 +585,15 @@ class FishingVision:
     def detect_red_line(
         frame: np.ndarray,
         region: tuple[int, int, int, int] | None = None,
+        *,
+        ignore_segments: Iterable[tuple[int, int, int, int]] = (),
     ) -> tuple[int, int, int, int] | None:
         """Detect the taut thin red fishing line (anti-snap signal) and return its 1280x720 segment.
 
-        Ported & scaled 2/3 from `mywen35-beep/XXB` (`FishingVision.HasRedLine`, GPL-3.0),
-        extended to accept an optional per-round search region (`RoundLineLock`).
+        Combines HSV vivid/AA red masks with continuous two-sided redness-ridge verification
+        (rejecting smooth sunset sand gradients, wet shorelines, bridge edges, and solid red
+        props that binary masks slice into thin contours) plus optional static-background
+        segment exclusion learned during the guaranteed white-line hookset lift.
         """
         rx, ry, rw, rh = region if region is not None else RED_LINE_ROI
         fh, fw = frame.shape[:2]
@@ -576,17 +604,20 @@ class FishingVision:
         roi = frame[ry : ry + rh, rx : rx + rw]
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
-        # Game danger fishing line is vivid bright red RGBA(1.0, 0.175, 0.175).
-        # Tier 1 (vivid red, day & night):
+        # Game danger fishing line is vivid bright red RGBA(1.0, 0.175, 0.175) across all 23 fish
+        # configs; under Unity URP ACES Filmic + sunset grading, bright emissive danger red shifts
+        # up to H=5..8 (V~250) while non-danger orange struggle states sit at H=13..20.
+        # Tier 1 (vivid red, day/sunset/night):
         # - High hue [166, 179]: cool/water-blended red; excludes purple Bazaar tiles (H<=162)
         #   and dull dark wet shoreline sand borders (S<=95, V<=135).
         # - Pure red [0, 2]: matches linear/sRGB and gamma-blended red core.
-        # - Warm red [3, 6]: high saturation excludes salmon sand, sunset wood, and non-danger orange.
+        # - Warm red [3, 8]: high saturation & brightness catches sunset ACES-skewed danger red
+        #   while the two-sided continuous redness-ridge check rejects sunset sand gradients.
         # Tier 2 (bright AA pure red): catches thin 1.5-2px anti-aliased red lines over sunlit teal
         # water, white caustics, and surf foam where saturation dips to 75..110 while brightness stays high.
         mask_high_vivid = cv2.inRange(hsv, np.array([166, 110, 140], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
         mask_pure_vivid = cv2.inRange(hsv, np.array([0, 130, 150], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
-        mask_warm_vivid = cv2.inRange(hsv, np.array([3, 180, 150], dtype=np.uint8), np.array([6, 255, 255], dtype=np.uint8))
+        mask_warm_vivid = cv2.inRange(hsv, np.array([3, 185, 180], dtype=np.uint8), np.array([8, 255, 255], dtype=np.uint8))
         mask_high_aa = cv2.inRange(hsv, np.array([170, 75, 165], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
         mask_pure_aa = cv2.inRange(hsv, np.array([0, 95, 180], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
         red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
@@ -609,97 +640,140 @@ class FishingVision:
         if lines is None or len(lines) == 0:
             return None
 
-        best_seg: tuple[int, int, int, int] | None = None
-        best_len = 0.0
-        for item in lines:
-            x1, y1, x2, y2 = (int(v) for v in item[0])
-            length = math.hypot(x2 - x1, y2 - y1)
-            if length > best_len:
-                best_len = length
-                best_seg = (x1, y1, x2, y2)
+        candidates = sorted(
+            (
+                (math.hypot(int(item[0][2]) - int(item[0][0]), int(item[0][3]) - int(item[0][1])), tuple(int(v) for v in item[0]))
+                for item in lines
+            ),
+            reverse=True,
+        )
+        ignored = tuple(ignore_segments) if ignore_segments else ()
 
-        if best_seg is None or best_len < 75.0:
-            return None
+        # Continuous redness map R - max(G, B): a glowing 1D fishing line forms a sharp two-sided
+        # ridge above BOTH perpendicular flanks, whereas smooth sunset sand isocontours and step
+        # edges (shorelines, bridges, lanterns) have near-zero contrast on at least one side.
+        b_ch = roi[:, :, 0].astype(np.int16)
+        g_ch = roi[:, :, 1].astype(np.int16)
+        r_ch = roi[:, :, 2].astype(np.int16)
+        redness = r_ch - np.maximum(g_ch, b_ch)
+        ys: np.ndarray | None = None
+        xs: np.ndarray | None = None
+        checked = 0
 
-        x1, y1, x2, y2 = best_seg
-        ux = (x2 - x1) / best_len
-        uy = (y2 - y1) / best_len
-        nx, ny = -uy, ux
-
-        sample_count = 40
-        thicknesses: list[int] = []
-        hit_samples = 0
-        flank_red_hits = 0
-        for i in range(sample_count):
-            t = (i + 0.5) / sample_count
-            cx = x1 + (x2 - x1) * t
-            cy = y1 + (y2 - y1) * t
-            center_x, center_y = int(round(cx)), int(round(cy))
-            if not (0 <= center_x < rw and 0 <= center_y < rh):
+        for best_len, (x1, y1, x2, y2) in candidates:
+            if best_len < 75.0 or checked >= 4:
+                break
+            global_seg = (rx + x1, ry + y1, rx + x2, ry + y2)
+            if ignored and any(_segments_match_static_bg(global_seg, bg) for bg in ignored):
                 continue
-            found_center = False
-            for d in (0, -1, 1, -2, 2):
-                px = int(round(cx + nx * d))
-                py = int(round(cy + ny * d))
-                if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                    found_center = True
-                    break
-            if not found_center:
+            checked += 1
+
+            ux = (x2 - x1) / best_len
+            uy = (y2 - y1) / best_len
+            nx, ny = -uy, ux
+
+            sample_count = 40
+            thicknesses: list[int] = []
+            ridges: list[float] = []
+            hit_samples = 0
+            flank_red_hits = 0
+            for i in range(sample_count):
+                t = (i + 0.5) / sample_count
+                cx = x1 + (x2 - x1) * t
+                cy = y1 + (y2 - y1) * t
+                center_x, center_y = int(round(cx)), int(round(cy))
+                if not (0 <= center_x < rw and 0 <= center_y < rh):
+                    continue
+                found_center = False
+                center_red = -999
+                peak_d = 0
+                for d in (0, -1, 1, -2, 2):
+                    px = int(round(cx + nx * d))
+                    py = int(round(cy + ny * d))
+                    if 0 <= px < rw and 0 <= py < rh:
+                        rv = int(redness[py, px])
+                        if rv > center_red:
+                            center_red = rv
+                            peak_d = d
+                        if red_mask[py, px] > 0:
+                            found_center = True
+                if not found_center:
+                    continue
+                hit_samples += 1
+                # Center thickness & flank sampling on the actual local redness peak (not the
+                # straight Hough chord) so slight close-range curvature never pushes one flank
+                # into the line's own glow halo.
+                pcx = cx + nx * peak_d
+                pcy = cy + ny * peak_d
+                width = 1
+                for step in range(1, 11):
+                    px = int(round(pcx + nx * step))
+                    py = int(round(pcy + ny * step))
+                    if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
+                        width += 1
+                    else:
+                        break
+                for step in range(1, 11):
+                    px = int(round(pcx - nx * step))
+                    py = int(round(pcy - ny * step))
+                    if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
+                        width += 1
+                    else:
+                        break
+                thicknesses.append(width)
+                # Isolated thin fishing line has non-red water/background on both perpendicular flanks;
+                # measure both binary flank occupancy and continuous two-sided redness ridge contrast.
+                pos_flank: list[int] = []
+                neg_flank: list[int] = []
+                for d in (7, 9, 12):
+                    px = int(round(pcx + nx * d))
+                    py = int(round(pcy + ny * d))
+                    if 0 <= px < rw and 0 <= py < rh:
+                        if red_mask[py, px] > 0:
+                            flank_red_hits += 1
+                        pos_flank.append(int(redness[py, px]))
+                    px = int(round(pcx - nx * d))
+                    py = int(round(pcy - ny * d))
+                    if 0 <= px < rw and 0 <= py < rh:
+                        if red_mask[py, px] > 0:
+                            flank_red_hits += 1
+                        neg_flank.append(int(redness[py, px]))
+                if pos_flank and neg_flank:
+                    ridges.append(min(center_red - float(np.median(pos_flank)), center_red - float(np.median(neg_flank))))
+
+            if hit_samples < 26 or not thicknesses or not ridges:
                 continue
-            hit_samples += 1
-            width = 1
-            for step in range(1, 11):
-                px = int(round(cx + nx * step))
-                py = int(round(cy + ny * step))
-                if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                    width += 1
-                else:
-                    break
-            for step in range(1, 11):
-                px = int(round(cx - nx * step))
-                py = int(round(cy - ny * step))
-                if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                    width += 1
-                else:
-                    break
-            thicknesses.append(width)
-            # Isolated thin fishing line has non-red water on both perpendicular flanks;
-            # solid red outfits/banners/roofs fill the ±7..12px flanking bands.
-            for d in (-12, -9, -7, 7, 9, 12):
-                px = int(round(cx + nx * d))
-                py = int(round(cy + ny * d))
-                if 0 <= px < rw and 0 <= py < rh and red_mask[py, px] > 0:
-                    flank_red_hits += 1
+            median_thickness = float(np.median(thicknesses))
+            if median_thickness > 6.5:
+                continue
+            if (flank_red_hits / max(1, hit_samples * 6)) > 0.18:
+                continue
+            if float(np.median(ridges)) < 45.0:
+                continue
 
-        if hit_samples < 26 or not thicknesses:
-            return None
-        median_thickness = float(np.median(thicknesses))
-        if median_thickness > 6.5:
-            return None
-        if (flank_red_hits / max(1, hit_samples * 6)) > 0.18:
-            return None
+            if ys is None or xs is None:
+                ys, xs = np.nonzero(red_mask)
+            if xs.size == 0:
+                return None
+            dx = xs.astype(np.float32) - float(x1)
+            dy = ys.astype(np.float32) - float(y1)
+            proj = dx * ux + dy * uy
+            perp = np.abs(dx * nx + dy * ny)
+            near = (perp <= 6.0) & (proj >= 0.0) & (proj <= best_len)
+            near_proj = proj[near]
+            if near_proj.size < 25:
+                continue
 
-        ys, xs = np.nonzero(red_mask)
-        if xs.size == 0:
-            return None
-        dx = xs.astype(np.float32) - float(x1)
-        dy = ys.astype(np.float32) - float(y1)
-        proj = dx * ux + dy * uy
-        perp = np.abs(dx * nx + dy * ny)
-        near = (perp <= 6.0) & (proj >= 0.0) & (proj <= best_len)
-        near_proj = proj[near]
-        if near_proj.size < 25:
-            return None
-
-        bins = 9
-        bin_idx = np.clip((near_proj / best_len * bins).astype(np.int32), 0, bins - 1)
-        counts = np.bincount(bin_idx, minlength=bins)
-        min_bin_px = 4 if best_len < 130.0 else 5
-        min_active_bins = 6 if best_len < 130.0 else 4
-        active_bins = int(np.sum(counts >= min_bin_px))
-        if active_bins < min_active_bins:
-            return None
-        return (rx + x1, ry + y1, rx + x2, ry + y2)
+            bins = 9
+            bin_idx = np.clip((near_proj / best_len * bins).astype(np.int32), 0, bins - 1)
+            counts = np.bincount(bin_idx, minlength=bins)
+            min_bin_px = 4 if best_len < 130.0 else 5
+            min_active_bins = 6 if best_len < 130.0 else 4
+            active_bins = int(np.sum(counts >= min_bin_px))
+            if active_bins < min_active_bins:
+                continue
+            return global_seg
+        return None
 
     @classmethod
     def has_red_line(
@@ -891,6 +965,8 @@ def run_reel_loop(
     reel_start = now_fn()
     reel_deadline = reel_start + reel_timeout
     line_lock = RoundLineLock(bounds=red_line_bounds)
+    bg_ignore_segments: list[tuple[int, int, int, int]] = []
+    last_bg_sample_at = -1e9
     tab_visible_streak = 0
     red_active = False
     red_clear_streak = 0
@@ -900,6 +976,17 @@ def run_reel_loop(
     hold_started_at: float | None = None
     outcome = "timeout"
     dialogue_frame: np.ndarray | None = None
+
+    def _detect_red(img: np.ndarray, *, region: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
+        if bg_ignore_segments:
+            try:
+                seg = vision.detect_red_line(img, region=region, ignore_segments=tuple(bg_ignore_segments))
+            except TypeError:
+                seg = vision.detect_red_line(img, region=region)
+                if seg is not None and any(_segments_match_static_bg(seg, bg) for bg in bg_ignore_segments):
+                    return None
+            return seg
+        return vision.detect_red_line(img, region=region)
 
     def _can_drive() -> bool:
         if not adapter.window_alive():
@@ -984,7 +1071,19 @@ def run_reel_loop(
                     tab_visible_streak = 0
 
             # Priority 3: Initial hookset lift protection (unconditional hold, ignore early splash).
+            # Across all 23 fish configs, minimum time to first danger state is 1.30s; any red-line
+            # candidate appearing during 0.35..0.95s is guaranteed static background clutter (red
+            # outfits, NPCs, bridge railings, sunset edges) and is suppressed for the rest of the round.
             if elapsed < initial_lift_s:
+                if (
+                    0.35 <= elapsed <= min(0.95, initial_lift_s - 0.10)
+                    and len(bg_ignore_segments) < 6
+                    and (now - last_bg_sample_at) >= 0.20
+                ):
+                    last_bg_sample_at = now
+                    bg_seg = _detect_red(frame, region=red_line_bounds)
+                    if bg_seg is not None and not any(_segments_match_static_bg(bg_seg, old) for old in bg_ignore_segments):
+                        bg_ignore_segments.append(bg_seg)
                 if not _hold(True):
                     outcome = "focus_lost"
                     break
@@ -1005,13 +1104,13 @@ def run_reel_loop(
             # Search locked region first for speed, but always fall back to full `red_line_bounds`
             # when missed so a fish pulled closer or darting sideways in round 2/3 never goes blind.
             if line_lock.region is not None:
-                red_seg = vision.detect_red_line(frame, region=line_lock.region)
+                red_seg = _detect_red(frame, region=line_lock.region)
                 if red_seg is None:
-                    red_seg = vision.detect_red_line(frame, region=red_line_bounds)
+                    red_seg = _detect_red(frame, region=red_line_bounds)
                     if red_seg is not None:
                         line_lock.reset()
             else:
-                red_seg = vision.detect_red_line(frame, region=red_line_bounds)
+                red_seg = _detect_red(frame, region=red_line_bounds)
             if red_seg is not None:
                 line_lock.observe(red_seg)
                 red_clear_streak = 0

@@ -2194,6 +2194,63 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             cv_mod.cv2.line(diag, (500, 380), (560, 320), blended, thickness=2, lineType=cv_mod.cv2.LINE_AA)
             self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(diag))
 
+        # 7. Smooth sunset beach gradient (where binary HSV slices a thin H=6..8 isocontour out of
+        # orange sand whose flanks have near-identical continuous redness) must be rejected by the
+        # two-sided continuous redness ridge check, while a real glowing ACES sunset red line
+        # (RGB 254,98,44) crossing sunset water/sand passes cleanly.
+        sunset_grad = np.full((720, 1280, 3), (54, 82, 182), dtype=np.uint8)
+        cv_mod.cv2.line(sunset_grad, (100, 455), (220, 415), (52, 79, 185), thickness=3)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(sunset_grad))
+
+        sunset_real = np.full((720, 1280, 3), (65, 85, 110), dtype=np.uint8)
+        cv_mod.cv2.line(sunset_real, (420, 330), (600, 450), (44, 98, 254), thickness=3, lineType=cv_mod.cv2.LINE_AA)
+        self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(sunset_real))
+
+    def test_run_reel_loop_suppresses_static_background_red_feature_from_white_lift(self) -> None:
+        """Static background red features visible during the initial white-line lift never trigger releases,
+        while a real red fishing line appearing later at a different position still pulses cleanly."""
+        adapter = self._FakeClockAdapter()
+        static_bg_seg = (180, 260, 290, 245)  # e.g. static red outfit/railing visible from t=0
+        real_line_seg = (420, 330, 600, 450)  # real danger red line appearing at t=1.60..2.10s
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        def _detect_red(_frame, region=None, ignore_segments=()):
+            del region
+            candidates = [static_bg_seg]
+            if 1.60 <= adapter.now < 2.10:
+                candidates.append(real_line_seg)
+            for seg in candidates:
+                if any(fv_mod._segments_match_static_bg(seg, bg) for bg in ignore_segments):
+                    continue
+                return seg
+            return None
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter.now >= 2.50,
+            detect_red_line=_detect_red,
+        )
+
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=False,
+        )
+        self.assertEqual(res.outcome, "caught")
+        # Only the real red line burst at 1.60..2.10s triggers red_events (1 event); static bg is ignored!
+        self.assertEqual(res.red_events, 1)
+        # Zero releases during the non-red period [1.10, 1.59] despite static_bg_seg persisting!
+        early_ups = [ts for ts, kind in adapter.events if kind == "up" and 1.00 <= ts < 1.58]
+        self.assertEqual(early_ups, [])
+
     def test_is_cast_line_active_prevents_retract_loop_on_eating_or_fading_tab(self) -> None:
         """Never treat hidden Tab during eating or half-faded retract HUD as an active cast line."""
         vision = SimpleNamespace(
