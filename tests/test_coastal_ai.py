@@ -226,7 +226,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         self.assertFalse(ok)
 
-    def test_aim_reticle_persists_calibrated_gain_across_casts(self) -> None:
+    def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
 
@@ -248,17 +248,15 @@ class TestCoastalAIHelpers(unittest.TestCase):
         adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
         fvision = SimpleNamespace(tool_tab_ready=False)
 
-        # Real-like coastal instance carrying persistent reticle_gain_x/y across casts.
         coastal = cv_mod.CoastalVision()
-        self.assertFalse(coastal.reticle_gain_calibrated)
 
-        # Cast 1: starts at 620, fish at 480 (dx=-140px). Uncalibrated first step caps at -320 counts,
-        # and this PC's true ratio is ~5.0 counts/px so reticle lands at 556 (moved -64px) -> hit.
+        # Case 1: approach lands on outer rim at 556 (76px from live AI fish center 480)
+        # -> conservative approach step (<=320) + 1 safe center-nudge to 510!
         moves_1: list[tuple[int, int]] = []
         seq_1 = iter([
             cv_mod.CastReticle("miss", 620, 340, 0.9, 0.45, 18, 120),
             cv_mod.CastReticle("hit", 556, 340, 0.95, 0.96, 0, 195),
-            cv_mod.CastReticle("hit", 495, 340, 0.95, 0.97, 0, 198),
+            cv_mod.CastReticle("hit", 510, 340, 0.95, 0.97, 0, 198),
         ])
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq_1, None)
         ai_fish_1 = cv_mod.FishShadow(480.0, 340.0, 400, 80.0, (460, 325, 40, 30), 160.0, False, "ai_fish")
@@ -275,13 +273,11 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertEqual(res1.status, "hit_cast")
-        self.assertTrue(coastal.reticle_gain_calibrated)
-        self.assertGreater(coastal.reticle_gain_x, 3.8)
-        # Cast 1 hit at 538 (58px off AI center 480) -> performed 1 safe center-nudge to 495!
-        self.assertEqual(res1.drop_xy, (495, 340))
+        self.assertLessEqual(abs(moves_1[0][0]), 320)
+        self.assertEqual(res1.drop_xy, (510, 340))
         self.assertEqual(len(moves_1), 2)
 
-        # Cast 2: same 140px offset -> uses persisted calibrated gain directly on step 1!
+        # Case 2: approach already lands near center at 492 (12px from 480) -> immediate release, zero extra nudge!
         moves_2: list[tuple[int, int]] = []
         seq_2 = iter([
             cv_mod.CastReticle("miss", 620, 340, 0.9, 0.45, 18, 120),
@@ -300,9 +296,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertEqual(res2.status, "hit_cast")
-        # Step 1 of Cast 2 was larger than Step 1 of Cast 1 thanks to persisted calibrated gain,
-        # and landing at 492 (12px from center 480) released immediately with ZERO extra nudge!
-        self.assertGreater(abs(moves_2[0][0]), abs(moves_1[0][0]))
         self.assertEqual(len(moves_2), 1)
         self.assertEqual(res2.drop_xy, (492, 340))
 
@@ -386,7 +379,6 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # while `initial_target` (293, 322) is stale pre-aim coordinates (49px away).
         # Must release immediately without nudging left toward stale pre-aim coords!
         coastal = cv_mod.CoastalVision()
-        coastal.reticle_gain_calibrated = True
         coastal.detect_cast_reticle = lambda _f, **kw: cv_mod.CastReticle("hit", 342, 330, 0.96, 0.97, 0, 195)
         pre_aim_fish = cv_mod.FishShadow(293.0, 322.0, 3390, 88.0, (265, 300, 56, 44), 350.0, False, "ai_fish")
 

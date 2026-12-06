@@ -2252,10 +2252,6 @@ class CoastalVision:
         self._bobber_templates: list[tuple[str, float, np.ndarray]] = []
         self._bobber_templates_half: list[tuple[str, float, np.ndarray]] = []
         self._last_bobber_scale: float | None = None
-        # Cross-cast calibrated mouse-counts-per-pixel gain (persisted across casts within a task).
-        self.reticle_gain_x: float = 3.2
-        self.reticle_gain_y: float = 3.2
-        self.reticle_gain_calibrated: bool = False
         self._load_templates()
 
     def _load_gray(self, filename: str) -> np.ndarray | None:
@@ -2596,11 +2592,10 @@ def aim_and_cast_reticle(
     vel_samples = 0
     last_fish_at = task_time.monotonic()
     # Verified from live SeizeInput telemetry: ~3.5-4.5 mouse counts per 1280x720 reticle px.
-    # Reuse cross-cast calibrated gain from `coastal` when available, starting slightly
-    # conservative (3.2) on the first cast and self-calibrating on observed displacement.
-    gain_x = float(getattr(coastal, "reticle_gain_x", 3.2))
-    gain_y = float(getattr(coastal, "reticle_gain_y", 3.2))
-    gain_calibrated = bool(getattr(coastal, "reticle_gain_calibrated", False))
+    # Start slightly conservative (3.2) and self-calibrate on observed displacement.
+    gain_x = 3.2
+    gain_y = 3.2
+    gain_calibrated = False
     prev_ret: CastReticle | None = None
     prev_move: tuple[int, int] | None = None
     last_water_ret: tuple[int, int] | None = None
@@ -2708,12 +2703,6 @@ def aim_and_cast_reticle(
                         updated_gain = True
                 if updated_gain:
                     gain_calibrated = True
-                    if hasattr(coastal, "reticle_gain_x"):
-                        coastal.reticle_gain_x = gain_x
-                    if hasattr(coastal, "reticle_gain_y"):
-                        coastal.reticle_gain_y = gain_y
-                    if hasattr(coastal, "reticle_gain_calibrated"):
-                        coastal.reticle_gain_calibrated = True
 
             # Fast real-time solid-ring lock-on BEFORE running fish shadow detection so a
             # confirmed solid ring releases immediately instead of waiting ~200 ms or drifting
@@ -3080,19 +3069,11 @@ def aim_and_cast_reticle(
                     dx = int(max(-280, min(280, round(off_x * gain_x))))
                     dy = int(max(-220, min(220, round(off_y * gain_y))))
                 else:
-                    if ret.state == "red":
-                        scale_boost = 1.05
-                        max_dx, max_dy = 620, 250
-                    elif gain_calibrated:
-                        # Gain is calibrated for this PC -> jump directly toward the live fish
-                        # center in 1-2 moves instead of creeping in tiny steps.
-                        scale_boost = 0.92
-                        max_dx, max_dy = 620, 250
-                    else:
-                        # First uncalibrated step stays conservative so high-sensitivity PCs
-                        # never overshoot past the fish before measuring true mouse gain.
-                        scale_boost = 0.85
-                        max_dx, max_dy = 320, 210
+                    scale_boost = 1.05 if ret.state == "red" else 0.85
+                    # Keep each on-water step <= ~85 px (smaller than the ~115 px solid-ring lock
+                    # diameter) so moving across a fish never skips past a solid ring between frames.
+                    max_dx = 520 if ret.state == "red" else 320
+                    max_dy = 260 if ret.state == "red" else 210
                     dx = int(max(-max_dx, min(max_dx, round(ex * gain_x * scale_boost))))
                     # Note: relative_camera caps |dy| <= 300; stay safely within +-260.
                     dy = int(max(-max_dy, min(max_dy, round(ey * gain_y * scale_boost))))
