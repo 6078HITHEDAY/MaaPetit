@@ -69,7 +69,7 @@ from fishing_vision import (
     retract_cast_and_wait,
     run_reel_loop,
 )
-from food_vision import FoodVision, perform_safe_eat
+from food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
 from navigation.controller import ForegroundInput, relative_camera
 from registration import agent_action
 from task_control import task_time
@@ -782,11 +782,18 @@ class CoastalFishingAction(CustomAction):
                         runtime.log("检测到背包已满或钓具状态提示，海岸巡逻钓鱼安全停止。")
                         break
 
-                # 2. Dismiss lingering catch/dialogue bubble.
-                if detector.detect(frame) is not None:
+                # 2. Dismiss lingering catch/dialogue bubble or "还不是很饿" overeat confirmation choice.
+                d_hit = detector.detect(frame)
+                if d_hit is not None:
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
+                    if d_hit.kind == "choice" and dismiss_overeat_confirm(runtime, frame):
+                        prev_motion_frame = None
+                        place_history.clear()
+                        place_warned = False
+                        stall_grace_until = task_time.monotonic() + 2.0
+                        continue
                     runtime.press_key("skip", post_delay=0.45)
                     prev_motion_frame = None
                     place_history.clear()

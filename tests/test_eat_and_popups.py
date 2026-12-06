@@ -19,11 +19,17 @@ from fishing_vision import (
 )
 from food_vision import (
     FoodStatus,
+    OVEREAT_BUBBLE_ROI,
+    OVEREAT_CHOICE_ROI,
     VK_ESCAPE,
     VK_Z,
     dismiss_overeat_confirm,
     is_overeat_confirm_texts,
     perform_safe_eat,
+)
+from daily.exploration import (
+    DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
+    match_dialogue_choice_blacklist,
 )
 
 
@@ -121,10 +127,57 @@ class _FakeFishingVision:
 
 class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
     def test_overeat_confirm_text_matching(self) -> None:
+        self.assertTrue(is_overeat_confirm_texts(["现在似乎还不是很饿，", "需要吃饭吗？"]))
         self.assertTrue(is_overeat_confirm_texts(["角色还不是很饿，继续食用将无法完全恢复力气", "取消", "确认"]))
         self.assertTrue(is_overeat_confirm_texts(["当前饱食度已满，是否继续食用？"]))
         self.assertFalse(is_overeat_confirm_texts(["种星月卡每日福利", "点击任意处领取奖励"]))
         self.assertFalse(is_overeat_confirm_texts(["获得物品", "点击屏幕继续"]))
+
+    def test_overeat_rois_cover_real_dialogue_bubble_and_choice_capsules(self) -> None:
+        def _box_inside(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int]) -> bool:
+            ix, iy, iw, ih = inner
+            ox, oy, ow, oh = outer
+            return ix >= ox and iy >= oy and (ix + iw) <= (ox + ow) and (iy + ih) <= (oy + oh)
+
+        # Real 1280x720 measurements from in-game overeat prompt screenshot:
+        continue_pill = (862, 354, 125, 46)
+        cancel_pill = (862, 410, 88, 47)
+        bubble_text = (537, 574, 194, 58)
+        self.assertTrue(_box_inside(continue_pill, OVEREAT_CHOICE_ROI))
+        self.assertTrue(_box_inside(cancel_pill, OVEREAT_CHOICE_ROI))
+        self.assertTrue(_box_inside(bubble_text, OVEREAT_BUBBLE_ROI))
+
+    def test_dismiss_overeat_confirm_uses_choice_roi_and_clicks_cancel(self) -> None:
+        continue_box = (862, 354, 125, 46)
+        cancel_box = (862, 410, 88, 47)
+        seen_rois: list[tuple[int, int, int, int]] = []
+
+        class _RoiAwareRuntime(_FakeRuntime):
+            def ocr(self, *, roi=None, frame=None):
+                del frame
+                seen_rois.append(tuple(roi))
+                if tuple(roi) == OVEREAT_CHOICE_ROI:
+                    return [
+                        _FakeOCRHit("继续食用", box=continue_box),
+                        _FakeOCRHit("取消", box=cancel_box),
+                    ]
+                if tuple(roi) == OVEREAT_BUBBLE_ROI:
+                    return [_FakeOCRHit("现在似乎还不是很饿，需要吃饭吗？", box=(537, 574, 194, 58))]
+                return []
+
+        rt = _RoiAwareRuntime(frames=["prompt"], ocr_by_frame={})
+        self.assertTrue(dismiss_overeat_confirm(rt, "prompt"))
+        # Choice ROI alone suffices when `继续食用` + `取消` are both visible (1 OCR call).
+        self.assertEqual(seen_rois, [OVEREAT_CHOICE_ROI])
+        self.assertEqual(rt.clicked_boxes, [cancel_box])
+        self.assertEqual(rt.keys, [])
+
+    def test_dialogue_choice_blacklist_protects_continue_eating_option(self) -> None:
+        matched = match_dialogue_choice_blacklist(
+            ["继续食用", "取消"],
+            DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
+        )
+        self.assertEqual(matched, "继续食用")
 
     def test_perform_safe_eat_waits_for_slow_animation_without_double_z(self) -> None:
         # Hunger stays 0 for 3 polls while chewing (~1.5-2.0s), then updates to >0 on poll 4.

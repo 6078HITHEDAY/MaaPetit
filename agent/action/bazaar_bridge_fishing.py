@@ -69,7 +69,7 @@ from fishing_vision import (
     retract_cast_and_wait,
     run_reel_loop,
 )
-from food_vision import FoodVision, perform_safe_eat
+from food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
 from game_keys import Binding
 from navigation.beacon_nav import VK_LSHIFT, _is_sprinting
 from navigation.controller import ForegroundInput, relative_camera
@@ -965,7 +965,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 runtime.log("检测到背包已满或钓具状态提示，街市绕桥钓鱼安全停止。")
                 return ("stop", catches_added, casts_added, eats_added)
 
-            if detector.detect(frame) is not None:
+            d_hit = detector.detect(frame)
+            if d_hit is not None:
+                if d_hit.kind == "choice" and dismiss_overeat_confirm(runtime, frame):
+                    continue
                 runtime.press_key("skip", post_delay=0.45)
                 continue
 

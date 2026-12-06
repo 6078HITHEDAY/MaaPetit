@@ -114,6 +114,10 @@ DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
     "下次再说",
     "先不了",
     "再见",
+    # 进食确认对话，避免自动对话误点继续食用浪费食物
+    "继续食用",
+    "确定食用",
+    "确认食用",
 )
 _KEYWORD_SPLIT_RE = re.compile(r"[,，、;；\s]+")
 _PICKUP_SEP_RE = re.compile(r"[\s·•:：]+")
@@ -1462,7 +1466,11 @@ class Exploration(Runtime):
                     in_eat_anim = last_eat_at > 0.0 and (now_e - last_eat_at) < self.AUTO_EAT_GUARD
                     if in_eat_anim:
                         eat_blocks_stamina_tools = True
-                    if not in_dialogue_guard and frame is not None and adapter.foreground() and not self.stopped:
+                    if frame is not None and adapter.foreground() and not self.stopped:
+                        # The overeat prompt ("现在似乎还不是很饿，需要吃饭吗？" + 继续食用/取消)
+                        # renders as a dialogue choice bubble, so `dialogue_active_now` is True
+                        # while it is open. Check and cancel it BEFORE the `in_dialogue_guard`
+                        # check whenever Auto-Eat itself recently pressed Z.
                         if (
                             dismiss_overeat_confirm is not None
                             and last_eat_at > 0.0
@@ -1475,7 +1483,7 @@ class Exploration(Runtime):
                             eat_cooldown_until = wall_time.monotonic() + self.AUTO_EAT_COOLDOWN
                             schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
                             eat_blocks_stamina_tools = True
-                        else:
+                        elif not in_dialogue_guard:
                             food_st = self._food_vision.inspect(frame)
                             if food_st.should_eat:
                                 if now_e >= eat_cooldown_until:

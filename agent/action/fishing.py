@@ -57,7 +57,7 @@ from fishing_vision import (
     run_reel_loop,
     set_left_hold as _set_left_hold,
 )
-from food_vision import FoodVision, perform_safe_eat
+from food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
 from registration import agent_action
 from task_control import task_time
 
@@ -181,10 +181,14 @@ class FishingAction(CustomAction):
                     runtime.log("检测到背包已满或钓具状态提示，自动钓鱼安全停止。")
                     break
 
-                # Dismiss any lingering catch/dialogue bubble before casting.
-                if detector.detect(pre_frame) is not None:
-                    runtime.press_key("skip", post_delay=0.5)
-                    pre_frame = runtime.capture()
+                # Dismiss any lingering catch/dialogue bubble or overeat confirmation choice before casting.
+                d_hit = detector.detect(pre_frame)
+                if d_hit is not None:
+                    if d_hit.kind == "choice" and dismiss_overeat_confirm(runtime, pre_frame):
+                        pre_frame = runtime.capture()
+                    else:
+                        runtime.press_key("skip", post_delay=0.5)
+                        pre_frame = runtime.capture()
 
                 # Clear daily-reset monthly card / item-reward / overeat modals blocking the HUD.
                 if (

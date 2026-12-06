@@ -33,12 +33,17 @@ VK_ESCAPE = 27
 FOOD_Z_ROI = (1072, 588, 42, 34)
 HUNGER_ZERO_ROI = (1006, 560, 38, 32)
 FOOD_SLOT_ROI = (1066, 554, 52, 46)
-# Center confirmation dialog ROI (covers "还不是很饿 / 无法恢复体力" popup & 取消/确认 buttons).
-OVEREAT_MODAL_ROI = (280, 180, 720, 420)
+# Calibrated from real 1280x720 《星布谷地》 overeat prompt screenshot:
+# - Cream dialogue bubble: "现在似乎还不是很饿，需要吃饭吗？" at (537, 574, 194, 58)
+# - Right-side choice capsules: "继续食用" (862, 354, 125, 46) & "取消" (862, 410, 88, 47)
+OVEREAT_BUBBLE_ROI = (360, 535, 560, 145)
+OVEREAT_CHOICE_ROI = (820, 260, 420, 250)
 OVEREAT_CANCEL_KEYWORDS = ("取消",)
+OVEREAT_CONTINUE_KEYWORDS = ("继续食用", "确定食用", "确认食用")
 OVEREAT_CONFIRM_KEYWORDS = (
     "还不是很饿",
     "不是很饿",
+    "需要吃饭吗",
     "无法恢复",
     "无法完全恢复",
     "不会恢复",
@@ -62,7 +67,7 @@ EMPTY_SLOT_GRAY_CC_THRESHOLD = 0.78
 
 
 def is_overeat_confirm_texts(texts: Iterable[str]) -> bool:
-    """Return True if OCR lines indicate the game's full-stamina / overeat confirmation dialog."""
+    """Return True if OCR lines indicate the game's full-stamina / overeat confirmation prompt."""
     joined = "".join(t.strip() for t in texts if isinstance(t, str) and t.strip())
     if not joined:
         return False
@@ -70,22 +75,55 @@ def is_overeat_confirm_texts(texts: Iterable[str]) -> bool:
 
 
 def dismiss_overeat_confirm(runtime, frame: np.ndarray | None = None) -> bool:
-    """Detect and cancel the "还不是很饿 / 无法回体力" confirmation popup without eating."""
+    """Detect and cancel the "现在似乎还不是很饿，需要吃饭吗？" choice dialog without eating.
+
+    In 《星布谷地》 this prompt renders as a standard bottom cream dialogue bubble paired with
+    two right-side charcoal choice capsules (`继续食用` and `取消`). Clicking `取消` dismisses
+    it cleanly without consuming food.
+    """
     image = runtime.capture() if frame is None else frame
     if image is None:
         return False
-    hits = runtime.ocr(roi=OVEREAT_MODAL_ROI, frame=image)
-    texts = [getattr(h, "text", "") for h in hits]
-    if not is_overeat_confirm_texts(texts):
+
+    choice_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=image)
+    choice_texts = [getattr(h, "text", "") for h in choice_hits]
+    has_continue_choice = any(
+        any(kw in t for kw in OVEREAT_CONTINUE_KEYWORDS) for t in choice_texts
+    )
+    cancel_hit = next(
+        (
+            h
+            for h in choice_hits
+            if any(kw in getattr(h, "text", "") for kw in OVEREAT_CANCEL_KEYWORDS)
+            and getattr(h, "box", None)
+        ),
+        None,
+    )
+
+    confirmed = has_continue_choice
+    if not confirmed:
+        bubble_hits = runtime.ocr(roi=OVEREAT_BUBBLE_ROI, frame=image)
+        bubble_texts = [getattr(h, "text", "") for h in bubble_hits]
+        confirmed = is_overeat_confirm_texts((*choice_texts, *bubble_texts))
+        if confirmed and cancel_hit is None:
+            cancel_hit = next(
+                (
+                    h
+                    for h in bubble_hits
+                    if any(kw in getattr(h, "text", "") for kw in OVEREAT_CANCEL_KEYWORDS)
+                    and getattr(h, "box", None)
+                ),
+                None,
+            )
+
+    if not confirmed:
         return False
-    for hit in hits:
-        text = getattr(hit, "text", "")
-        if any(kw in text for kw in OVEREAT_CANCEL_KEYWORDS) and getattr(hit, "box", None):
-            runtime.click_box(hit.box, post_delay=0.35)
-            runtime.log("检测到「还不是很饿」进食确认弹窗，已自动取消并继续。", detail=True)
-            return True
+    if cancel_hit is not None:
+        runtime.click_box(cancel_hit.box, post_delay=0.35)
+        runtime.log("检测到「还不是很饿」的进食确认框，已自动取消并继续。", detail=True)
+        return True
     runtime.press_key(VK_ESCAPE, post_delay=0.35)
-    runtime.log("检测到「还不是很饿」进食确认弹窗，已按 Esc 取消并继续。", detail=True)
+    runtime.log("检测到「还不是很饿」的进食确认框，已按 Esc 取消并继续。", detail=True)
     return True
 
 
