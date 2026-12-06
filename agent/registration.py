@@ -17,7 +17,14 @@ _LOCAL_REGISTRATION = ContextVar("local_action_registration", default=False)
 _ACTION_TYPES = {}
 _RECOGNITION_TYPES = {}
 _TELEMETRY_SILENT_ACTIONS = frozenset(
-    {"maapetit.daily_config", "maapetit.feature_settings", "maapetit.game_key"}
+    {
+        "LogMessageAction",
+        "InspectUIAction",
+        "PressConfiguredKeyAction",
+        "maapetit.daily_config",
+        "maapetit.feature_settings",
+        "maapetit.game_key",
+    }
 )
 
 

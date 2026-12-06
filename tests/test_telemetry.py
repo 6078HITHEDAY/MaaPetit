@@ -195,6 +195,22 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(stats["cancel:no_reticle"], 1)
         self.assertEqual(stats["gold_catches"], 1)
 
+    def test_silent_helper_actions_never_emit_task_summary(self):
+        import registration as reg_mod
+
+        for helper_action in (
+            "LogMessageAction",
+            "InspectUIAction",
+            "PressConfiguredKeyAction",
+            "maapetit.daily_config",
+            "maapetit.feature_settings",
+            "maapetit.game_key",
+        ):
+            self.assertIn(helper_action, reg_mod._TELEMETRY_SILENT_ACTIONS)
+        self.assertNotIn("maapetit.coastal_fishing", reg_mod._TELEMETRY_SILENT_ACTIONS)
+        self.assertNotIn("maapetit.bazaar_bridge_fishing", reg_mod._TELEMETRY_SILENT_ACTIONS)
+        self.assertNotIn("maapetit.fishing", reg_mod._TELEMETRY_SILENT_ACTIONS)
+
 
 if __name__ == "__main__":
     unittest.main()
