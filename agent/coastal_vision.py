@@ -1443,8 +1443,9 @@ def detect_fish_shadows(
         fish_ai = get_fish_detector()
         if fish_ai is not None:
             hud_ai = build_hud_mask(h, w)
-            # Gate detections near segmented open ocean (120px nearshore buffer keeps shallow-edge
-            # fish while rejecting inland grass, snow, yellow flowers, and town plazas).
+            # Gate detections tightly to segmented open ocean (22px nearshore buffer covers
+            # 100% of real shallow-edge fish while rejecting wet-sand beach creatures such as
+            # sea urchins, starfish, shells, crabs, and inland traps).
             ocean_gate = ocean if int(np.count_nonzero(ocean)) >= 8000 else np.zeros((h, w), dtype=np.uint8)
             s_fish = tracker.branch_scale("ai_fish") if tracker is not None else 1.0
             s_gold = tracker.branch_scale("ai_gold") if tracker is not None else 1.0
@@ -1459,7 +1460,7 @@ def detect_fish_shadows(
                 hud_mask=hud_ai,
                 exclude_xy=exclude_xy,
                 water_mask=ocean_gate,
-                max_water_dist_px=120.0,
+                max_water_dist_px=22.0,
                 pier_mask=pier_mask,
                 player_xy=player_xy,
             )

@@ -45,7 +45,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # Det 1: gold fish at 1280x720 (700, 260) -> letterbox (350, 142), size (44, 32)
         # Det 2: overlapping reticle at (500, 340) -> letterbox (250, 182) (must be excluded)
         # Det 3: on wooden pier at (960, 300) -> letterbox (480, 162) (must be excluded)
-        # Det 4: far inland at (1150, 300) -> letterbox (575, 162) (must be excluded by water_mask)
+        # Det 4: wet-sand beach creature 50px outside water (x=870) -> letterbox (435, 162) (must be excluded by 22px water gate)
         det = ai_mod.FishDetectorAI(model_path=ai_mod.FISH_MODEL_PATH.with_name("__missing__.onnx"))
         det._net = _FakeNet(
             [
@@ -53,7 +53,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 (350.0, 142.0, 44.0, 32.0, 0.08, 0.76),
                 (250.0, 182.0, 36.0, 28.0, 0.90, 0.01),
                 (480.0, 162.0, 40.0, 30.0, 0.88, 0.02),
-                (575.0, 162.0, 40.0, 30.0, 0.85, 0.02),
+                (435.0, 162.0, 40.0, 30.0, 0.85, 0.02),
             ]
         )
 
@@ -70,7 +70,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             hud_mask=cv_mod.build_hud_mask(720, 1280),
             exclude_xy=(500.0, 340.0),
             water_mask=water,
-            max_water_dist_px=120.0,
+            max_water_dist_px=22.0,
             pier_mask=pier,
         )
         self.assertEqual(len(hits), 2)
