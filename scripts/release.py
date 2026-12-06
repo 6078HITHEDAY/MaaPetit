@@ -14,6 +14,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import tomllib
 import urllib.request
@@ -317,6 +318,7 @@ def write_zip(path: Path, files, base: Path):
 
 def collect_dependency_licenses(output: Path):
     """Keep notices for installed JS packages and locally compiled registry crates."""
+    output = output.resolve()
     index = []
 
     def collect(directory: Path, category: str, name: str, version: str, declared_license):
@@ -347,33 +349,155 @@ def collect_dependency_licenses(output: Path):
 
     cargo_home = Path(os.environ.get("CARGO_HOME") or
                       (ROOT / ".build/cargo" if (ROOT / ".build/cargo").is_dir() else Path.home() / ".cargo"))
-    registry = cargo_home / "registry/src"
-    if not registry.is_dir():
-        raise FileNotFoundError("The Cargo source cache from the client build is required for license collection")
+    registry_src = cargo_home / "registry/src"
+    registry_cache = cargo_home / "registry/cache"
+    if not registry_src.is_dir() and not registry_cache.is_dir():
+        raise FileNotFoundError("The Cargo registry cache from the client build is required for license collection")
+
+    def collect_from_crate_archive(crate_path: Path, name: str, version: str):
+        prefix = f"{name}-{version}/"
+        declared_license = None
+        notices = []
+        dest_root = (output / "licenses/dependencies/cargo" / f"{name.replace('/', '__')}@{version}").resolve()
+        with tarfile.open(crate_path, "r:gz") as archive:
+            members = archive.getmembers()
+            for member in members:
+                if member.isfile() and member.name == f"{prefix}Cargo.toml":
+                    extracted = archive.extractfile(member)
+                    if extracted is not None:
+                        metadata = tomllib.loads(extracted.read().decode("utf-8"))["package"]
+                        declared_license = metadata.get("license")
+                    break
+            for member in members:
+                if not member.isfile() or not member.name.startswith(prefix):
+                    continue
+                relative_str = member.name[len(prefix):]
+                rel_path = PurePosixPath(relative_str)
+                if not rel_path.parts or rel_path.is_absolute() or ".." in rel_path.parts:
+                    continue
+                if any(part in {"node_modules", ".git", "target", "tests"} for part in rel_path.parts[:-1]):
+                    continue
+                if not rel_path.parts[-1].upper().startswith(("LICENSE", "LICENCE", "NOTICE", "COPYRIGHT", "COPYING")):
+                    continue
+                destination = dest_root.joinpath(*rel_path.parts).resolve()
+                if not destination.is_relative_to(dest_root):
+                    raise ValueError(f"Unsafe crate archive path: {member.name}")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                extracted = archive.extractfile(member)
+                if extracted is not None:
+                    with extracted, destination.open("wb") as out_stream:
+                        shutil.copyfileobj(extracted, out_stream)
+                    notices.append(destination.relative_to(output.resolve()).as_posix())
+        index.append({"ecosystem": "cargo", "package": name, "version": version,
+                      "declared_license": declared_license, "notices": notices})
+
     packages = tomllib.loads((ROOT / "client/src-tauri/Cargo.lock").read_text(encoding="utf-8"))["package"]
+    cargo_collected = 0
     for dependency in packages:
         if not dependency.get("source", "").startswith("registry+"):
             continue
-        directories = list(registry.glob(f"*/{dependency['name']}-{dependency['version']}"))
-        if not directories:
-            continue  # Dependencies for other target platforms were not compiled locally.
-        directory = directories[0]
-        metadata = tomllib.loads((directory / "Cargo.toml").read_text(encoding="utf-8"))["package"]
-        collect(directory, "cargo", dependency["name"], dependency["version"], metadata.get("license"))
+        directories = list(registry_src.glob(f"*/{dependency['name']}-{dependency['version']}")) if registry_src.is_dir() else []
+        if directories:
+            directory = directories[0]
+            metadata = tomllib.loads((directory / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+            collect(directory, "cargo", dependency["name"], dependency["version"], metadata.get("license"))
+            cargo_collected += 1
+            continue
+        crates = list(registry_cache.glob(f"*/{dependency['name']}-{dependency['version']}.crate")) if registry_cache.is_dir() else []
+        if crates:
+            collect_from_crate_archive(crates[0], dependency["name"], dependency["version"])
+            cargo_collected += 1
+            continue
+        # Dependencies for other target platforms were not downloaded or compiled locally.
+    if cargo_collected == 0:
+        raise FileNotFoundError("No compiled Cargo crate sources or .crate archives found for license collection")
     path = output / "licenses/dependencies/index.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Preserved license files for {len(index)} installed JS/Rust dependencies.", flush=True)
 
 
-def package(executable: Path):
-    if not executable.is_file():
+CLIENT_CACHE_SCHEMA = 1
+
+
+def expected_client_version() -> str:
+    return read_json(ROOT / "client/package.json")["version"]
+
+
+def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
+    cache_dir = cache_dir.resolve()
+    meta_path = cache_dir / "meta.json"
+    exe_path = cache_dir / "mxu.exe"
+    licenses_dir = cache_dir / "licenses/dependencies"
+    index_path = licenses_dir / "index.json"
+    for required in (meta_path, exe_path, index_path):
+        if not required.is_file():
+            raise ValueError(f"Client cache missing {required.name}: {required}")
+    meta = read_json(meta_path)
+    if meta.get("schema_version") != CLIENT_CACHE_SCHEMA:
+        raise ValueError(f"Unsupported client cache schema_version: {meta.get('schema_version')}")
+    expected_version = expected_client_version()
+    if meta.get("client_version") != expected_version:
+        raise ValueError(f"Client cache version mismatch: cached {meta.get('client_version')} != {expected_version}")
+    if sha256(exe_path) != meta.get("exe_sha256"):
+        raise ValueError("Client cache mxu.exe SHA-256 mismatch")
+    if sha256(index_path) != meta.get("licenses_index_sha256"):
+        raise ValueError("Client cache licenses index SHA-256 mismatch")
+    entries = read_json(index_path)
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Client cache licenses index is empty or invalid")
+    for entry in entries:
+        for notice in entry.get("notices", []):
+            notice_path = (cache_dir / notice).resolve()
+            if not notice_path.is_relative_to(licenses_dir) or not notice_path.is_file():
+                raise ValueError(f"Client cache missing license notice: {notice}")
+    return exe_path, licenses_dir
+
+
+def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path):
+    cache_dir = cache_dir.resolve()
+    temp_dir = cache_dir.with_name(f"{cache_dir.name}.tmp-{uuid.uuid4().hex[:8]}")
+    try:
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        cached_exe = temp_dir / "mxu.exe"
+        cached_licenses = temp_dir / "licenses/dependencies"
+        shutil.copy2(executable, cached_exe)
+        shutil.copytree(licenses_dir, cached_licenses)
+        meta = {
+            "schema_version": CLIENT_CACHE_SCHEMA,
+            "client_version": expected_client_version(),
+            "exe_sha256": sha256(cached_exe),
+            "licenses_index_sha256": sha256(cached_licenses / "index.json"),
+        }
+        (temp_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir)
+        cache_dir.parent.mkdir(parents=True, exist_ok=True)
+        temp_dir.replace(cache_dir)
+    except Exception:
+        if temp_dir.exists():
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+
+def package(executable: Path, *, client_cache: Path | None = None, save_cache: Path | None = None):
+    cached_licenses: Path | None = None
+    if client_cache is not None:
+        executable, cached_licenses = validate_client_cache(client_cache)
+    elif not executable.is_file():
         raise FileNotFoundError(f"Build the desktop client first: {executable}")
     files = verify_source()
     version = read_json(ROOT / "interface.json")["version"]
     stage = prepare(ROOT / ".build/staging" / uuid.uuid4().hex, verify=False)
     shutil.copy2(executable, stage / "MaaPetit.exe")
-    collect_dependency_licenses(stage)
+    if cached_licenses is not None:
+        shutil.copytree(cached_licenses, stage / "licenses/dependencies", dirs_exist_ok=True)
+        print(f"Reused verified prebuilt desktop client cache: {client_cache}", flush=True)
+    else:
+        collect_dependency_licenses(stage)
+        if save_cache is not None:
+            save_client_cache(save_cache, executable, stage / "licenses/dependencies")
+            print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
     # Runtime checks produce logs; only selected release files enter the archive.
     release_files = [path for path in stage.rglob("*") if path.is_file()
                      and path.relative_to(stage).parts[0] not in ("debug", "cache", "config")
@@ -396,8 +520,14 @@ def main():
     runtime.add_argument("--output", type=Path, required=True)
     verify = sub.add_parser("verify-runtime", help="Verify an already prepared runtime")
     verify.add_argument("--output", type=Path, required=True)
+    check_cache = sub.add_parser("check-client-cache", help="Validate a cached prebuilt desktop client")
+    check_cache.add_argument("--dir", type=Path, required=True)
     release = sub.add_parser("package", help="Package a newly built executable with a clean runtime")
     release.add_argument("--executable", type=Path, default=ROOT / "client/src-tauri/target/release/mxu.exe")
+    release.add_argument("--client-cache", type=Path, default=None,
+                         help="Reuse a verified prebuilt client cache directory (mxu.exe + dependency licenses)")
+    release.add_argument("--save-client-cache", type=Path, default=None,
+                         help="Save freshly built mxu.exe and dependency licenses to a cache directory")
     args = parser.parse_args()
     if args.command == "check":
         files = verify_source()
@@ -409,8 +539,19 @@ def main():
         prepare(args.output)
     elif args.command == "verify-runtime":
         verify_runtime(args.output)
+    elif args.command == "check-client-cache":
+        try:
+            exe_path, _ = validate_client_cache(args.dir)
+        except (OSError, ValueError) as error:
+            print(f"Client cache unavailable: {error}", flush=True)
+            sys.exit(1)
+        print(f"Client cache verified: {exe_path} ({expected_client_version()})", flush=True)
     else:
-        package(args.executable.resolve())
+        package(
+            args.executable.resolve(),
+            client_cache=args.client_cache.resolve() if args.client_cache else None,
+            save_cache=args.save_client_cache.resolve() if args.save_client_cache else None,
+        )
 
 
 if __name__ == "__main__":

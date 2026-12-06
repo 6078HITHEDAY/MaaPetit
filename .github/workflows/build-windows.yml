@@ -52,18 +52,58 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12.10'
+      - name: Restore prebuilt desktop client cache
+        id: client-cache
+        uses: actions/cache@v4
+        with:
+          path: .build/client-cache
+          key: client-prebuilt-v1-${{ runner.os }}-${{ hashFiles('client/**', '.node-version', 'rust-toolchain.toml', 'scripts/release.py') }}
+      - name: Verify prebuilt desktop client cache
+        id: verify-client-cache
+        shell: pwsh
+        run: |
+          $valid = 'false'
+          python scripts/release.py check-client-cache --dir .build/client-cache
+          if ($LASTEXITCODE -eq 0) {
+            $valid = 'true'
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "valid=$valid"
+          exit 0
+      - name: Restore runtime download cache
+        uses: actions/cache@v4
+        with:
+          path: .build/downloads
+          key: runtime-downloads-v1-${{ runner.os }}-${{ hashFiles('build/runtime.lock.json') }}
+      - uses: actions/setup-node@v4
+        if: steps.verify-client-cache.outputs.valid != 'true'
+        with:
+          node-version-file: .node-version
+      - name: Restore pnpm cache
+        if: steps.verify-client-cache.outputs.valid != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/pnpm-store
+            .build/build-tools
+          key: pnpm-v1-${{ runner.os }}-${{ hashFiles('client/pnpm-lock.yaml', 'client/package.json') }}
+          restore-keys: |
+            pnpm-v1-${{ runner.os }}-
       - name: Install pinned Rust toolchain
+        if: steps.verify-client-cache.outputs.valid != 'true'
         shell: pwsh
         run: rustup show
+      - name: Restore Rust compilation cache
+        if: steps.verify-client-cache.outputs.valid != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/src-tauri
+          prefix-key: v1-rust
       - name: Build and verify release packages
         shell: pwsh
-        run: ./scripts/build.ps1 -Action Package
+        run: ./scripts/build.ps1 -Action Package -ClientCache .build/client-cache -SaveClientCache .build/client-cache -PnpmStore .build/pnpm-store
       - name: Upload npm diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4

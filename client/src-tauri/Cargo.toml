@@ -12,7 +12,8 @@ edition = "2021"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "mxu_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop Windows only links the binary against mxu_lib; skip unused mobile staticlib/cdylib outputs.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -68,8 +69,8 @@ sha2 = "0.10"
 image = { version = "=0.25.9", default-features = false, features = ["png"] }
 
 [profile.release]
-# 保留调试符号以生成 PDB 文件，便于崩溃分析
-debug = true
+# 保留行号级调试信息供崩溃回溯，避免完整 DWARF/PDB 符号显著拖慢发布编译与链接
+debug = "line-tables-only"
 
 [target.'cfg(windows)'.dependencies]
 libloading = "=0.8.9"

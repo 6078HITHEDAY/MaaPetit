@@ -1,7 +1,10 @@
 param(
     [ValidateSet('Check', 'Runtime', 'Build', 'Local', 'Package')]
     [string]$Action = 'Package',
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [string]$ClientCache = '',
+    [string]$SaveClientCache = '',
+    [string]$PnpmStore = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +62,14 @@ try {
         Invoke-BuildStep $Python @('scripts/release.py', 'prepare', '--output', $runtimeOutput)
         return
     }
+    if ($Action -eq 'Package' -and $ClientCache) {
+        & $Python 'scripts/release.py' 'check-client-cache' '--dir' $ClientCache
+        if ($LASTEXITCODE -eq 0) {
+            Invoke-BuildStep $Python @('scripts/release.py', 'package', '--client-cache', $ClientCache)
+            return
+        }
+        Write-Host "Prebuilt client cache unavailable; building desktop client from source."
+    }
 
     # Use a project-local toolchain when present; never change the user's system PATH.
     $localCargoBin = Join-Path $projectRoot '.build/cargo/bin'
@@ -102,7 +113,16 @@ try {
     $env:PATH = $pnpmBin + ';' + $env:PATH
     Push-Location -LiteralPath (Join-Path $projectRoot 'client')
     try {
-        Invoke-BuildStep $pnpmCommand @('install', '--frozen-lockfile')
+        $pnpmInstallArgs = @('install', '--frozen-lockfile')
+        if ($PnpmStore) {
+            $resolvedPnpmStore = if ([System.IO.Path]::IsPathRooted($PnpmStore)) {
+                $PnpmStore
+            } else {
+                Join-Path $projectRoot $PnpmStore
+            }
+            $pnpmInstallArgs += @('--store-dir', $resolvedPnpmStore)
+        }
+        Invoke-BuildStep $pnpmCommand $pnpmInstallArgs
         Invoke-BuildStep $pnpmCommand @('build:app')
     } finally {
         Pop-Location
@@ -111,7 +131,11 @@ try {
         Update-LocalClient
     }
     if ($Action -eq 'Package') {
-        Invoke-BuildStep $Python @('scripts/release.py', 'package')
+        $packageArgs = @('scripts/release.py', 'package')
+        if ($SaveClientCache) {
+            $packageArgs += @('--save-client-cache', $SaveClientCache)
+        }
+        Invoke-BuildStep $Python $packageArgs
     }
 } finally {
     $env:PATH = $originalPath
