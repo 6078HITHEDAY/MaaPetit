@@ -21,6 +21,9 @@ from claim_assist import (
     ENCYCLOPEDIA_MAIN_BADGE_ROI,
     ENCYCLOPEDIA_RETURN_PT,
     FOOTPRINTS_CARDS_ROI,
+    FOOTPRINTS_DAILY_REWARD_ROI,
+    FOOTPRINTS_DAILY_SETTLE_DELAY,
+    FOOTPRINTS_DAILY_TAB_BADGE_ROI,
     FOOTPRINTS_HEADER_KEYWORDS,
     FOOTPRINTS_HEADER_ROI,
     FOOTPRINTS_SCROLL_DURATION_MS,
@@ -32,9 +35,12 @@ from claim_assist import (
     FOOTPRINTS_SCROLL_WHEEL_DELTA,
     FOOTPRINTS_SCROLL_WHEEL_STEPS,
     FOOTPRINTS_SIDEBAR_ROI,
+    FOOTPRINTS_TAB_BOUNCE_DELAY,
+    FOOTPRINTS_TOP_TABS_ROI,
     claim_encyclopedia_category_page,
     claim_encyclopedia_collection_value_page,
     claim_footprints_current_page,
+    claim_footprints_daily_orbit,
     encyclopedia_main_target,
     is_encyclopedia_main_header,
     is_encyclopedia_value_header,
@@ -617,6 +623,90 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
                 FOOTPRINTS_SCROLL_POST_DELAY,
             ),
         )
+
+    def test_footprints_daily_bounces_via_perm_tab_to_skip_orbit_animation(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+
+        perm_box = (110, 20, 60, 32)
+        daily_box = (270, 20, 60, 32)
+        perm_pt = (140, 36)
+        daily_pt = (300, 36)
+
+        # Frame 1: on 常驻 tab with orange badge on 每日 tab.
+        frame_perm = np.full((720, 1280, 3), (50, 55, 60), dtype=np.uint8)
+        tbx, tby = FOOTPRINTS_DAILY_TAB_BADGE_ROI[0] + 60, FOOTPRINTS_DAILY_TAB_BADGE_ROI[1] + 12
+        frame_perm[tby : tby + th, tbx : tbx + tw] = tpl
+
+        # Frame 2: on 每日 tab after fast 每日 -> 常驻 -> 每日 bounce, reward bubble badge visible immediately.
+        frame_daily_ready = np.full((720, 1280, 3), (50, 55, 60), dtype=np.uint8)
+        rbx, rby = FOOTPRINTS_DAILY_REWARD_ROI[0] + 220, FOOTPRINTS_DAILY_REWARD_ROI[1] + 80
+        frame_daily_ready[rby : rby + th, rbx : rbx + tw] = tpl
+
+        # Frame 3: after claiming the bubble, zero badges remain.
+        frame_daily_done = np.full((720, 1280, 3), (50, 55, 60), dtype=np.uint8)
+
+        stage = ["perm"]
+        clicks: list[tuple[int, int, float]] = []
+
+        class _FakeRuntime:
+            stopped = False
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del frame, exact
+                if roi == FOOTPRINTS_TOP_TABS_ROI:
+                    if keywords == "每日":
+                        return SimpleNamespace(text="每日", box=daily_box)
+                    if keywords == "常驻":
+                        return SimpleNamespace(text="常驻", box=perm_box)
+                if roi == FOOTPRINTS_HEADER_ROI and keywords == FOOTPRINTS_HEADER_KEYWORDS:
+                    return SimpleNamespace(text="足迹手册", box=(40, 20, 120, 40))
+                return None
+
+            def log(self, _msg: str, *, detail: bool = False) -> None:
+                del detail
+
+        def _capture():
+            return {
+                "perm": frame_perm,
+                "daily_ready": frame_daily_ready,
+                "daily_done": frame_daily_done,
+            }[stage[0]]
+
+        def _click(x: int, y: int, delay: float) -> bool:
+            clicks.append((x, y, delay))
+            # After completing 每日 -> 常驻 -> 每日 bounce, the reward bubble is immediately ready.
+            if (x, y) == daily_pt and len(clicks) == 3:
+                stage[0] = "daily_ready"
+            elif stage[0] == "daily_ready" and x >= 860 and y >= 400:
+                stage[0] = "daily_done"
+            return True
+
+        claimed = claim_footprints_daily_orbit(
+            _FakeRuntime(),
+            tpl,
+            only_if_badged=True,
+            capture_fn=_capture,
+            click_fn=_click,
+            sleep_fn=lambda _s: True,
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(claimed, 1)
+        # First three clicks must be the fast 每日 -> 常驻 -> 每日 animation-skip sequence.
+        self.assertEqual(
+            clicks[:3],
+            [
+                (daily_pt[0], daily_pt[1], FOOTPRINTS_TAB_BOUNCE_DELAY),
+                (perm_pt[0], perm_pt[1], FOOTPRINTS_TAB_BOUNCE_DELAY),
+                (daily_pt[0], daily_pt[1], FOOTPRINTS_DAILY_SETTLE_DELAY),
+            ],
+        )
+        # Fourth click claims the reward bubble.
+        self.assertEqual(len(clicks), 4)
+        self.assertGreaterEqual(clicks[3][0], 860)
 
 
 if __name__ == "__main__":
