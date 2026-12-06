@@ -33,6 +33,7 @@ jobs:
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
+          filter: blob:none
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12.10'
@@ -60,7 +61,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .build/client-cache
-          key: client-prebuilt-v1-${{ runner.os }}-${{ hashFiles('client/**', '.node-version', 'rust-toolchain.toml', 'scripts/release.py') }}
+          key: client-prebuilt-v1-${{ runner.os }}-${{ hashFiles('client/**', '.node-version', 'rust-toolchain.toml') }}
       - name: Verify prebuilt desktop client cache
         id: verify-client-cache
         shell: pwsh
