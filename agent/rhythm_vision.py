@@ -60,12 +60,20 @@ MOTION_NORM_START_DT = 0.055
 RETRIG_ARM_MOTION = 7.8
 RETRIG_SPIKE_MOTION = 10.5
 RETRIG_MIN_PROMINENCE = 3.2
+# Softer motion threshold used ONLY when paired with a deep V-dip + full score rebound
+# (e.g. smooth A->A or D->D same-key repeats whose peak motion hovers around 9.5..10.0).
+RETRIG_SOFT_MOTION = 8.5
+RETRIG_SOFT_PROMINENCE = 2.8
+
+# Minimum peak confidence across a contiguous pose run to reject low-confidence IDLE sway flickers.
+POSE_RUN_MIN_PEAK_SCORE = 0.68
+POSE_RUN_MIN_PEAK_MARGIN = 0.08
 
 # Replay timing offset (seconds) relative to `t_play + (t_onset - t_listen)`.
-# Visual pose onset crosses classification threshold ~15-30ms AFTER the musical beat
-# while PLAY banner appears on beat 0; -0.015s compensates the visual lag so key-down
-# lands right on the musical beat.
-DEFAULT_REPLAY_BIAS = -0.015
+# Visual pose onset crosses classification threshold ~30-45ms AFTER the musical beat
+# and key-down IPC + game input frame add ~35-45ms; -0.055s centers key-down inside
+# the PERFECT window across both 30 FPS and 60 FPS captures.
+DEFAULT_REPLAY_BIAS = -0.055
 
 # Fast key hold duration for rhythm taps (~1.3 frames at 60 FPS, 3x faster than 65ms click_key).
 RHYTHM_KEY_HOLD_SEC = 0.022
@@ -281,6 +289,8 @@ def parse_listen_notes(
     min_pose_gap = max(0.085, min(0.140, bar_dur * 0.065))
     min_retrig_gap = max(0.100, min(0.155, bar_dur * 0.070))
     confirm_win = max(0.068, min(0.115, bar_dur * 0.052))
+    # Same-key A/D repeats can take ~0.18-0.25s to rebound from wind-up trough back to full pose.
+    rebound_win = max(confirm_win, min(0.28, bar_dur * 0.13))
     idle_guard_win = min(confirm_win, 0.078)
 
     window = [
@@ -320,6 +330,7 @@ def parse_listen_notes(
     # repeats whose motion spikes on the snap frame still see the full dip-and-rebound.
     recent_trough_score = 1.0
     recent_trough_t = -1e9
+    retrig_settle_t = -1e9
 
     for j in range(1, len(window)):
         s = window[j]
@@ -332,19 +343,36 @@ def parse_listen_notes(
             active_peak_score = 0.0
             recent_trough_score = 1.0
             recent_trough_t = -1e9
+            retrig_settle_t = -1e9
             continue
 
         if pose != cur_active:
-            # Confirm pose transition: either next sample agrees, OR (on slower <=28 FPS captures)
-            # a single crisp high-confidence peak frame wasn't long enough for 2 samples before switching.
-            next_agrees = (j + 1 < len(window) and window[j + 1].pose == pose)
+            # Inspect the contiguous run of `pose` frames so low-confidence IDLE sway flickers
+            # (e.g., score ~0.60, margin ~0.02) never emit phantom notes.
+            run_end = j + 1
+            run_peak_score = s.score
+            run_peak_margin = s.margin
+            while run_end < len(window) and window[run_end].pose == pose:
+                rs = window[run_end]
+                if rs.score > run_peak_score:
+                    run_peak_score = rs.score
+                if rs.margin > run_peak_margin:
+                    run_peak_margin = rs.margin
+                run_end += 1
+                if (rs.t - s.t) >= 0.25:
+                    break
+            next_agrees = (run_end - j) >= 2
             strong_single = (
                 med_dt >= 0.034
                 and s.score >= 0.72
                 and (s.margin >= 0.09 or s.score >= 0.80)
                 and (j + 1 >= len(window) or window[j + 1].pose != "IDLE")
             )
-            if next_agrees or strong_single:
+            run_confirmed = (
+                run_peak_score >= POSE_RUN_MIN_PEAK_SCORE
+                and run_peak_margin >= POSE_RUN_MIN_PEAK_MARGIN
+            )
+            if (next_agrees or strong_single) and run_confirmed:
                 if not notes or (s.t - last_note_t) >= min_pose_gap:
                     notes.append(RhythmNote(offset=s.t - t_listen, key=pose, kind="POSE"))
                     cur_active = pose
@@ -355,6 +383,7 @@ def parse_listen_notes(
                     active_peak_score = s.score
                     recent_trough_score = 1.0
                     recent_trough_t = -1e9
+                    retrig_settle_t = -1e9
         else:
             dt_since_note = s.t - last_note_t
             # Update peak score and onset motion peak right after note entry.
@@ -368,7 +397,7 @@ def parse_listen_notes(
                     recent_trough_score = s.score
                     recent_trough_t = s.t
 
-            if dt_since_note < 0.045:
+            if dt_since_note < 0.045 or s.t < retrig_settle_t:
                 if s.motion > onset_peak_motion:
                     onset_peak_motion = s.motion
                 continue
@@ -389,80 +418,109 @@ def parse_listen_notes(
             ):
                 motion_armed = True
 
-            if (
-                motion_armed
-                and s.motion >= RETRIG_SPIKE_MOTION
+            has_recent_trough = (s.t - recent_trough_t) <= 0.14
+            cur_trough_score = min(s.score, recent_trough_score) if has_recent_trough else s.score
+            cur_dip = max(0.0, active_peak_score - cur_trough_score)
+            hard_motion_hit = (
+                s.motion >= RETRIG_SPIKE_MOTION
                 and (s.motion - valley_motion) >= RETRIG_MIN_PROMINENCE
-                and dt_since_note >= min_retrig_gap
-            ):
+            )
+            soft_dip_hit = (
+                not hard_motion_hit
+                and s.motion >= RETRIG_SOFT_MOTION
+                and (s.motion - valley_motion) >= RETRIG_SOFT_PROMINENCE
+                and active_peak_score >= 0.84
+                and cur_dip >= 0.10
+            )
+
+            if motion_armed and (hard_motion_hit or soft_dip_hit) and dt_since_note >= min_retrig_gap:
                 # Causal post-impulse check:
                 # 1. Must NOT drop into IDLE during the immediate post-impulse window (rejects exit-to-idle).
-                # 2. Must show a genuine wind-up dip + rebound (looking at BOTH the recent wind-up
-                #    trough right before `s` and the post-spike frames) OR a strong snap impulse,
-                #    even if a DIFFERENT active pose (e.g. A->A->D) follows right after.
-                future_samples = [
+                # 2. Scan the contiguous same-pose run up to `rebound_win` so smooth A->A / D->D
+                #    retriggers (~0.18-0.25s rebound) are verified without bleeding into a subsequent
+                #    different pose (e.g. A->A->D).
+                near_samples = [
                     window[m]
                     for m in range(j + 1, len(window))
-                    if window[m].t <= s.t + confirm_win
+                    if window[m].t <= s.t + idle_guard_win
                 ]
-                near_samples = [fs for fs in future_samples if fs.t <= s.t + idle_guard_win]
-                same_future = [fs for fs in future_samples if fs.pose == pose]
+                same_future: list[HostSample] = []
+                for m in range(j + 1, len(window)):
+                    wm = window[m]
+                    if wm.t > s.t + rebound_win:
+                        break
+                    if wm.pose != pose:
+                        break
+                    same_future.append(wm)
 
                 drops_to_idle = any(fs.pose == "IDLE" for fs in near_samples)
-                if future_samples and not drops_to_idle and same_future:
-                    # Include recent wind-up trough (within 0.14s before `s`) so a motion spike
-                    # that lands on the snap frame still sees the full dip -> snap recovery.
-                    has_recent_trough = (s.t - recent_trough_t) <= 0.14
-                    trough_score = min(s.score, recent_trough_score) if has_recent_trough else s.score
+                if near_samples and not drops_to_idle and same_future:
+                    trough_score = cur_trough_score
+                    trough_t = recent_trough_t if (has_recent_trough and recent_trough_score < s.score) else s.t
                     best_recovery_gain = max(0.0, s.score - trough_score)
-                    snap_t = s.t
+                    rebound_peak_t = s.t
                     best_motion = s.motion
                     for fs in same_future:
                         if fs.score < trough_score:
-                            trough_score = fs.score
+                            # Only treat an immediate wind-up frame (within `idle_guard_win`) as
+                            # part of THIS impulse's trough; a deeper dip further ahead belongs to
+                            # a separate upcoming retrigger, so stop scanning before stealing it.
+                            if fs.t <= s.t + idle_guard_win:
+                                trough_score = fs.score
+                                trough_t = fs.t
+                                best_recovery_gain = 0.0
+                                rebound_peak_t = fs.t
+                            else:
+                                break
                         else:
                             gain = fs.score - trough_score
                             if gain > best_recovery_gain:
                                 best_recovery_gain = gain
-                                snap_t = fs.t
+                                rebound_peak_t = fs.t
                             if fs.motion > best_motion and fs.score >= s.score:
                                 best_motion = fs.motion
-                                if best_recovery_gain < 0.04:
-                                    snap_t = fs.t
 
-                    max_same_score = max(s.score, max(fs.score for fs in same_future))
+                    max_same_score = max(s.score, trough_score + best_recovery_gain)
                     dip_from_peak = max(0.0, active_peak_score - trough_score)
-                    # Genuine retrigger has either:
-                    # (a) clear wind-up dip + rebound (dip >= 0.08, rebound >= 0.055), OR
-                    # (b) unmistakable fast snap impulse (motion >= 12.5, prominence >= 4.8)
-                    #     holding strong without decaying toward IDLE (for 27 FPS captures that
-                    #     straddle the wind-up dip between frames).
-                    # Gentle hold sway stays low-motion (<= 8 at 1x) with tiny rebound (<= 0.04),
-                    # and exit-to-idle decays monotonically without rebounding.
-                    rebounded = dip_from_peak >= 0.08 and best_recovery_gain >= 0.055
-                    strong_snap = (
-                        max(s.motion, best_motion) >= 13.0
-                        and (max(s.motion, best_motion) - valley_motion) >= 5.2
-                        and max_same_score >= 0.78
-                        and (best_recovery_gain >= 0.035 or max_same_score >= (s.score + 0.02))
-                        and same_future[0].score >= s.score
-                    )
+                    if hard_motion_hit:
+                        rebounded = dip_from_peak >= 0.08 and best_recovery_gain >= 0.055
+                        strong_snap = (
+                            max(s.motion, best_motion) >= 13.0
+                            and (max(s.motion, best_motion) - valley_motion) >= 5.2
+                            and max_same_score >= 0.78
+                            and (best_recovery_gain >= 0.035 or max_same_score >= (s.score + 0.02))
+                            and same_future[0].score >= s.score
+                        )
+                    else:
+                        # Softer motion trigger requires an unmistakable deep V-dip and full rebound.
+                        rebounded = (
+                            dip_from_peak >= 0.10
+                            and best_recovery_gain >= 0.095
+                            and max_same_score >= 0.86
+                        )
+                        strong_snap = False
+
                     enough_evidence = (
-                        len(future_samples) >= 2
+                        len(same_future) >= 2
                         or (med_dt >= 0.034 and (rebounded or strong_snap))
                     )
                     if enough_evidence and (rebounded or strong_snap):
-                        # Timestamp near the recovery snap frame (aligned to musical beat).
-                        event_t = snap_t if (rebounded and (snap_t - s.t) <= 0.095) else s.t
+                        # Anchor RETRIG timestamp at the wind-up trough/exit (`max(s.t, trough_t)`):
+                        # neither an early pre-trough wind-up frame nor the late rebound peak (+80..150ms).
+                        event_t = max(s.t, trough_t) if rebounded else s.t
                         if not notes or (event_t - last_note_t) >= min_retrig_gap:
                             notes.append(RhythmNote(offset=event_t - t_listen, key=pose, kind="RETRIG"))
                             last_note_t = event_t
                             motion_armed = False
                             valley_motion = 999.0
                             onset_peak_motion = max(s.motion, best_motion)
-                            active_peak_score = max_same_score
-                            recent_trough_score = max_same_score
-                            recent_trough_t = event_t
+                            # Do NOT teleport the future rebound peak backward into `active_peak_score`
+                            # while `j` is still in the trough; let `active_peak_score` climb naturally
+                            # through `rebound_peak_t` so the same rebound wave can never double-fire.
+                            active_peak_score = s.score
+                            recent_trough_score = s.score
+                            recent_trough_t = s.t
+                            retrig_settle_t = max(s.t, rebound_peak_t - 0.04)
 
     return notes
 
@@ -661,7 +719,9 @@ def run_rhythm_session(
 
         loop_start = now_fn()
         frame = capture_frame()
-        ts = now_fn()
+        cap_done = now_fn()
+        # Use capture midpoint on real clocks to halve FramePool capture-return timestamp lag.
+        ts = (loop_start + cap_done) * 0.5 if real_clock else cap_done
         if frame is None:
             if not sleep_fn(0.02):
                 break

@@ -208,6 +208,58 @@ class TestRhythmNoteParsing(unittest.TestCase):
         self.assertEqual([n.key for n in notes], ["A"])
         self.assertAlmostEqual(notes[0].offset, 0.28, delta=0.01)
 
+    def test_idle_sway_low_confidence_flicker_does_not_emit_phantom_pose(self) -> None:
+        # Reproduces Hard Round 11: during IDLE sway before D-W-D-W, W briefly edges out IDLE
+        # at score ~0.60, margin ~0.02 for 3 frames without ever forming a real W pose.
+        t0 = 90.0
+        bar_dur = 2.19
+        spec = [
+            (0.45, "IDLE", 0.97, 6.0, 0.35),
+            (0.76, "IDLE", 0.67, 7.6, 0.05),
+            (0.79, "IDLE", 0.62, 8.3, 0.01),
+            (0.83, "W", 0.60, 8.5, 0.017),
+            (0.86, "W", 0.595, 7.1, 0.028),
+            (0.90, "W", 0.584, 6.2, 0.011),
+            (0.93, "IDLE", 0.584, 6.2, 0.003),
+            (1.03, "IDLE", 0.70, 8.0, 0.10),
+            (1.10, "D", 0.74, 15.9, 0.082),
+            (1.14, "D", 0.90, 15.2, 0.28),
+            (1.24, "D", 0.98, 5.5, 0.38),
+        ]
+        notes = rv.parse_listen_notes(_make_samples(spec, t0=t0), t0, t0 + bar_dur)
+        self.assertEqual([n.key for n in notes], ["D"])
+        self.assertAlmostEqual(notes[0].offset, 1.10, delta=0.02)
+
+    def test_smooth_same_key_retrigger_with_slow_rebound_and_beat_aligned_trough(self) -> None:
+        # Reproduces Hard Rounds 3/8/13: smooth A->A / D->D retrigger with moderate motion (~9.9)
+        # and ~0.22s rebound from trough to peak; must trigger once near trough (not late peak)
+        # and never double-fire while climbing out of the trough.
+        t0 = 110.0
+        bar_dur = 2.19
+        spec = [
+            (0.11, "IDLE", 0.88, 4.0, 0.25),
+            (1.34, "IDLE", 0.62, 22.4, 0.05),
+            # 1st A at +1.38s
+            (1.38, "A", 0.63, 21.7, 0.07),
+            (1.41, "A", 0.72, 21.7, 0.17),
+            (1.48, "A", 0.76, 5.8, 0.23),
+            (1.55, "A", 0.84, 5.4, 0.30),
+            (1.62, "A", 0.916, 5.8, 0.37),
+            # 2nd A wind-up dip (~9.96 motion, trough at +1.69s, full rebound by +1.93s)
+            (1.65, "A", 0.811, 9.96, 0.27),
+            (1.69, "A", 0.734, 9.41, 0.20),
+            (1.72, "A", 0.753, 5.78, 0.22),
+            (1.79, "A", 0.825, 6.64, 0.28),
+            (1.86, "A", 0.926, 13.2, 0.39),  # climbing motion spike must NOT double-trigger!
+            (1.93, "A", 0.973, 5.52, 0.43),
+            (2.00, "A", 0.937, 4.80, 0.40),
+        ]
+        notes = rv.parse_listen_notes(_make_samples(spec, t0=t0), t0, t0 + bar_dur)
+        self.assertEqual([n.key for n in notes], ["A", "A"])
+        self.assertEqual([n.kind for n in notes], ["POSE", "RETRIG"])
+        # Timestamp must anchor near wind-up trough (~1.69s), NOT the late rebound peak (~1.93s).
+        self.assertAlmostEqual(notes[1].offset, 1.69, delta=0.04)
+
 
 class TestRhythmSessionScheduler(unittest.TestCase):
     def test_initial_ts_and_fast_split_key_execution(self) -> None:
