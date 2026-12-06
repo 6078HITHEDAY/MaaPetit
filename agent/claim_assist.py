@@ -57,6 +57,17 @@ ENCYCLOPEDIA_MILESTONE_BAR_ROI = (280, 608, 940, 98)
 ENCYCLOPEDIA_CAPSULE_ROI = (50, 605, 280, 95)
 ENCYCLOPEDIA_CAPSULE_PT = (180, 656)
 ENCYCLOPEDIA_GROUP_GIFT_ROI = (1110, 82, 85, 535)
+# Full category content viewport (above bottom 收集度 capsule/bar at y>=608, covering both
+# right-side per-group chests at x~=1140 and all 6 columns of grid-card badges such as 服饰->套装).
+ENCYCLOPEDIA_CONTENT_GIFT_ROI = (60, 82, 1165, 526)
+ENCYCLOPEDIA_SCROLL_DIFF_ROI = (60, 85, 1160, 520)
+ENCYCLOPEDIA_SCROLL_PT = (640, 380)
+ENCYCLOPEDIA_SCROLL_WHEEL_DELTA = -120
+ENCYCLOPEDIA_SCROLL_WHEEL_STEPS = 5
+ENCYCLOPEDIA_SCROLL_START = (640, 540)
+ENCYCLOPEDIA_SCROLL_END = (640, 180)
+ENCYCLOPEDIA_SCROLL_POST_DELAY = 0.25
+ENCYCLOPEDIA_MAX_SCROLL_STEPS = 16
 ENCYCLOPEDIA_RETURN_PT = (1222, 40)
 ENCYCLOPEDIA_CATEGORY_HEADER_ROI = (70, 15, 220, 75)
 ENCYCLOPEDIA_CATEGORY_KEYWORDS = ("生物", "植物", "杂物", "家具", "服饰", "菜肴")
@@ -257,7 +268,7 @@ class CollectionAssistVision:
             or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_TOP_PILL_ROI)
             or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_MILESTONE_BAR_ROI)
             or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_CAPSULE_ROI)
-            or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_GROUP_GIFT_ROI)
+            or filter_badges_in_roi(all_badges, ENCYCLOPEDIA_CONTENT_GIFT_ROI)
         )
 
     @staticmethod
@@ -760,11 +771,15 @@ def claim_encyclopedia_category_page(
     return_to_main: bool = True,
     capture_fn: Callable[[], np.ndarray | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
+    scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
     swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
     is_stopped: Callable[[], bool] | None = None,
 ) -> int:
     cap = capture_fn or runtime.capture
     clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
+    scr = scroll_fn
+    if scr is None and swipe_fn is None and hasattr(runtime, "scroll"):
+        scr = lambda x, y, dy, st, d: runtime.scroll(x, y, dy=dy, steps=st, post_delay=d)
     swp = swipe_fn or (
         lambda x1, y1, x2, y2, dur, d: runtime.swipe(
             x1, y1, x2, y2, duration_ms=dur, end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS, post_delay=d
@@ -774,12 +789,12 @@ def claim_encyclopedia_category_page(
 
     claimed = 0
     tried_tabs: list[int] = []
-    tried_group_badges: list[tuple[int, int]] = []
+    tried_content_badges: list[tuple[int, int]] = []
     expanded_bar_this_tab = False
     scroll_steps = 0
     last_scroll_frame: np.ndarray | None = None
 
-    for _ in range(20):
+    for _ in range(50):
         if stopped():
             break
         frame = cap()
@@ -810,21 +825,38 @@ def claim_encyclopedia_category_page(
                 clk(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
                 continue
 
-        # 2. Right-side per-group gift icons carrying an orange gift badge.
-        group_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_GROUP_GIFT_ROI, threshold=0.76)
-        untried_group = next(
+        # 2. Content-area gift icons carrying an orange gift badge (covers both far-right per-group
+        #    chests at x~=1140 and multi-column grid cards such as 服饰->套装 across all 6 columns).
+        content_badges = find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CONTENT_GIFT_ROI, threshold=0.76)
+        untried_content = next(
             (
                 pt
-                for pt in group_badges
-                if all(abs(pt[0] - tb[0]) > 14 or abs(pt[1] - tb[1]) > 14 for tb in tried_group_badges)
+                for pt in content_badges
+                if all(abs(pt[0] - tb[0]) > 14 or abs(pt[1] - tb[1]) > 14 for tb in tried_content_badges)
             ),
             None,
         )
-        if untried_group is not None:
-            bx, by = untried_group
-            tried_group_badges.append(untried_group)
-            clk(max(1080, bx - 16), min(610, by + 16), 0.8)
-            dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+        if untried_content is not None:
+            bx, by = untried_content
+            tried_content_badges.append(untried_content)
+            clk(max(70, bx - 16), min(605, by + 16), 0.8)
+            dismissed = dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
+            if not dismissed:
+                post_frame = cap()
+                claim_btn = (
+                    runtime.find_text(
+                        ("一键领取", "领取奖励", "领取"),
+                        roi=(100, 90, 1080, 600),
+                        frame=post_frame,
+                        exact=True,
+                    )
+                    if post_frame is not None
+                    else None
+                )
+                if claim_btn is not None:
+                    cx, cy, cw, ch = claim_btn.box
+                    clk(cx + cw // 2, cy + ch // 2, 0.8)
+                    dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
             claimed += 1
             continue
 
@@ -843,7 +875,8 @@ def claim_encyclopedia_category_page(
                 break
 
         # 4. If the currently active sub-tab itself still carries a badge (e.g., capsule badge
-        #    missed or group reward lies below the fold), try expanding 收集度 once, then scroll.
+        #    missed or set/group reward lies below the fold or behind the bottom-left capsule),
+        #    try expanding 收集度 once, then scroll all the way to the bottom until content stops moving.
         if selected_has_badge:
             if (
                 not bar_expanded
@@ -853,16 +886,37 @@ def claim_encyclopedia_category_page(
                 expanded_bar_this_tab = True
                 clk(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], 0.65)
                 continue
-            if scroll_steps < 4 and frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
+            if scroll_steps < ENCYCLOPEDIA_MAX_SCROLL_STEPS and frame_changed(
+                last_scroll_frame, frame, ENCYCLOPEDIA_SCROLL_DIFF_ROI
+            ):
                 last_scroll_frame = frame
-                swp(640, 500, 640, 220, 160, 0.3)
+                scrolled = False
+                if scr is not None:
+                    scrolled = bool(
+                        scr(
+                            ENCYCLOPEDIA_SCROLL_PT[0],
+                            ENCYCLOPEDIA_SCROLL_PT[1],
+                            ENCYCLOPEDIA_SCROLL_WHEEL_DELTA,
+                            ENCYCLOPEDIA_SCROLL_WHEEL_STEPS,
+                            ENCYCLOPEDIA_SCROLL_POST_DELAY,
+                        )
+                    )
+                if not scrolled:
+                    swp(
+                        ENCYCLOPEDIA_SCROLL_START[0],
+                        ENCYCLOPEDIA_SCROLL_START[1],
+                        ENCYCLOPEDIA_SCROLL_END[0],
+                        ENCYCLOPEDIA_SCROLL_END[1],
+                        FOOTPRINTS_SCROLL_DURATION_MS,
+                        ENCYCLOPEDIA_SCROLL_POST_DELAY,
+                    )
                 scroll_steps += 1
-                tried_group_badges.clear()
+                tried_content_badges.clear()
                 continue
 
         if next_tab is not None:
             tried_tabs.append(next_tab[0])
-            tried_group_badges.clear()
+            tried_content_badges.clear()
             expanded_bar_this_tab = False
             scroll_steps = 0
             last_scroll_frame = None
@@ -891,6 +945,7 @@ def claim_encyclopedia_main_page(
     resident_mode: bool = False,
     capture_fn: Callable[[], np.ndarray | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
+    scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
     swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
     is_stopped: Callable[[], bool] | None = None,
 ) -> int:
@@ -942,6 +997,7 @@ def claim_encyclopedia_main_page(
                 return_to_main=True,
                 capture_fn=cap,
                 click_fn=clk,
+                scroll_fn=scroll_fn,
                 swipe_fn=swipe_fn,
                 is_stopped=stopped,
             )

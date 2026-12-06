@@ -1939,6 +1939,9 @@ class Exploration(Runtime):
                                         resident_mode=True,
                                         capture_fn=self._capture_assist,
                                         click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
+                                        scroll_fn=lambda x, y, dy, st, d: self._assist_scroll(
+                                            adapter, x, y, dy, st, d
+                                        ),
                                         swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
                                             adapter, x1, y1, x2, y2, dur, d
                                         ),
@@ -1960,6 +1963,9 @@ class Exploration(Runtime):
                                         return_to_main=False,
                                         capture_fn=self._capture_assist,
                                         click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
+                                        scroll_fn=lambda x, y, dy, st, d: self._assist_scroll(
+                                            adapter, x, y, dy, st, d
+                                        ),
                                         swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
                                             adapter, x1, y1, x2, y2, dur, d
                                         ),

@@ -20,6 +20,10 @@ from claim_assist import (
     ENCYCLOPEDIA_HEADER_ROI,
     ENCYCLOPEDIA_MAIN_BADGE_ROI,
     ENCYCLOPEDIA_RETURN_PT,
+    ENCYCLOPEDIA_SCROLL_POST_DELAY,
+    ENCYCLOPEDIA_SCROLL_PT,
+    ENCYCLOPEDIA_SCROLL_WHEEL_DELTA,
+    ENCYCLOPEDIA_SCROLL_WHEEL_STEPS,
     FOOTPRINTS_CARDS_ROI,
     FOOTPRINTS_HEADER_KEYWORDS,
     FOOTPRINTS_HEADER_ROI,
@@ -617,6 +621,104 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
                 FOOTPRINTS_SCROLL_POST_DELAY,
             ),
         )
+
+    def test_encyclopedia_scrolls_long_grid_to_bottom_and_claims_left_column_card(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+
+        # Build a 7-page scrollable grid (e.g. 服饰 -> 套装 1/37) where:
+        # - Active selected sub-tab (x ~= 430) carries an orange gift badge in ENCYCLOPEDIA_TOP_PILL_ROI.
+        # - Pages 0..5 have distinct grid content (changing on every scroll) and no unoccluded badges.
+        # - Page 6 (beyond old scroll_steps < 4 cap) brings a left-column card badge (x=236, y=360) into view.
+        def _make_page(idx: int, *, show_top_badge: bool = True, show_left_card_badge: bool = False) -> np.ndarray:
+            img = np.full((720, 1280, 3), (225, 240, 235), dtype=np.uint8)
+            # Active selected yellow tab circle at x=416..444, y=45..63 (BGR bright yellow).
+            img[45:63, 416:444] = (60, 220, 245)
+            if show_top_badge:
+                # Top-tab badge center at (448, 28) -> tab_x = 430.
+                img[18 : 18 + th, 438 : 438 + tw] = tpl
+            # Distinct page stripe inside ENCYCLOPEDIA_SCROLL_DIFF_ROI so frame_changed detects each scroll.
+            stripe_y = 140 + (idx % 6) * 65
+            img[stripe_y : stripe_y + 45, 100:1150] = (170 + (idx * 11) % 60, 190, 200)
+            if show_left_card_badge:
+                # Left-column card top-right gift badge (Col 1, x ~= 246, y ~= 370).
+                img[360 : 360 + th, 236 : 236 + tw] = tpl
+            return img
+
+        page_idx = [0]
+        claimed_card = [False]
+        clicks: list[tuple[int, int]] = []
+        scrolls: list[tuple[int, int, int, int, float]] = []
+        swipes: list[tuple[int, int, int, int, int, float]] = []
+
+        class _FakeRuntime:
+            stopped = False
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del keywords, roi, frame, exact
+                return None
+
+        def _capture():
+            if claimed_card[0]:
+                return _make_page(page_idx[0], show_top_badge=False, show_left_card_badge=False)
+            return _make_page(page_idx[0], show_top_badge=True, show_left_card_badge=(page_idx[0] >= 6))
+
+        def _scroll(x: int, y: int, dy: int, st: int, delay: float) -> bool:
+            scrolls.append((x, y, dy, st, delay))
+            page_idx[0] = min(6, page_idx[0] + 1)
+            return True
+
+        def _click(x: int, y: int, _delay: float) -> bool:
+            clicks.append((x, y))
+            if page_idx[0] >= 6 and 210 <= x <= 255 and 360 <= y <= 410:
+                claimed_card[0] = True
+            return True
+
+        got = claim_encyclopedia_category_page(
+            _FakeRuntime(),
+            tpl,
+            return_to_main=False,
+            capture_fn=_capture,
+            click_fn=_click,
+            scroll_fn=_scroll,
+            swipe_fn=lambda *a: (swipes.append(a), True)[1],
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got, 1)
+        self.assertEqual(len(scrolls), 6)
+        self.assertEqual(
+            scrolls[0],
+            (
+                ENCYCLOPEDIA_SCROLL_PT[0],
+                ENCYCLOPEDIA_SCROLL_PT[1],
+                ENCYCLOPEDIA_SCROLL_WHEEL_DELTA,
+                ENCYCLOPEDIA_SCROLL_WHEEL_STEPS,
+                ENCYCLOPEDIA_SCROLL_POST_DELAY,
+            ),
+        )
+        self.assertEqual(swipes, [])
+        self.assertEqual(len(clicks), 1)
+        # Must click safely inside Col-1 card (NOT clamped to x >= 1080!).
+        self.assertTrue(210 <= clicks[0][0] <= 255 and 360 <= clicks[0][1] <= 410, f"unexpected click: {clicks}")
+
+        # Verify early termination once bottom is reached and content stops changing.
+        scrolls_stuck: list[tuple[int, int, int, int, float]] = []
+        static_page = _make_page(6, show_top_badge=True, show_left_card_badge=False)
+        got_stuck = claim_encyclopedia_category_page(
+            _FakeRuntime(),
+            tpl,
+            return_to_main=False,
+            capture_fn=lambda: static_page,
+            click_fn=lambda *_a: True,
+            scroll_fn=lambda *a: (scrolls_stuck.append(a), True)[1],
+            swipe_fn=lambda *_a: True,
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got_stuck, 0)
+        self.assertEqual(len(scrolls_stuck), 1)
 
 
 if __name__ == "__main__":

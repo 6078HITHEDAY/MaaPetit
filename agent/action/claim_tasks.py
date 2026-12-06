@@ -30,6 +30,7 @@ from claim_assist import (
     FOOTPRINTS_SCROLL_START,
     FOOTPRINTS_SCROLL_WHEEL_DELTA,
     FOOTPRINTS_SCROLL_WHEEL_STEPS,
+    claim_encyclopedia_category_page,
 )
 from client_config import parse_custom_param
 from daily.runtime import RESOURCE, Runtime
@@ -1367,124 +1368,7 @@ class ClaimEncyclopediaAction(CustomAction):
         return claimed
 
     def _claim_category_page(self, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
-        claimed = 0
-        tried_tabs: list[int] = []
-        tried_group_badges: list[tuple[int, int]] = []
-        expanded_bar_this_tab = False
-        scroll_steps = 0
-        last_scroll_frame: np.ndarray | None = None
-
-        for _ in range(20):
-            if runtime.stopped:
-                break
-            frame = runtime.capture()
-            if _is_encyclopedia_main_header(runtime, frame):
-                break
-            if _has_reward_popup(runtime, frame):
-                _dismiss_encyclopedia_reward(runtime)
-                continue
-
-            # 1. If the bottom dark milestone bar is expanded and carries any orange gift badge,
-            #    click the golden ticket circle center to the bottom-left of the badge (never the badge!).
-            bar_expanded = _is_encyclopedia_bar_expanded(frame)
-            if bar_expanded:
-                bar_badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MILESTONE_BAR_ROI, threshold=0.76)
-                if bar_badges:
-                    bx, by = bar_badges[0]
-                    tx = max(80, bx - 24)
-                    ty = min(690, by + 20)
-                    runtime.click(tx, ty, post_delay=0.8)
-                    _dismiss_encyclopedia_reward(runtime)
-                    claimed += 1
-                    continue
-            else:
-                # Only expand the collapsed bottom-left 收集度 capsule immediately when the capsule
-                # itself displays an orange gift badge (avoids needlessly expanding an empty tab).
-                capsule_badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_CAPSULE_ROI, threshold=0.76)
-                if capsule_badges:
-                    expanded_bar_this_tab = True
-                    runtime.click(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], post_delay=0.65)
-                    continue
-
-            # 2. Check right-side per-group gift icons (x ~= 1140) carrying an orange gift badge.
-            group_badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_GROUP_GIFT_ROI, threshold=0.76)
-            untried_group = next(
-                (
-                    pt
-                    for pt in group_badges
-                    if all(abs(pt[0] - tb[0]) > 14 or abs(pt[1] - tb[1]) > 14 for tb in tried_group_badges)
-                ),
-                None,
-            )
-            if untried_group is not None:
-                bx, by = untried_group
-                tried_group_badges.append(untried_group)
-                runtime.click(max(1080, bx - 16), min(610, by + 16), post_delay=0.8)
-                _dismiss_encyclopedia_reward(runtime)
-                claimed += 1
-                continue
-
-            # 3. Check top center sub-tab pill for sub-tabs carrying an orange gift badge.
-            #    Offset (-18, +20) lands dead center on the tab icon instead of the overhanging corner badge.
-            top_badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_TOP_PILL_ROI, threshold=0.76)
-            selected_has_badge = False
-            next_tab: tuple[int, int] | None = None
-            for bx, by in top_badges:
-                tab_x = max(360, bx - 18)
-                tab_y = max(44, min(62, by + 20))
-                if _is_encyclopedia_top_tab_selected(frame, tab_x):
-                    selected_has_badge = True
-                    continue
-                if all(abs(tab_x - tx) > 22 for tx in tried_tabs):
-                    next_tab = (tab_x, tab_y)
-                    break
-
-            # 4. If the currently active sub-tab itself still carries a badge, try expanding
-            #    the bottom 收集度 capsule once as a fallback, then scroll for off-screen group gifts.
-            if selected_has_badge:
-                if (
-                    not bar_expanded
-                    and not expanded_bar_this_tab
-                    and runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
-                ):
-                    expanded_bar_this_tab = True
-                    runtime.click(ENCYCLOPEDIA_CAPSULE_PT[0], ENCYCLOPEDIA_CAPSULE_PT[1], post_delay=0.65)
-                    continue
-                if scroll_steps < 4 and _frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
-                    last_scroll_frame = frame
-                    runtime.swipe(
-                        640,
-                        500,
-                        640,
-                        220,
-                        duration_ms=160,
-                        end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS,
-                        post_delay=0.3,
-                    )
-                    scroll_steps += 1
-                    tried_group_badges.clear()
-                    continue
-
-            if next_tab is not None:
-                tried_tabs.append(next_tab[0])
-                tried_group_badges.clear()
-                expanded_bar_this_tab = False
-                scroll_steps = 0
-                last_scroll_frame = None
-                runtime.click(next_tab[0], next_tab[1], post_delay=0.85)
-                continue
-
-            break
-
-        # Return to 万象收藏 main desk screen via top-right return arrow.
-        for _ in range(3):
-            if runtime.stopped:
-                break
-            frame = runtime.capture()
-            if _is_encyclopedia_main_header(runtime, frame):
-                break
-            runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.8)
-        return claimed
+        return claim_encyclopedia_category_page(runtime, badge_tpl, return_to_main=True)
 
     def run(self, context, argv):
         runtime = Runtime(context, allow_background=True)
