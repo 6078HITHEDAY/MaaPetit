@@ -1740,6 +1740,37 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         # Exactly 3 tracking moves during the 3 "miss" frames, and ZERO extra lead_nudge on "hit".
         self.assertEqual(len(moves), 3)
 
+    def test_tropical_teal_morning_ocean_fish_detected_and_grass_rejected(self) -> None:
+        if not hasattr(cv_mod.cv2, "cvtColor"):
+            self.skipTest("requires real OpenCV runtime")
+        # 1. Sunlit tropical-teal beach: bright smooth turquoise water (BGR=(148, 166, 48) -> H~85,
+        #    S~181, V~166, B-G=-18, R/B=0.32) on left, white surf strip, warm sand on right.
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[:, :620] = (148, 166, 48)     # tropical teal morning ocean
+        frame[:, 620:632] = (210, 214, 212) # white breaking surf foam
+        frame[:, 632:] = (88, 148, 198)     # sunlit warm beach sand
+        # Dark same-hue teal fish silhouette at (320, 360) inside tropical teal water (below HUD mask).
+        cv_mod.cv2.ellipse(frame, (320, 360), (26, 13), 0, 0, 360, (92, 104, 30), -1)
+
+        ocean = cv_mod.segment_open_ocean(frame)
+        self.assertGreater(int(np.count_nonzero(ocean)), 200000)
+        self.assertEqual(cv_mod.detect_ocean_side(frame, ocean_mask=ocean), "left")
+        fishes = cv_mod.detect_fish_shadows(frame, ocean_mask=ocean)
+        self.assertTrue(
+            any(abs(f.cx - 320) <= 30 and abs(f.cy - 360) <= 30 for f in fishes),
+            f"shallow tropical-teal fish missed: {fishes}",
+        )
+
+        # 2. Dark moonlit teal-green inland grass (no white surf foam, low brightness) must be rejected.
+        grass = np.zeros((720, 1280, 3), dtype=np.uint8)
+        grass[:, :620] = (96, 110, 32)
+        grass[:, 620:] = (74, 70, 62)
+        self.assertEqual(int(np.count_nonzero(cv_mod.segment_open_ocean(grass))), 0)
+
+        # 3. Left quest-tracker yellow badge at (199, 278) must be masked out by HUD mask.
+        hud = cv_mod.build_hud_mask(720, 1280)
+        self.assertEqual(int(hud[278, 199]), 255)
+
 
 if __name__ == "__main__":
     unittest.main()

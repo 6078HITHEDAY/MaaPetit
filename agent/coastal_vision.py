@@ -487,7 +487,7 @@ def build_hud_mask(h: int, w: int) -> np.ndarray:
     hud[:90, :] = 255
     # Left-top quest tracker (title + multi-line yellow objectives & counters + 'V 切换追踪' hint).
     hud[:272, :420] = 255
-    hud[272:318, :190] = 255
+    hud[272:318, :245] = 255
     hud[615:, :215] = 255
     hud[520:, 960:] = 255
     return hud
@@ -865,6 +865,66 @@ def _segment_open_ocean_static(
                         if float(np.mean(plum_foam[lh_p == lbl] > 0)) < 0.25:
                             plum_ocean[lh_p == lbl] = 255
             return plum_ocean
+
+        # Sunlit morning / shallow tropical-teal coastal ocean fallback: under dawn or
+        # tropical coastal lighting, open ocean shifts from deep royal blue (B - G >= 10)
+        # into bright turquoise/emerald-teal (H in [78, 96], S >= 140, B - G in [-36, +16])
+        # while remaining strongly red-absorbed (R/B <= 0.46, R/G <= 0.43), optically smooth,
+        # and bordered by sunlit beach sand and white breaking surf foam — separating true
+        # tropical beaches from textured moonlit grass, sunlit lawns, and inland town plazas.
+        teal_seed = (
+            (hh >= 78.0)
+            & (hh <= 96.0)
+            & (ss >= 140.0)
+            & (vv >= 95.0)
+            & (vv <= 235.0)
+            & (r_ratio <= 0.46)
+            & ((r / np.maximum(g, 1.0)) <= 0.43)
+            & ((b - g) >= -36.0)
+            & ((b - g) <= 16.0)
+        ).astype(np.uint8) * 255
+        teal_seed = cv2.morphologyEx(
+            teal_seed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        )
+        num_t, lbl_t, st_t, _ = cv2.connectedComponentsWithStats(teal_seed)
+        if num_t > 1:
+            teal_ocean = np.zeros_like(teal_seed)
+            vv_hf: np.ndarray | None = None
+            wet_sand_all: np.ndarray | None = None
+            white_foam_all: np.ndarray | None = None
+            for lbl in range(1, num_t):
+                if st_t[lbl, cv2.CC_STAT_AREA] < 18000:
+                    continue
+                cm = lbl_t == lbl
+                cm_v = vv[cm]
+                if float(np.median(cm_v)) < 120.0 or float(np.percentile(cm_v, 90)) < 134.0:
+                    continue
+                if vv_hf is None:
+                    vv_hf = np.abs(vv - cv2.GaussianBlur(vv, (0, 0), 2.0))
+                if float(np.median(vv_hf[cm])) > 0.78:
+                    continue
+                if wet_sand_all is None:
+                    wet_sand_all = (hh >= 6.0) & (hh <= 35.0) & (vv >= 55.0) & ((r - b) >= 15.0)
+                    white_foam_all = (ss <= 48.0) & (vv >= 175.0)
+                cm_u8 = cm.astype(np.uint8) * 255
+                border = (
+                    cv2.dilate(cm_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))) > 0
+                ) & (~cm)
+                if not np.any(border):
+                    continue
+                if float(np.mean(wet_sand_all[border])) < 0.06 or float(np.mean(white_foam_all[border])) < 0.04:
+                    continue
+                teal_ocean[cm] = 255
+            if int(np.count_nonzero(teal_ocean)) >= 18000:
+                teal_ocean = _fast_morph_close(teal_ocean, 31)
+                inv_t = cv2.bitwise_not(teal_ocean)
+                nh_t, lh_t, sh_t, _ = cv2.connectedComponentsWithStats(inv_t)
+                for lbl in range(1, nh_t):
+                    if sh_t[lbl, cv2.CC_STAT_AREA] <= 28000:
+                        x, y, bw, bh, _ = sh_t[lbl]
+                        if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                            teal_ocean[lh_t == lbl] = 255
+                return teal_ocean
     return ocean
 
 
@@ -1247,26 +1307,64 @@ def detect_fish_shadows(
 
     # Adaptive local water baseline covering dark night through bright sunlit/moonlit/overcast water.
     r_ratio = r / np.maximum(b, 1.0)
+    bg_diff = b - g
     ocean_px = ocean > 0
     ocean_px_s = ocean[::4, ::4] > 0
     if np.any(ocean_px_s):
         ocean_r_med = float(np.median(r_ratio[::4, ::4][ocean_px_s]))
         ocean_v_med = float(np.median(vv[::4, ::4][ocean_px_s]))
+        ocean_h_med = float(np.median(hh[::4, ::4][ocean_px_s]))
+        ocean_bg_med = float(np.median(bg_diff[::4, ::4][ocean_px_s]))
     else:
         ocean_r_med = float(np.median(r_ratio[ocean_px])) if np.any(ocean_px) else 0.12
         ocean_v_med = float(np.median(vv[ocean_px])) if np.any(ocean_px) else 120.0
-    w_r_cap = max(0.20, min(0.44, ocean_r_med + 0.08))
+        ocean_h_med = float(np.median(hh[ocean_px])) if np.any(ocean_px) else 98.0
+        ocean_bg_med = float(np.median(bg_diff[ocean_px])) if np.any(ocean_px) else 20.0
+    is_tropical_teal = ocean_h_med < 92.0 and ocean_v_med >= 120.0
+    w_r_cap = max(0.20, min(0.46, ocean_r_med + 0.08))
+    w_h_min = max(78.0, ocean_h_med - 5.0) if is_tropical_teal else 89.0
     w_f = (
         ocean_px
         & (vv >= 28.0)
         & (vv <= 220.0)
         & (r_ratio <= w_r_cap)
-        & (hh >= 89.0)
+        & (hh >= w_h_min)
         & (hh <= 118.0)
     ).astype(np.float32)
     if int(np.count_nonzero(w_f)) < 2000 and np.any(ocean_px):
         w_f = ocean_px.astype(np.float32)
     bg_g, bg_v, bg_h = _masked_local_means((g, vv, hh), w_f, sigma=30.0)
+
+    # Bioluminescent / bright cyan breaking surf strips used to reject dark cavities
+    # sandwiched inside glowing surf ribbons without harming open-water fish shadows
+    # or calm shallow shelves.
+    glow_surf_mask = (
+        (hh >= 92.0)
+        & (hh <= 122.0)
+        & (ss >= 120.0)
+        & (vv >= max(ocean_v_med + 42.0, 135.0))
+        & (bg_diff >= 22.0)
+    )
+    has_glow_surf = ocean_v_med >= 70.0 and int(np.count_nonzero(glow_surf_mask)) >= 300
+    glow_ray_thetas = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False, dtype=np.float32)
+    glow_ray_rs = np.arange(8.0, 61.0, 4.0, dtype=np.float32)
+    glow_ray_dx = np.outer(np.cos(glow_ray_thetas), glow_ray_rs)
+    glow_ray_dy = np.outer(np.sin(glow_ray_thetas), glow_ray_rs)
+
+    def _glow_surf_enclosure(
+        cx_f: float, cy_f: float, bx: int, by: int, bbw: int, bbh: int
+    ) -> tuple[float, int]:
+        if not has_glow_surf:
+            return 0.0, 0
+        ex0, ey0 = max(0, bx - 24), max(0, by - 24)
+        ex1, ey1 = min(w, bx + bbw + 24), min(h, by + bbh + 24)
+        near_ratio = float(np.mean(glow_surf_mask[ey0:ey1, ex0:ex1]))
+        if near_ratio < 0.025:
+            return near_ratio, 0
+        rxs_g = np.clip(np.round(cx_f + glow_ray_dx).astype(int), 0, w - 1)
+        rys_g = np.clip(np.round(cy_f + glow_ray_dy).astype(int), 0, h - 1)
+        dirs = int(np.count_nonzero(np.any(glow_surf_mask[rys_g, rxs_g], axis=1)))
+        return near_ratio, dirs
 
     g_drop = bg_g - g
     g_rel_drop = g_drop / np.maximum(bg_g, 1.0)
@@ -1382,6 +1480,17 @@ def detect_fish_shadows(
             or (body_h_med - ring_h_p75) < -0.5
         ):
             continue
+        # Reject bright-pocket "dark" cavities sandwiched between glowing cyan surf ribbons:
+        # a surf trough only appears darker relative to blinding adjacent surf foam (V~160..210),
+        # while its own luminance stays at or above calm open ocean (or washed out in saturation),
+        # whereas genuine submerged dark fish shadows remain darker than the open ocean itself.
+        if has_glow_surf:
+            near_glow, glow_dirs = _glow_surf_enclosure(cx, cy, int(x), int(y), int(bw), int(bh))
+            if near_glow >= 0.025 and glow_dirs >= 4:
+                if body_v_med >= ocean_v_med + 2.0 or (
+                    body_v_med >= ocean_v_med - 4.0 and float(np.median(ss[y + ys, x + xs])) < 216.0
+                ):
+                    continue
         dist = float(np.hypot(cx - px0, cy - py0))
         candidates.append(
             FishShadow(
@@ -1396,9 +1505,8 @@ def detect_fish_shadows(
         )
 
     # Secondary branch A: neutral-hue / daytime dark aquatic silhouettes surrounded 360deg
-    # by brighter open ocean. Under sunlit turquoise water, fish shadows drop strongly in
-    # luminance and green channel while keeping nearly the same hue as surrounding water
-    # (dH ~ -2..+2, B - G ~ 6..18), so the navy-indigo hue-shift branch alone misses them.
+    # by brighter open ocean (including morning/shallow tropical-teal beaches where fish
+    # retain the water's turquoise hue while dropping sharply in luminance).
     # Requiring the 25th percentile of the 24-point surrounding ocean ring to remain clearly
     # brighter than the fish body separates real fish islands from wave troughs & shore edges.
     v_rel_drop = v_drop / np.maximum(bg_v, 1.0)
@@ -1406,15 +1514,17 @@ def detect_fish_shadows(
     search_day[:105, :] = False
     if max_y < h:
         search_day[max_y:, :] = False
+    dn_h_min = max(78.0, ocean_h_med - 5.0) if is_tropical_teal else 85.0
+    dn_bg_min = min(2.0, ocean_bg_med - 14.0) if is_tropical_teal else 2.0
     day_px = (
         search_day
         & (v_drop >= 16.0 * dark_scale * s_day)
         & (v_rel_drop >= 0.15 * s_day)
         & (g_drop >= 10.0 * dark_scale * s_day)
         & (g_rel_drop >= 0.14 * s_day)
-        & (hh >= 85.0)
+        & (hh >= dn_h_min)
         & (hh <= 130.0)
-        & ((b - g) >= 2.0)
+        & (bg_diff >= dn_bg_min)
         & (r_ratio <= 0.48)
     ).astype(np.uint8) * 255
     day_px = cv2.morphologyEx(
@@ -1446,6 +1556,13 @@ def detect_fish_shadows(
             rys = np.clip(np.round(cy + pad_r * ring_sin).astype(int), 0, h - 1)
             if float(np.mean(ocean[rys, rxs] > 0)) < 0.65:
                 continue
+            # Reject shoreline boulders and surf-edge dark pockets enclosed by bright cyan surf.
+            if has_glow_surf:
+                near_glow_d, glow_dirs_d = _glow_surf_enclosure(
+                    cx, cy, int(x), int(y), int(bw), int(bh)
+                )
+                if near_glow_d >= 0.03 and glow_dirs_d >= 4:
+                    continue
             ring_v_p25 = float(np.percentile(vv[rys, rxs], 25))
             ring_g_p25 = float(np.percentile(g[rys, rxs], 25))
             dv25 = ring_v_p25 - body_v
@@ -1495,12 +1612,24 @@ def detect_fish_shadows(
     gb_diff = g - b
     gold_px = (
         search_gold
-        & (hh >= 24.0)
-        & (hh <= 60.0)
-        & (ss >= 34.0)
-        & (vv >= np.maximum(bg_v + 24.0 * s_gold, 115.0))
-        & (rb_diff >= 4.0 * s_gold)
-        & (gb_diff >= 18.0 * s_gold)
+        & (
+            (
+                (hh >= 24.0)
+                & (hh <= 60.0)
+                & (ss >= 34.0)
+                & (vv >= np.maximum(bg_v + 24.0 * s_gold, 115.0))
+                & (rb_diff >= 4.0 * s_gold)
+                & (gb_diff >= 18.0 * s_gold)
+            )
+            | (
+                (hh >= 45.0)
+                & (hh <= 67.0)
+                & (ss >= 32.0)
+                & (vv >= np.maximum(bg_v + 65.0 * s_gold, 200.0))
+                & (rb_diff >= 1.5 * s_gold)
+                & (gb_diff >= 28.0 * s_gold)
+            )
+        )
     ).astype(np.uint8) * 255
 
     if int(np.count_nonzero(gold_px)) >= 12:
@@ -1520,18 +1649,24 @@ def detect_fish_shadows(
             ys, xs = np.nonzero(sub_raw)
             cx = x + float(np.mean(xs))
             cy = y + float(np.mean(ys))
+            # Player nameplates & shore-edge sparkles sit within ~35px of non-ocean shore/avatar.
+            if float(dist_from_shore[int(round(cy)), int(round(cx))]) < 38.0:
+                continue
             med_s = float(np.median(ss[y + ys, x + xs]))
             p90_s = float(np.percentile(ss[y + ys, x + xs], 90))
-            if med_s < 42.0 or med_s > 98.0 or p90_s < 56.0:
+            if med_s < 35.0 or med_s > 98.0 or p90_s < 46.0:
                 continue
             peak_gold = float(np.percentile(rb_diff[y + ys, x + xs], 90))
             peak_gb = float(np.percentile(gb_diff[y + ys, x + xs], 90))
-            if peak_gold < 6.0 * s_gold or peak_gb < 40.0 * s_gold or peak_gb < peak_gold - 6.0:
+            peak_v = float(np.percentile(vv[y + ys, x + xs], 90))
+            ok_classic = peak_gold >= 6.0 * s_gold and peak_gb >= 40.0 * s_gold
+            ok_bright_chartreuse = peak_v >= 210.0 and peak_gold >= 2.5 * s_gold and peak_gb >= 32.0 * s_gold
+            if not (ok_classic or ok_bright_chartreuse) or peak_gb < peak_gold - 6.0:
                 continue
             pad_r = max(30, int(max(bw, bh) * 0.58) + 14)
             rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
             rys = np.clip(np.round(cy + pad_r * ring_sin).astype(int), 0, h - 1)
-            if float(np.mean(ocean[rys, rxs] > 0)) < 0.65:
+            if float(np.mean(ocean[rys, rxs] > 0)) < 0.85:
                 continue
             # Ensure the surrounding ring is genuinely cool blue/cyan water, not warm sunset shore/sand.
             if float(np.median(rb_diff[rys, rxs])) > -18.0:
@@ -1772,9 +1907,12 @@ def detect_fish_shadows(
                     continue
                 if float(np.median(ss[y + ys, x + xs])) < 105.0:
                     continue
-                # Reject smooth diffuse swells on brighter moonlit night water (ocean_v_med >= 70)
-                # that lack the crisp high-pass rim contrast of an underwater fish silhouette.
+                # Reject smooth diffuse swells and tiny bobber/ripple specks on brighter moonlit
+                # night water (ocean_v_med >= 70) that lack the area, deep-indigo hue, and crisp
+                # high-pass rim contrast of an underwater fish silhouette.
                 if ocean_v_med >= 70.0:
+                    if ocean_v_med > 72.0 and raw_px < 110:
+                        continue
                     sub_vg_box = v_grad[y : y + bh, x : x + bw]
                     if float(np.percentile(sub_vg_box, 95)) < 35.0 * s_rim:
                         continue
