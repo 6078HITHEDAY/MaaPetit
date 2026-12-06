@@ -38,14 +38,17 @@ _ELLIPSE_SIN = np.sin(_ELLIPSE_THETAS)
 _RED_THETAS = np.linspace(0.0, 2.0 * np.pi, 36, endpoint=False, dtype=np.float32)
 _RED_COS = np.cos(_RED_THETAS)
 _RED_SIN = np.sin(_RED_THETAS)
+_BEACON_THETAS = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False, dtype=np.float32)
+_BEACON_COS = np.cos(_BEACON_THETAS)
+_BEACON_SIN = np.sin(_BEACON_THETAS)
 
 _MICRO_SWEEP_OFFSETS: tuple[tuple[int, int], ...] = (
-    (36, 0),
-    (0, -32),
-    (-36, 0),
-    (0, 32),
-    (52, -26),
-    (-52, 26),
+    (42, 0),
+    (28, -32),
+    (-28, -32),
+    (-42, 0),
+    (-28, 32),
+    (28, 32),
 )
 
 # Relative water-scan sweep for stationary fishing when no fish shadow is pre-localized.
@@ -1266,12 +1269,14 @@ def extend_ocean_with_surf(
     r = bgr_s[:, :, 2].astype(np.int16)
     v = np.maximum(np.maximum(b, g), r)
 
-    # Cool/neutral bright surf foam or pale-aqua shallow surf:
-    # - V >= 165 excludes night shadows, dark boulders, and wet dark sand;
+    # Cool/neutral bright white surf foam or pale-aqua sunlit surf:
+    # - V >= 175 and R >= 120 require genuine bright white/pale foam, excluding night shadows,
+    #   dark boulders, wet sand, and glowing cyan night water caustics (high B/G, low R);
     # - B >= R - 10 & G >= R - 5 excludes warm dry/sunset sand (B - R ~ -55..-80);
     # - B - G >= -18 excludes bright yellow-green inland grass.
     cool_surf = (
-        (v >= 165)
+        (v >= 175)
+        & (r >= 120)
         & ((b - r) >= -10)
         & ((g - r) >= -5)
         & ((b - g) >= -18)
@@ -1414,6 +1419,96 @@ def _masked_local_mean(
     return _masked_local_means((field,), weight, sigma=sigma, scale=scale)[0]
 
 
+def _split_reticle_move(dx: int, dy: int, *, max_dy_chunk: int = 260) -> list[tuple[int, int]]:
+    """Split vertical reticle deltas exceeding `relative_camera`'s ±300 limit into <=2 legal steps."""
+    if dx == 0 and dy == 0:
+        return []
+    if abs(dy) <= max_dy_chunk:
+        return [(dx, dy)]
+    dx1 = int(round(dx * 0.5))
+    dy1 = int(round(dy * 0.5))
+    return [(dx1, dy1), (dx - dx1, dy - dy1)]
+
+
+def _has_nearby_bullseye_beacon(
+    hh: np.ndarray,
+    ss: np.ndarray,
+    vv: np.ndarray,
+    cx: float,
+    cy: float,
+    *,
+    search_radius: int = 68,
+    min_max_dist: float = 36.0,
+    dist_scale: float = 2.45,
+) -> bool:
+    """Detect whether (cx, cy) sits next to a floating 「寻找友邻」 cyan bullseye beacon (`◎`).
+
+    `◎` has a unique scale-invariant 3-layer concentric profile (white center dot ->
+    dark charcoal ring -> vivid bright cyan outer ring) that natural water/fish never match.
+    Used to reject the attached solid yellow off-screen arrow (`▸`) in both AI and CV gold-fish
+    branches without masking real dark fish swimming nearby.
+    """
+    h, w = vv.shape[:2]
+    x0 = max(0, int(round(cx)) - search_radius)
+    x1 = min(w, int(round(cx)) + search_radius + 1)
+    y0 = max(0, int(round(cy)) - search_radius)
+    y1 = min(h, int(round(cy)) + search_radius + 1)
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return False
+    ph = hh[y0:y1, x0:x1]
+    ps = ss[y0:y1, x0:x1]
+    pv = vv[y0:y1, x0:x1]
+    dk = ((pv <= 105.0) & (ps <= 95.0)).astype(np.uint8)
+    if int(np.count_nonzero(dk)) < 25:
+        return False
+    n, _, stats, _ = cv2.connectedComponentsWithStats(dk)
+    pw, ph_h = pv.shape[1], pv.shape[0]
+    for lbl in range(1, n):
+        bx, by, bw, bh, area = stats[lbl]
+        if area < 35 or area > 480 or bw < 8 or bh < 8 or bw > 28 or bh > 28:
+            continue
+        if max(bw, bh) / max(1, min(bw, bh)) > 1.45:
+            continue
+        pcx = bx + bw * 0.5
+        pcy = by + bh * 0.5
+        pr = max(bw, bh) * 0.5
+        beacon_r = pr * 1.85
+        if math.hypot((x0 + pcx) - cx, (y0 + pcy) - cy) > max(min_max_dist, beacon_r * dist_scale):
+            continue
+        cx_i, cy_i = int(round(pcx)), int(round(pcy))
+        center_v = float(
+            np.max(pv[max(0, cy_i - 2) : min(ph_h, cy_i + 3), max(0, cx_i - 2) : min(pw, cx_i + 3)])
+        )
+        if center_v < 155.0:
+            continue
+        rd = max(3.0, pr * 0.68)
+        rxd = np.round(pcx + rd * _BEACON_COS).astype(int)
+        ryd = np.round(pcy + rd * _BEACON_SIN).astype(int)
+        okd = (rxd >= 0) & (rxd < pw) & (ryd >= 0) & (ryd < ph_h)
+        if int(okd.sum()) < 14:
+            continue
+        if float(np.mean((pv[ryd[okd], rxd[okd]] <= 115.0) & (ps[ryd[okd], rxd[okd]] <= 105.0))) < 0.75:
+            continue
+        for sc in (1.32, 1.50):
+            rc = max(6.5, pr * sc)
+            rxc = np.round(pcx + rc * _BEACON_COS).astype(int)
+            ryc = np.round(pcy + rc * _BEACON_SIN).astype(int)
+            okc = (rxc >= 0) & (rxc < pw) & (ryc >= 0) & (ryc < ph_h)
+            if int(okc.sum()) < 14:
+                continue
+            frac = float(
+                np.mean(
+                    (ph[ryc[okc], rxc[okc]] >= 80.0)
+                    & (ph[ryc[okc], rxc[okc]] <= 108.0)
+                    & (ps[ryc[okc], rxc[okc]] >= 90.0)
+                    & (pv[ryc[okc], rxc[okc]] >= 195.0)
+                )
+            )
+            if frac >= 0.80:
+                return True
+    return False
+
+
 def detect_fish_shadows(
     bgr: np.ndarray,
     *,
@@ -1464,19 +1559,38 @@ def detect_fish_shadows(
                 pier_mask=pier_mask,
                 player_xy=player_xy,
             )
-            return [
-                FishShadow(
-                    cx=d.cx,
-                    cy=d.cy,
-                    area_px=d.area_px,
-                    peak_contrast=round(d.confidence * 100.0, 1),
-                    box=d.box,
-                    dist_to_player=d.dist_to_player,
-                    is_gold=d.is_gold,
-                    source="ai_gold" if d.is_gold else "ai_fish",
+            # Lazily convert HSV only when compact AI gold candidates exist, filtering out the
+            # yellow off-screen arrow `▸` attached to a floating 「寻找友邻」 cyan bullseye beacon (`◎`)
+            # without suppressing larger real gold fish swimming nearby.
+            hsv_ai = (
+                cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+                if any(d.is_gold and max(d.box[2], d.box[3]) <= 45 for d in ai_hits)
+                else None
+            )
+            filtered_ai: list[FishShadow] = []
+            for d in ai_hits:
+                if (
+                    d.is_gold
+                    and hsv_ai is not None
+                    and max(d.box[2], d.box[3]) <= 45
+                    and _has_nearby_bullseye_beacon(
+                        hsv_ai[:, :, 0], hsv_ai[:, :, 1], hsv_ai[:, :, 2], d.cx, d.cy
+                    )
+                ):
+                    continue
+                filtered_ai.append(
+                    FishShadow(
+                        cx=d.cx,
+                        cy=d.cy,
+                        area_px=d.area_px,
+                        peak_contrast=round(d.confidence * 100.0, 1),
+                        box=d.box,
+                        dist_to_player=d.dist_to_player,
+                        is_gold=d.is_gold,
+                        source="ai_gold" if d.is_gold else "ai_fish",
+                    )
                 )
-                for d in ai_hits
-            ]
+            return filtered_ai
 
     s_pri = tracker.branch_scale("primary") if tracker is not None else 1.0
     s_day = tracker.branch_scale("day_neutral") if tracker is not None else 1.0
@@ -1878,6 +1992,9 @@ def detect_fish_shadows(
             ok_classic = peak_gold >= 6.0 * s_gold and peak_gb >= 40.0 * s_gold
             ok_bright_chartreuse = peak_v >= 210.0 and peak_gold >= 2.5 * s_gold and peak_gb >= 32.0 * s_gold
             if not (ok_classic or ok_bright_chartreuse) or peak_gb < peak_gold - 6.0:
+                continue
+            raw_span = max(int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
+            if raw_px <= 280 and raw_span <= 38 and _has_nearby_bullseye_beacon(hh, ss, vv, cx, cy):
                 continue
             pad_r = max(30, int(max(bw, bh) * 0.58) + 14)
             rxs = np.clip(np.round(cx + pad_r * ring_cos).astype(int), 0, w - 1)
@@ -2662,6 +2779,7 @@ def aim_and_cast_reticle(
 
     target_x = initial_target.cx if initial_target is not None else None
     target_y = initial_target.cy if initial_target is not None else None
+    target_area = int(initial_target.area_px) if initial_target is not None else 0
     target_is_gold = bool(initial_target.is_gold) if initial_target is not None else False
     target_source: str | None = initial_target.source if initial_target is not None else None
     target_box: tuple[int, int, int, int] | None = initial_target.box if initial_target is not None else None
@@ -2692,6 +2810,10 @@ def aim_and_cast_reticle(
     clamped_streak = 0
     missing_ret_streak = 0
     on_target_miss_steps = 0
+    micro_probe_active = False
+    probe_anchor: tuple[float, float] | None = None
+    probe_scale = 1.0
+    probe_stuck_steps = 0
     lead_nudges_done = 0
     center_nudges_done = 0
     sweep_step = 0
@@ -2996,6 +3118,7 @@ def aim_and_cast_reticle(
                             key=lambda f: (0 if f.is_gold else 1, math.hypot(f.cx - ret.cx, f.cy - ret.cy)),
                         )
                         target_x, target_y = picked.cx, picked.cy
+                        target_area = int(picked.area_px)
                         target_is_gold = picked.is_gold
                         target_source = picked.source
                         target_box = picked.box
@@ -3007,11 +3130,16 @@ def aim_and_cast_reticle(
                     elif target_x is not None and target_y is not None:
                         if quality_policy == "gold_priority" and not target_is_gold and fishes[0].is_gold:
                             target_x, target_y = fishes[0].cx, fishes[0].cy
+                            target_area = int(fishes[0].area_px)
                             target_is_gold = True
                             target_source = fishes[0].source
                             target_box = fishes[0].box
                             target_conf = _ai_conf_of(fishes[0])
                             live_fish_synced = True
+                            micro_probe_active = False
+                            probe_anchor = None
+                            on_target_miss_steps = 0
+                            probe_stuck_steps = 0
                             fish_vx, fish_vy = 0.0, 0.0
                             vel_samples = 0
                             last_fish_at = now_t
@@ -3031,6 +3159,7 @@ def aim_and_cast_reticle(
                                         fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
                                         vel_samples += 1
                                 target_x, target_y = nearest.cx, nearest.cy
+                                target_area = max(target_area, int(nearest.area_px))
                                 target_is_gold = target_is_gold or nearest.is_gold
                                 target_source = nearest.source
                                 target_box = nearest.box
@@ -3039,21 +3168,31 @@ def aim_and_cast_reticle(
                                 last_fish_at = now_t
                             elif ret.state == "red" or not strict:
                                 target_x, target_y = fishes[0].cx, fishes[0].cy
+                                target_area = int(fishes[0].area_px)
                                 target_is_gold = fishes[0].is_gold
                                 target_source = fishes[0].source
                                 target_box = fishes[0].box
                                 target_conf = _ai_conf_of(fishes[0])
                                 live_fish_synced = True
+                                micro_probe_active = False
+                                probe_anchor = None
+                                on_target_miss_steps = 0
+                                probe_stuck_steps = 0
                                 fish_vx, fish_vy = 0.0, 0.0
                                 vel_samples = 0
                                 last_fish_at = now_t
                     else:
                         target_x, target_y = fishes[0].cx, fishes[0].cy
+                        target_area = int(fishes[0].area_px)
                         target_is_gold = fishes[0].is_gold
                         target_source = fishes[0].source
                         target_box = fishes[0].box
                         target_conf = _ai_conf_of(fishes[0])
                         live_fish_synced = True
+                        micro_probe_active = False
+                        probe_anchor = None
+                        on_target_miss_steps = 0
+                        probe_stuck_steps = 0
                         fish_vx, fish_vy = 0.0, 0.0
                         vel_samples = 0
                         last_fish_at = now_t
@@ -3080,6 +3219,7 @@ def aim_and_cast_reticle(
                                 fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
                                 vel_samples += 1
                         target_x, target_y = nearest_any.cx, nearest_any.cy
+                        target_area = max(target_area, int(nearest_any.area_px))
                         last_fish_at = now_t
                 elif (not strict) and target_x is None:
                     sweeping = True
@@ -3107,9 +3247,37 @@ def aim_and_cast_reticle(
                 sent_dx, sent_dy = prev_move
                 drx = ret.cx - prev_ret.cx
                 dry = ret.cy - prev_ret.cy
-                if math.hypot(sent_dx, sent_dy) >= 90.0 and math.hypot(drx, dry) < 6.0:
+                if micro_probe_active:
+                    clamped_streak = 0
+                    if math.hypot(sent_dx, sent_dy) >= 90.0 and math.hypot(drx, dry) < 6.0:
+                        probe_stuck_steps += 1
+                    else:
+                        probe_stuck_steps = 0
+                    if strict and probe_stuck_steps >= 3:
+                        cancel_reason = "out_of_range"
+                        micro_probe_active = False
+                        probe_anchor = None
+                        probe_stuck_steps = 0
+                        runtime.log(
+                            "微扫探测期间抛竿落点连续未移动（达最大抛竿半径），放弃该目标继续巡逻。",
+                            detail=True,
+                        )
+                        break
+                    if (not strict) and (not sweeping) and probe_stuck_steps >= 3:
+                        sweeping = True
+                        micro_probe_active = False
+                        probe_anchor = None
+                        target_x = None
+                        target_y = None
+                        target_area = 0
+                        target_source = None
+                        on_target_miss_steps = 0
+                        probe_stuck_steps = 0
+                elif math.hypot(sent_dx, sent_dy) >= 90.0 and math.hypot(drx, dry) < 6.0:
+                    probe_stuck_steps = 0
                     clamped_streak += 1
                 else:
+                    probe_stuck_steps = 0
                     clamped_streak = 0
 
                 if strict and clamped_streak >= 3:
@@ -3120,6 +3288,7 @@ def aim_and_cast_reticle(
                     sweeping = True
                     target_x = None
                     target_y = None
+                    target_area = 0
                     target_source = None
                     clamped_streak = 0
 
@@ -3146,15 +3315,42 @@ def aim_and_cast_reticle(
                 ey = aim_y - ret.cy
                 dist = math.hypot(target_x - ret.cx, target_y - ret.cy)
 
-                if dist <= 34.0 and ret.state == "miss":
-                    # Reticle covers the candidate yet stayed dashed (not solid).
-                    # Probe two small offsets for a swimming fish; if still dashed, it's not a real fish.
-                    on_target_miss_steps += 1
-                    if on_target_miss_steps >= 3:
+                # If a live fish swam > 48 px away from the probe anchor while micro-probing,
+                # exit micro-probe immediately and resume normal closed-loop servoing.
+                if (
+                    micro_probe_active
+                    and probe_anchor is not None
+                    and math.hypot(target_x - probe_anchor[0], target_y - probe_anchor[1]) > 48.0
+                ):
+                    micro_probe_active = False
+                    probe_anchor = None
+                    on_target_miss_steps = 0
+                    probe_stuck_steps = 0
+
+                if (dist <= 34.0 and ret.state == "miss") or (
+                    micro_probe_active and probe_anchor is not None and ret.state in ("miss", "red")
+                ):
+                    # Reticle reached the candidate centroid yet stayed dashed (not solid).
+                    # Perform a continuous 6-direction 360-deg absolute-coordinate hex micro-probe
+                    # around `probe_anchor` (1.35x radius for large fish >= 450 px) so off-center
+                    # fish heads are locked without bouncing back to centroid or tripping clamping.
+                    if not micro_probe_active or probe_anchor is None:
+                        micro_probe_active = True
+                        probe_anchor = (float(target_x), float(target_y))
+                        probe_scale = 1.35 if target_area >= 450 else 1.0
+                        on_target_miss_steps = 1
+                        probe_stuck_steps = 0
+                    else:
+                        on_target_miss_steps += 1
+                    if on_target_miss_steps > len(_MICRO_SWEEP_OFFSETS):
+                        micro_probe_active = False
+                        probe_anchor = None
+                        probe_stuck_steps = 0
                         if strict:
                             cancel_reason = "on_target_miss"
                             runtime.log(
-                                "抛竿落点已移至目标处但虚线未变实线，判定并非真鱼影，取消抛竿继续巡逻。",
+                                "抛竿落点已环绕目标 6 方向微扫但虚线未变实线，判定并非真鱼影，取消抛竿继续巡逻"
+                                f"（最佳 cov={best_ring_diag[0]:.2f}, tr={best_ring_diag[1]}, ib={best_ring_diag[2]}, 面积={target_area}）。",
                                 detail=True,
                             )
                             break
@@ -3163,12 +3359,15 @@ def aim_and_cast_reticle(
                         sweeping = True
                         target_x = None
                         target_y = None
+                        target_area = 0
                         target_source = None
                         on_target_miss_steps = 0
                         continue
-                    off_x, off_y = _MICRO_SWEEP_OFFSETS[(on_target_miss_steps - 1) % len(_MICRO_SWEEP_OFFSETS)]
-                    dx = int(max(-280, min(280, round(off_x * gain_x))))
-                    dy = int(max(-220, min(220, round(off_y * gain_y))))
+                    off_x, off_y = _MICRO_SWEEP_OFFSETS[on_target_miss_steps - 1]
+                    probe_x = probe_anchor[0] + off_x * probe_scale
+                    probe_y = probe_anchor[1] + off_y * probe_scale
+                    dx = int(max(-320, min(320, round((probe_x - ret.cx) * gain_x))))
+                    dy = int(max(-220, min(220, round((probe_y - ret.cy) * gain_y))))
                 else:
                     scale_boost = 1.05 if ret.state == "red" else 0.85
                     # Keep each on-water step <= ~85 px (smaller than the ~115 px solid-ring lock
@@ -3185,7 +3384,8 @@ def aim_and_cast_reticle(
 
             prev_ret = ret
             prev_move = (dx, dy)
-            relative_camera(runtime.controller, dx, dy)
+            for step_dx, step_dy in _split_reticle_move(dx, dy):
+                relative_camera(runtime.controller, step_dx, step_dy)
             runtime.sleep(0.065)
 
         if runtime.stopped:
@@ -3199,52 +3399,103 @@ def aim_and_cast_reticle(
                         f"闭环瞄准超时未触发实线命中（最佳 cov={best_ring_diag[0]:.2f}, tr={best_ring_diag[1]}, ib={best_ring_diag[2]}），取消本次抛竿。",
                         detail=True,
                     )
+
+                def _accept_cancel_pull_hit(r_cand: CastReticle | None) -> bool:
+                    nonlocal target_source
+                    if (
+                        abort_triggered
+                        or r_cand is None
+                        or r_cand.state != "hit"
+                        or quality_policy == "gold_only"
+                    ):
+                        return False
+                    near_target = (
+                        target_x is not None
+                        and target_y is not None
+                        and math.hypot(r_cand.cx - target_x, r_cand.cy - target_y) <= 110.0
+                    )
+                    if (
+                        cancel_reason in ("out_of_range", "on_target_miss") or target_is_gold
+                    ) and not near_target:
+                        return False
+                    if cancel_reason == "on_target_miss":
+                        if target_source is not None:
+                            rejected_sources.append(target_source)
+                        target_source = None
+                    return True
+
                 if abort_triggered and last_ret is not None and last_ret.state == "red":
                     cancelled_on_red = True
-                    cancel_steps: list[tuple[int, int]] = []
                 # Drag reticle onto dry land (`red`) before release so unreachable casts cancel cleanly.
-                # Pull both shoreward and back toward the player's feet so curved beaches & angled
-                # views reach dry land reliably within max cast radius.
+                # Pull both shoreward and back toward the player's feet so curved beaches & wading
+                # positions reach dry land reliably within max cast radius.
                 elif cancel_direction == "down":
-                    cancel_steps = [(0, 240)] * 5
+                    for cancel_dx, cancel_dy in [(0, 240)] * 5:
+                        if runtime.stopped:
+                            return AimResult("stopped", last_frame, drop_xy)
+                        relative_camera(runtime.controller, cancel_dx, cancel_dy)
+                        runtime.sleep(0.07)
+                        chk = runtime.capture()
+                        last_frame = chk
+                        r_chk = coastal.detect_cast_reticle(chk)
+                        if _accept_cancel_pull_hit(r_chk):
+                            assert r_chk is not None
+                            drop_xy = (r_chk.cx, r_chk.cy)
+                            hit_ring_diag = (r_chk.coverage, r_chk.transitions, r_chk.inner_bright)
+                            last_aim_frame = chk
+                            hit_cast = True
+                            runtime.log(
+                                f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
+                                detail=True,
+                            )
+                            break
+                        if r_chk is not None and r_chk.state == "red":
+                            last_red_frame = chk
+                            last_red_xy = (r_chk.cx, r_chk.cy)
+                            cancelled_on_red = True
+                            break
                 else:
                     land_dir = 1 if ocean_side == "left" else -1
-                    cancel_steps = [
-                        (land_dir * 550, 140),
-                        (land_dir * 550, 140),
-                        (land_dir * 550, 180),
-                        (land_dir * 500, 220),
-                        (land_dir * 420, 240),
-                        (0, 260),
-                    ]
-                for cancel_dx, cancel_dy in cancel_steps:
-                    if runtime.stopped:
-                        return AimResult("stopped", last_frame, drop_xy)
-                    relative_camera(runtime.controller, cancel_dx, cancel_dy)
-                    runtime.sleep(0.07)
-                    chk = runtime.capture()
-                    last_frame = chk
-                    r_chk = coastal.detect_cast_reticle(chk)
-                    if (
-                        not abort_triggered
-                        and r_chk is not None
-                        and r_chk.state == "hit"
-                        and quality_policy != "gold_only"
-                    ):
-                        drop_xy = (r_chk.cx, r_chk.cy)
-                        hit_ring_diag = (r_chk.coverage, r_chk.transitions, r_chk.inner_bright)
-                        last_aim_frame = chk
-                        hit_cast = True
-                        runtime.log(
-                            f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
-                            detail=True,
-                        )
-                        break
-                    if r_chk is not None and r_chk.state == "red":
-                        last_red_frame = chk
-                        last_red_xy = (r_chk.cx, r_chk.cy)
-                        cancelled_on_red = True
-                        break
+                    land_tx = 640 + land_dir * 420
+                    land_ty = 630
+                    # Use `prev_ret` only as initial direction hint; never trust a potentially stale
+                    # `prev_ret.state == "red"` from before dropped frames to skip dragging.
+                    r_hint = prev_ret
+                    for _ in range(7):
+                        if runtime.stopped:
+                            return AimResult("stopped", last_frame, drop_xy)
+                        if r_hint is not None:
+                            ex_l = land_tx - r_hint.cx
+                            ey_l = land_ty - r_hint.cy
+                            drag_dx = int(max(-560, min(560, round(ex_l * gain_x * 1.15))))
+                            drag_dy = int(max(-360, min(480, round(ey_l * gain_y * 1.15))))
+                            if abs(drag_dx) < 120 and abs(drag_dy) < 80:
+                                drag_dx, drag_dy = land_dir * 420, 240
+                        else:
+                            drag_dx, drag_dy = land_dir * 420, 240
+                        for cdx, cdy in _split_reticle_move(drag_dx, drag_dy, max_dy_chunk=260):
+                            relative_camera(runtime.controller, cdx, cdy)
+                        runtime.sleep(0.065)
+                        chk = runtime.capture()
+                        last_frame = chk
+                        r_chk = coastal.detect_cast_reticle(chk)
+                        r_hint = r_chk
+                        if _accept_cancel_pull_hit(r_chk):
+                            assert r_chk is not None
+                            drop_xy = (r_chk.cx, r_chk.cy)
+                            hit_ring_diag = (r_chk.coverage, r_chk.transitions, r_chk.inner_bright)
+                            last_aim_frame = chk
+                            hit_cast = True
+                            runtime.log(
+                                f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
+                                detail=True,
+                            )
+                            break
+                        if r_chk is not None and r_chk.state == "red":
+                            last_red_frame = chk
+                            last_red_xy = (r_chk.cx, r_chk.cy)
+                            cancelled_on_red = True
+                            break
             else:
                 # Stationary fallback: if sweep ended on dry land (`red`), nudge back onto water before release.
                 chk = runtime.capture()
