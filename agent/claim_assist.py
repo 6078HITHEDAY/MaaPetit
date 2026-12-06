@@ -39,8 +39,6 @@ FOOTPRINTS_SCROLL_END = (640, 240)
 FOOTPRINTS_SCROLL_DURATION_MS = 160
 FOOTPRINTS_SCROLL_END_HOLD_MS = 300
 FOOTPRINTS_SCROLL_POST_DELAY = 0.25
-FOOTPRINTS_TAB_BOUNCE_DELAY = 0.16
-FOOTPRINTS_DAILY_SETTLE_DELAY = 0.35
 
 # Calibrated 1280x720 ROIs for 万象收藏 (Encyclopedia).
 ENCYCLOPEDIA_HEADER_ROI = (20, 15, 220, 75)
@@ -416,48 +414,21 @@ def claim_footprints_daily_orbit(
     daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
     if daily_tab is None:
         return 0
-    perm_tab = runtime.find_text("常驻", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
 
     on_daily = (
         runtime.find_text(("每日足迹行为", "今日已走过星球"), roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
         is not None
     )
-    has_tab_badge = bool(
-        find_gift_badges_roi(frame, badge_tpl, FOOTPRINTS_DAILY_TAB_BADGE_ROI, threshold=0.78)
-    )
-    if only_if_badged and not on_daily and not has_tab_badge:
-        return 0
-
-    dx, dy, dw, dh = daily_tab.box
-    daily_pt = (dx + dw // 2, dy + dh // 2)
-    perm_pt = (
-        (perm_tab.box[0] + perm_tab.box[2] // 2, perm_tab.box[1] + perm_tab.box[3] // 2)
-        if perm_tab is not None
-        else None
-    )
-
-    def _bounce_to_skip_orbit_anim() -> None:
-        """Quickly tap 「常驻」 -> 「每日」 to cancel and settle the slow orbit fill animation."""
-        if perm_pt is None or stopped():
-            return
-        clk(perm_pt[0], perm_pt[1], FOOTPRINTS_TAB_BOUNCE_DELAY)
-        if stopped():
-            return
-        clk(daily_pt[0], daily_pt[1], FOOTPRINTS_DAILY_SETTLE_DELAY)
+    if only_if_badged and not on_daily:
+        has_tab_badge = bool(
+            find_gift_badges_roi(frame, badge_tpl, FOOTPRINTS_DAILY_TAB_BADGE_ROI, threshold=0.78)
+        )
+        if not has_tab_badge:
+            return 0
 
     if not on_daily:
-        if perm_pt is not None:
-            # Entering 「每日」 -> immediately bouncing 「常驻」 -> 「每日」 skips the multi-second
-            # unread distance & planet orbit fill animation so ready reward bubbles appear right away.
-            clk(daily_pt[0], daily_pt[1], FOOTPRINTS_TAB_BOUNCE_DELAY)
-            _bounce_to_skip_orbit_anim()
-        else:
-            clk(daily_pt[0], daily_pt[1], 0.75)
-    elif has_tab_badge and not find_gift_badges_roi(
-        frame, badge_tpl, FOOTPRINTS_DAILY_REWARD_ROI, threshold=0.78
-    ):
-        # Already on 「每日」 while the orbit animation is still playing with pending rewards.
-        _bounce_to_skip_orbit_anim()
+        x, y, w, h = daily_tab.box
+        clk(x + w // 2, y + h // 2, 0.75)
 
     claimed_daily = 0
     stall_count = 0
@@ -495,11 +466,6 @@ def claim_footprints_daily_orbit(
         if dismissed or not after_badges or frame_changed(frame, after_frame, FOOTPRINTS_DAILY_REWARD_ROI):
             claimed_daily += 1
             stall_count = 0
-            # If another orbit lap reward is still pending behind a fresh fill animation, skip it too.
-            if not after_badges and perm_pt is not None and find_gift_badges_roi(
-                after_frame, badge_tpl, FOOTPRINTS_DAILY_TAB_BADGE_ROI, threshold=0.78
-            ):
-                _bounce_to_skip_orbit_anim()
         else:
             stall_count += 1
             if stall_count >= 2:

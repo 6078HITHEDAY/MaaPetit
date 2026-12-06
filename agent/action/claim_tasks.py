@@ -30,7 +30,6 @@ from claim_assist import (
     FOOTPRINTS_SCROLL_START,
     FOOTPRINTS_SCROLL_WHEEL_DELTA,
     FOOTPRINTS_SCROLL_WHEEL_STEPS,
-    claim_footprints_daily_orbit,
 )
 from client_config import parse_custom_param
 from daily.runtime import RESOURCE, Runtime
@@ -628,17 +627,45 @@ class ClaimFootprintsAction(CustomAction):
 
     @classmethod
     def _claim_daily_orbit_rewards(cls, runtime: Runtime, badge_tpl: np.ndarray | None) -> int:
-        """Switch to the 「每日」 tab (skipping the orbit animation via a quick tab bounce) and claim rewards."""
-        return claim_footprints_daily_orbit(
-            runtime,
-            badge_tpl,
-            only_if_badged=False,
-            capture_fn=runtime.capture,
-            click_fn=lambda x, y, d: runtime.click(x, y, post_delay=d),
-            sleep_fn=lambda s: (task_time.sleep(s), not runtime.stopped)[1],
-            now_fn=task_time.monotonic,
-            is_stopped=lambda: runtime.stopped,
+        """Switch to the 「每日」 tab (when unlocked) and claim all ready orbit reward bubbles."""
+        frame = runtime.capture()
+        daily_tab = runtime.find_text("每日", roi=FOOTPRINTS_TOP_TABS_ROI, frame=frame, exact=True)
+        if daily_tab is None:
+            return 0
+
+        on_daily = (
+            runtime.find_text(("每日足迹行为", "今日已走过星球"), roi=FOOTPRINTS_DAILY_HINT_ROI, frame=frame)
+            is not None
         )
+        if not on_daily:
+            runtime.click_box(daily_tab.box, post_delay=0.75)
+
+        claimed_daily = 0
+        stall_count = 0
+        for round_idx in range(15):
+            if runtime.stopped:
+                break
+            wait_sec = 4.8 if round_idx == 0 else 2.4
+            frame, badges = cls._wait_daily_orbit_badge(runtime, badge_tpl, max_wait=wait_sec)
+            if not badges:
+                break
+            bx, by = badges[0]
+            # Reward bubble sits centered to the lower-left of its top-right gift badge
+            # (calibrated on 1280x720: badge=(1145, 484), bubble center~(1101, 520)).
+            click_x = max(860, bx - 44)
+            click_y = min(680, by + 36)
+            runtime.click(click_x, click_y, post_delay=0.8)
+            dismissed = _dismiss_reward_popup(runtime, FOOTPRINTS_HEADER_KEYWORDS, FOOTPRINTS_HEADER_ROI)
+            after_frame = runtime.capture()
+            after_badges = _find_gift_badges(after_frame, badge_tpl, FOOTPRINTS_DAILY_REWARD_ROI)
+            if dismissed or not after_badges or _frame_changed(frame, after_frame, FOOTPRINTS_DAILY_REWARD_ROI):
+                claimed_daily += 1
+                stall_count = 0
+            else:
+                stall_count += 1
+                if stall_count >= 2:
+                    break
+        return claimed_daily
 
     def run(self, context, argv):
         runtime = Runtime(context, allow_background=True)
