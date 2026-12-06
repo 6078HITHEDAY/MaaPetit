@@ -1847,16 +1847,14 @@ class Exploration(Runtime):
                             and not self._collection_vision.sig_changed(enc_stalled_sig, body_sig)
                         )
                         if not is_rejected and not is_stalled:
-                            in_main = (
-                                self.find_text(
-                                    "万象收藏",
-                                    roi=claim_helpers.ENCYCLOPEDIA_HEADER_ROI,
-                                    frame=frame,
-                                )
-                                is not None
+                            in_main = claim_helpers.is_encyclopedia_main_header(self, frame)
+                            in_value_page = (
+                                not in_main
+                                and claim_helpers.is_encyclopedia_value_header(self, frame)
                             )
                             in_category = (
                                 not in_main
+                                and not in_value_page
                                 and self.find_text(
                                     claim_helpers.ENCYCLOPEDIA_CATEGORY_KEYWORDS,
                                     roi=claim_helpers.ENCYCLOPEDIA_CATEGORY_HEADER_ROI,
@@ -1873,7 +1871,7 @@ class Exploration(Runtime):
                                     is not None
                                 )
                             )
-                            if not in_main and not in_category:
+                            if not in_main and not in_value_page and not in_category:
                                 enc_reject_sig = hdr_sig
                             else:
                                 enc_reject_sig = None
@@ -1887,6 +1885,15 @@ class Exploration(Runtime):
                                         swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
                                             adapter, x1, y1, x2, y2, dur, d
                                         ),
+                                        is_stopped=lambda: self.stopped or not adapter.foreground(),
+                                    )
+                                elif in_value_page:
+                                    got = claim_helpers.claim_encyclopedia_collection_value_page(
+                                        self,
+                                        self._collection_vision.badge_template,
+                                        return_to_main=False,
+                                        capture_fn=self._capture_assist,
+                                        click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
                                         is_stopped=lambda: self.stopped or not adapter.foreground(),
                                     )
                                 else:

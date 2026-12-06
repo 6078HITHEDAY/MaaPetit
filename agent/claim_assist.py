@@ -641,6 +641,26 @@ def claim_footprints_current_page(
     return (claimed_perm, claimed_daily)
 
 
+def is_encyclopedia_main_header(runtime, frame: np.ndarray | None) -> bool:
+    """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
+    if frame is None:
+        return False
+    hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
+    if hit is None:
+        return False
+    return "收藏值" not in (getattr(hit, "text", "") or "")
+
+
+def is_encyclopedia_value_header(runtime, frame: np.ndarray | None) -> bool:
+    """Return True on the 万象收藏值 milestone sub-page header."""
+    if frame is None:
+        return False
+    hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
+    if hit is None:
+        return False
+    return "收藏值" in (getattr(hit, "text", "") or "")
+
+
 def claim_encyclopedia_collection_value_page(
     runtime,
     badge_tpl: np.ndarray | None,
@@ -661,12 +681,13 @@ def claim_encyclopedia_collection_value_page(
         frame = cap()
         if frame is None:
             break
-        if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+        if is_encyclopedia_main_header(runtime, frame):
             break
         hit = runtime.find_text(
             ("一键领取", "全部领取", "领取全部", "领取奖励", "领取"),
             roi=(100, 90, 1080, 600),
             frame=frame,
+            exact=True,
         )
         if hit is not None:
             x, y, w, h = hit.box
@@ -690,7 +711,7 @@ def claim_encyclopedia_collection_value_page(
             frame = cap()
             if frame is None:
                 break
-            if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+            if is_encyclopedia_main_header(runtime, frame):
                 break
             clk(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.75)
     return claimed
@@ -724,7 +745,7 @@ def claim_encyclopedia_category_page(
         frame = cap()
         if frame is None:
             break
-        if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+        if is_encyclopedia_main_header(runtime, frame):
             break
         if has_reward_popup(runtime, frame):
             dismiss_encyclopedia_reward(runtime, capture_fn=cap, click_fn=clk, is_stopped=stopped)
@@ -817,7 +838,7 @@ def claim_encyclopedia_category_page(
             frame = cap()
             if frame is None:
                 break
-            if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+            if is_encyclopedia_main_header(runtime, frame):
                 break
             clk(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)
     return claimed
@@ -846,7 +867,7 @@ def claim_encyclopedia_main_page(
         frame = cap()
         if frame is None:
             break
-        if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is None:
+        if not is_encyclopedia_main_header(runtime, frame):
             if resident_mode:
                 break
             clk(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], 0.8)

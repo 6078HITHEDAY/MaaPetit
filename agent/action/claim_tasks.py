@@ -1291,6 +1291,14 @@ def _dismiss_encyclopedia_reward(runtime: Runtime) -> bool:
     return dismissed
 
 
+def _is_encyclopedia_main_header(runtime: Runtime, frame: np.ndarray) -> bool:
+    """Return True only on the 万象收藏 main desk header (never on the 万象收藏值 sub-page)."""
+    hit = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame)
+    if hit is None:
+        return False
+    return "收藏值" not in (getattr(hit, "text", "") or "")
+
+
 @agent_action("maapetit.claim_encyclopedia")
 class ClaimEncyclopediaAction(CustomAction):
     """Open 万象收藏 via Phone and claim all milestone / collection rewards without clicking orange badges directly."""
@@ -1301,9 +1309,14 @@ class ClaimEncyclopediaAction(CustomAction):
             if runtime.stopped:
                 break
             frame = runtime.capture()
-            if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+            if _is_encyclopedia_main_header(runtime, frame):
                 break
-            hit = runtime.find_text(("一键领取", "全部领取", "领取全部", "领取奖励", "领取"), roi=(100, 90, 1080, 600), frame=frame)
+            hit = runtime.find_text(
+                ("一键领取", "全部领取", "领取全部", "领取奖励", "领取"),
+                roi=(100, 90, 1080, 600),
+                frame=frame,
+                exact=True,
+            )
             if hit is not None:
                 runtime.click_box(hit.box, post_delay=0.75)
                 _dismiss_encyclopedia_reward(runtime)
@@ -1322,7 +1335,7 @@ class ClaimEncyclopediaAction(CustomAction):
             if runtime.stopped:
                 break
             frame = runtime.capture()
-            if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+            if _is_encyclopedia_main_header(runtime, frame):
                 break
             runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.75)
         return claimed
@@ -1339,7 +1352,7 @@ class ClaimEncyclopediaAction(CustomAction):
             if runtime.stopped:
                 break
             frame = runtime.capture()
-            if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+            if _is_encyclopedia_main_header(runtime, frame):
                 break
             if _has_reward_popup(runtime, frame):
                 _dismiss_encyclopedia_reward(runtime)
@@ -1434,7 +1447,7 @@ class ClaimEncyclopediaAction(CustomAction):
             if runtime.stopped:
                 break
             frame = runtime.capture()
-            if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None:
+            if _is_encyclopedia_main_header(runtime, frame):
                 break
             runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.8)
         return claimed
@@ -1446,9 +1459,14 @@ class ClaimEncyclopediaAction(CustomAction):
 
         claimed = 0
         frame = runtime.capture()
-        in_main = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None
+        in_main = _is_encyclopedia_main_header(runtime, frame)
+        in_value_page = (
+            not in_main
+            and runtime.find_text("万象收藏值", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None
+        )
         in_category = (
             not in_main
+            and not in_value_page
             and runtime.find_text(ENCYCLOPEDIA_CATEGORY_KEYWORDS, roi=(70, 15, 220, 75), frame=frame) is not None
             and (
                 _is_encyclopedia_bar_expanded(frame)
@@ -1456,10 +1474,14 @@ class ClaimEncyclopediaAction(CustomAction):
             )
         )
 
-        if in_category:
+        if in_value_page:
+            claimed += self._claim_collection_value_page(runtime, badge_tpl)
+            frame = runtime.capture()
+            in_main = _is_encyclopedia_main_header(runtime, frame)
+        elif in_category:
             claimed += self._claim_category_page(runtime, badge_tpl)
             frame = runtime.capture()
-            in_main = runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is not None
+            in_main = _is_encyclopedia_main_header(runtime, frame)
 
         if not in_main:
             if not _ensure_phone_open(runtime):
@@ -1479,7 +1501,7 @@ class ClaimEncyclopediaAction(CustomAction):
             if runtime.stopped:
                 return False
             frame = runtime.capture()
-            if runtime.find_text("万象收藏", roi=ENCYCLOPEDIA_HEADER_ROI, frame=frame) is None:
+            if not _is_encyclopedia_main_header(runtime, frame):
                 runtime.click(ENCYCLOPEDIA_RETURN_PT[0], ENCYCLOPEDIA_RETURN_PT[1], post_delay=0.8)
                 continue
             badges = _find_gift_badges_roi(frame, badge_tpl, ENCYCLOPEDIA_MAIN_BADGE_ROI, threshold=0.76)

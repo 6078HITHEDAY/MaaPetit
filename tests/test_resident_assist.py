@@ -25,8 +25,11 @@ from claim_assist import (
     FOOTPRINTS_HEADER_ROI,
     FOOTPRINTS_SIDEBAR_ROI,
     claim_encyclopedia_category_page,
+    claim_encyclopedia_collection_value_page,
     claim_footprints_current_page,
     encyclopedia_main_target,
+    is_encyclopedia_main_header,
+    is_encyclopedia_value_header,
 )
 from scheduling import PeriodicSchedule
 from tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
@@ -291,6 +294,58 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         self.assertTrue(620 <= clicks[0][0] <= 670 and 30 <= clicks[0][1] <= 65, f"unexpected first click: {clicks}")
         self.assertEqual(clicks[1], (180, 656))
         self.assertTrue(480 <= clicks[2][0] <= 530 and 630 <= clicks[2][1] <= 680)
+
+    def test_collection_value_page_distinguishes_header_skips_claimed_and_returns_to_main(self) -> None:
+        blank = np.full((720, 1280, 3), (200, 180, 110), dtype=np.uint8)
+        state = ["value_claimable"]
+        clicks: list[tuple[int, int]] = []
+
+        class _FakeRuntime:
+            stopped = False
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del frame
+                if roi == ENCYCLOPEDIA_HEADER_ROI:
+                    text = "万象收藏" if state[0] == "main" else "万象收藏值"
+                    kws = (keywords,) if isinstance(keywords, str) else keywords
+                    for kw in kws:
+                        if (text == kw) if exact else (kw in text):
+                            return SimpleNamespace(text=text, box=(70, 22, 130, 32))
+                    return None
+                if state[0] == "value_claimable":
+                    # One claimable button ("领取") alongside already-claimed ("已领取").
+                    if isinstance(keywords, tuple) and "领取" in keywords:
+                        return SimpleNamespace(text="领取", box=(590, 540, 100, 44))
+                elif state[0] == "value_done":
+                    # Only "已领取" remains -> exact=True must NOT match!
+                    if not exact and isinstance(keywords, tuple) and "领取" in keywords:
+                        return SimpleNamespace(text="已领取", box=(590, 540, 100, 44))
+                return None
+
+        rt = _FakeRuntime()
+        self.assertFalse(is_encyclopedia_main_header(rt, blank))
+        self.assertTrue(is_encyclopedia_value_header(rt, blank))
+
+        def _click(x: int, y: int, _delay: float) -> bool:
+            clicks.append((x, y))
+            if state[0] == "value_claimable" and 590 <= x <= 690 and 540 <= y <= 584:
+                state[0] = "value_done"
+            elif state[0] == "value_done" and (x, y) == ENCYCLOPEDIA_RETURN_PT:
+                state[0] = "main"
+            return True
+
+        got = claim_encyclopedia_collection_value_page(
+            rt,
+            None,
+            return_to_main=True,
+            capture_fn=lambda: blank,
+            click_fn=_click,
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got, 1)
+        self.assertEqual(state[0], "main")
+        self.assertEqual(clicks[-1], ENCYCLOPEDIA_RETURN_PT)
+        self.assertTrue(is_encyclopedia_main_header(rt, blank))
 
     def test_footprints_and_encyclopedia_options_wired(self) -> None:
         exp_opts = json.loads((ROOT / "tasks" / "Exploration.json").read_text(encoding="utf-8"))
