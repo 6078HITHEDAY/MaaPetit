@@ -577,25 +577,33 @@ class FishingVision:
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
         # Game danger fishing line is vivid bright red RGBA(1.0, 0.175, 0.175).
-        # - High hue [165, 179]: cool/water-blended red; excludes purple Bazaar tiles (H<=162)
-        #   and dull wet shoreline sand borders (S<=95, V<=135).
-        # - Pure red [0, 2]: matches linear/sRGB and gamma-blended bright red over foam/sunset.
+        # Tier 1 (vivid red, day & night):
+        # - High hue [166, 179]: cool/water-blended red; excludes purple Bazaar tiles (H<=162)
+        #   and dull dark wet shoreline sand borders (S<=95, V<=135).
+        # - Pure red [0, 2]: matches linear/sRGB and gamma-blended red core.
         # - Warm red [3, 6]: high saturation excludes salmon sand, sunset wood, and non-danger orange.
-        mask_high = cv2.inRange(hsv, np.array([165, 110, 145], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
-        mask_pure = cv2.inRange(hsv, np.array([0, 130, 165], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
-        mask_warm = cv2.inRange(hsv, np.array([3, 185, 155], dtype=np.uint8), np.array([6, 255, 255], dtype=np.uint8))
-        red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high, mask_pure), mask_warm)
+        # Tier 2 (bright AA pure red): catches thin 1.5-2px anti-aliased red lines over sunlit teal
+        # water, white caustics, and surf foam where saturation dips to 75..110 while brightness stays high.
+        mask_high_vivid = cv2.inRange(hsv, np.array([166, 110, 140], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
+        mask_pure_vivid = cv2.inRange(hsv, np.array([0, 130, 150], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
+        mask_warm_vivid = cv2.inRange(hsv, np.array([3, 180, 150], dtype=np.uint8), np.array([6, 255, 255], dtype=np.uint8))
+        mask_high_aa = cv2.inRange(hsv, np.array([170, 75, 165], dtype=np.uint8), np.array([179, 255, 255], dtype=np.uint8))
+        mask_pure_aa = cv2.inRange(hsv, np.array([0, 95, 180], dtype=np.uint8), np.array([2, 255, 255], dtype=np.uint8))
+        red_mask = cv2.bitwise_or(cv2.bitwise_or(mask_high_vivid, mask_pure_vivid), mask_warm_vivid)
+        red_mask = cv2.bitwise_or(red_mask, cv2.bitwise_or(mask_high_aa, mask_pure_aa))
 
         if int(cv2.countNonZero(red_mask)) < 60:
             return None
 
         dilated = cv2.dilate(red_mask, np.ones((3, 3), dtype=np.uint8), iterations=1)
+        # HoughLinesP measures Chebyshev projection max(|dx|,|dy|), so minLineLength=55 is required
+        # to avoid dropping 45-degree diagonal close-range lines of Euclidean length 75..113px.
         lines = cv2.HoughLinesP(
             dilated,
             rho=1,
             theta=math.pi / 180.0,
-            threshold=24,
-            minLineLength=80,
+            threshold=22,
+            minLineLength=55,
             maxLineGap=16,
         )
         if lines is None or len(lines) == 0:
@@ -610,7 +618,7 @@ class FishingVision:
                 best_len = length
                 best_seg = (x1, y1, x2, y2)
 
-        if best_seg is None or best_len < 80.0:
+        if best_seg is None or best_len < 75.0:
             return None
 
         x1, y1, x2, y2 = best_seg
@@ -736,7 +744,7 @@ def set_left_hold(adapter, held: bool, *, allow_background: bool = False) -> boo
     return False
 
 
-def _is_idle_hud(vision: FishingVision, frame: np.ndarray | None) -> bool:
+def is_idle_hud(vision: FishingVision, frame: np.ndarray | None) -> bool:
     """Return True when the bottom-right HUD shows the player is back in idle (not cast/reeling)."""
     if frame is None:
         return False
@@ -751,6 +759,20 @@ def _is_idle_hud(vision: FishingVision, frame: np.ndarray | None) -> bool:
     return False
 
 
+_is_idle_hud = is_idle_hud
+
+
+def is_cast_line_active(vision: FishingVision, frame: np.ndarray | None) -> bool:
+    """Return True only when the HUD confirms a fishing line is actively cast/aiming (not idle/eating)."""
+    if frame is None or is_idle_hud(vision, frame):
+        return False
+    if getattr(vision, "rod_action_ready", False):
+        is_act = getattr(vision, "is_fishing_rod_active", None)
+        if callable(is_act):
+            return bool(is_act(frame))
+    return bool(getattr(vision, "tool_tab_ready", False))
+
+
 def retract_cast_and_wait(
     runtime,
     adapter,
@@ -762,18 +784,20 @@ def retract_cast_and_wait(
     """Click LMB to retract an idle fishing line and wait until the idle HUD returns.
 
     Guards against accidentally casting an already-idle rod by verifying the idle HUD
-    is still hidden before every click attempt.
+    is still hidden before every retry click, and lets the Tab badge finish fading in
+    when the idle rod silhouette appears slightly earlier.
     """
     from task_control import task_time
 
-    hud_checkable = bool(getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))
+    tool_tab_ready = bool(getattr(vision, "tool_tab_ready", False))
+    hud_checkable = bool(tool_tab_ready or getattr(vision, "rod_action_ready", False))
     attempts = max(1, int(retries))
     for attempt in range(attempts):
         if runtime.stopped:
             return False
         if attempt > 0 and hud_checkable:
             pre = runtime.capture()
-            if _is_idle_hud(vision, pre):
+            if is_idle_hud(vision, pre):
                 return True
         adapter.click_mouse(0, seconds=0.08)
         if not hud_checkable:
@@ -783,7 +807,16 @@ def retract_cast_and_wait(
         while task_time.monotonic() < deadline and not runtime.stopped:
             runtime.sleep(0.15)
             frame = runtime.capture()
-            if _is_idle_hud(vision, frame):
+            if is_idle_hud(vision, frame):
+                # The idle rod icon can reappear ~0.2-0.3s before the Tab badge finishes fading in.
+                # Give Tab a brief settle window so subsequent patrol checks never see a half-faded HUD.
+                if tool_tab_ready and callable(getattr(vision, "is_tool_visible", None)) and not vision.is_tool_visible(frame):
+                    settle_until = min(deadline, task_time.monotonic() + 0.45)
+                    while task_time.monotonic() < settle_until and not runtime.stopped:
+                        runtime.sleep(0.10)
+                        settle_frame = runtime.capture()
+                        if settle_frame is not None and vision.is_tool_visible(settle_frame):
+                            break
                 return True
     return False
 

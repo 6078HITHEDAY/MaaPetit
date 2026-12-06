@@ -53,6 +53,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    is_cast_line_active,
     retract_cast_and_wait,
     run_reel_loop,
     set_left_hold as _set_left_hold,
@@ -234,7 +235,11 @@ class FishingAction(CustomAction):
                                 break
 
                 # ── Stage 1: Cast (or resume if already cast manually) ──────────────
-                already_cast = vision.tool_tab_ready and not vision.is_tool_visible(pre_frame, runtime, allow_ocr=True)
+                already_cast = (
+                    (vision.tool_tab_ready or vision.rod_action_ready)
+                    and is_cast_line_active(vision, pre_frame)
+                    and not vision.is_tool_visible(pre_frame, runtime, allow_ocr=True)
+                )
                 if already_cast:
                     if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=pre_frame) is not None:
                         cont, ate_ok, exhausted_recoveries = self._try_fallback_eat(

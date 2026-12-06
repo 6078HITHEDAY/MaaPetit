@@ -2184,6 +2184,53 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         cv_mod.cv2.line(outfit, (640, 295), (640, 435), (240, 240, 240), thickness=4)
         self.assertIsNone(fv_mod.FishingVision.detect_red_line(outfit))
 
+        # 6. Close-range 45-degree diagonal (~85px) thin AA red lines blended over bright sunlit
+        # turquoise shallow water and white surf foam must still be detected (regression for
+        # HoughLinesP Chebyshev cutoff & high-brightness AA saturation dip).
+        for bg in ((175, 165, 30), (240, 235, 220)):
+            bg_arr = np.array(bg, dtype=np.float32)
+            blended = tuple(int(round(np.array((115, 115, 255))[c] * 0.75 + bg_arr[c] * 0.25)) for c in range(3))
+            diag = np.full((720, 1280, 3), bg, dtype=np.uint8)
+            cv_mod.cv2.line(diag, (500, 380), (560, 320), blended, thickness=2, lineType=cv_mod.cv2.LINE_AA)
+            self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(diag))
+
+    def test_is_cast_line_active_prevents_retract_loop_on_eating_or_fading_tab(self) -> None:
+        """Never treat hidden Tab during eating or half-faded retract HUD as an active cast line."""
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            rod_action_ready=True,
+            is_tool_visible=lambda f: f == "idle_full",
+            is_fishing_rod_equipped=lambda f: f in ("idle_full", "idle_rod_only"),
+            is_fishing_rod_active=lambda f: f == "cast_in_water",
+        )
+        # Idle with both Tab and rod icon -> idle, NOT cast
+        self.assertTrue(fv_mod.is_idle_hud(vision, "idle_full"))
+        self.assertFalse(fv_mod.is_cast_line_active(vision, "idle_full"))
+        # Tab still fading in while idle rod icon already returned -> idle, NOT cast
+        self.assertTrue(fv_mod.is_idle_hud(vision, "idle_rod_only"))
+        self.assertFalse(fv_mod.is_cast_line_active(vision, "idle_rod_only"))
+        # Eating animation hides both Tab and rod icons (not active cast) -> NOT cast
+        self.assertFalse(fv_mod.is_idle_hud(vision, "eating_anim"))
+        self.assertFalse(fv_mod.is_cast_line_active(vision, "eating_anim"))
+        # Shifted active-cast rod icon present -> actively cast!
+        self.assertFalse(fv_mod.is_idle_hud(vision, "cast_in_water"))
+        self.assertTrue(fv_mod.is_cast_line_active(vision, "cast_in_water"))
+
+        # retract_cast_and_wait must settle until Tab finishes fading in when rod_equipped arrives first
+        frames = iter(["cast_in_water", "idle_rod_only", "idle_rod_only", "idle_full"])
+        clicks: list[int] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            capture=lambda: next(frames, "idle_full"),
+            sleep=lambda _s: True,
+        )
+        adapter = SimpleNamespace(click_mouse=lambda btn, seconds=0.08: clicks.append(btn))
+        ok = fv_mod.retract_cast_and_wait(runtime, adapter, vision, timeout_s=2.0, retries=1)
+        self.assertTrue(ok)
+        self.assertEqual(len(clicks), 1)
+        # Iterator should have consumed through idle_full during the brief settle window.
+        self.assertEqual(next(frames, "exhausted"), "exhausted")
+
 
 if __name__ == "__main__":
     unittest.main()

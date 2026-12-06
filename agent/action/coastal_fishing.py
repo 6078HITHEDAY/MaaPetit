@@ -66,6 +66,8 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    is_cast_line_active,
+    is_idle_hud,
     retract_cast_and_wait,
     run_reel_loop,
 )
@@ -815,11 +817,21 @@ class CoastalFishingAction(CustomAction):
                     place_history.clear()
                     place_warned = False
                     stall_ticks = 0
-                    # Allow eating animation to finish and walking to accelerate before checking stall.
+                    # Allow eating animation to finish (it temporarily hides Tab) before
+                    # checking for lingering casts or walking stall.
                     stall_grace_until = task_time.monotonic() + 3.2
+                    if fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready:
+                        eat_settle_until = task_time.monotonic() + 1.8
+                        while task_time.monotonic() < eat_settle_until and not runtime.stopped:
+                            if is_idle_hud(fishing_vision, frame):
+                                break
+                            runtime.sleep(0.15)
+                            frame = runtime.capture()
+                    continue
 
                 # 4. Guard against blocking popups (06:00 monthly card / overeat confirm) or lingering cast line.
-                if fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame):
+                hud_checkable = bool(fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready)
+                if hud_checkable and not is_idle_hud(fishing_vision, frame):
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
@@ -828,7 +840,7 @@ class CoastalFishingAction(CustomAction):
                     if (
                         not runtime.stopped
                         and detector.detect(rechk) is None
-                        and not fishing_vision.is_tool_visible(rechk)
+                        and not is_idle_hud(fishing_vision, rechk)
                     ):
                         cleared, _ = dismiss_fishing_blocking_popup(runtime, rechk)
                         if cleared:
@@ -838,6 +850,12 @@ class CoastalFishingAction(CustomAction):
                             place_warned = False
                             stall_grace_until = task_time.monotonic() + 2.5
                             continue
+                        # Only click LMB to retract when the shifted active-cast rod icon confirms
+                        # the line is actually in the water; never click during eating/UI fade animations
+                        # (which would accidentally cast an idle rod and trigger a cast/retract loop).
+                        if not is_cast_line_active(fishing_vision, rechk):
+                            runtime.sleep(0.25)
+                            continue
                         retract_attempts += 1
                         runtime.log("检测到鱼线仍处于抛出状态，先自动收竿再继续巡逻。", detail=True)
                         retracted = retract_cast_and_wait(
@@ -846,8 +864,8 @@ class CoastalFishingAction(CustomAction):
                         if retracted:
                             retract_attempts = 0
                         elif retract_attempts >= 2:
-                            # If clicking still didn't restore the Tab badge (e.g. cast animation
-                            # just landed or UI momentarily hid Tab), pause briefly then allow retry
+                            # If clicking still didn't restore the idle HUD (e.g. cast animation
+                            # just landed or UI momentarily hid HUD), pause briefly then allow retry
                             # instead of deadlocking forever.
                             runtime.sleep(1.2)
                             retract_attempts = 0
