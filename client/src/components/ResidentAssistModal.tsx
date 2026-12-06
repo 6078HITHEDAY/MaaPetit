@@ -57,12 +57,29 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
 interface CategoryMeta {
   id: ExplorationCategory;
   icon: LucideIcon;
+  badgeTone: string;
+  countTone: string;
 }
 
 const CATEGORIES: readonly CategoryMeta[] = [
-  { id: 'explore', icon: Compass },
-  { id: 'activity', icon: Fish },
-  { id: 'claim', icon: Gift },
+  {
+    id: 'explore',
+    icon: Compass,
+    badgeTone: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
+    countTone: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
+  },
+  {
+    id: 'activity',
+    icon: Fish,
+    badgeTone: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+    countTone: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+  },
+  {
+    id: 'claim',
+    icon: Gift,
+    badgeTone: 'bg-amber-500/12 text-amber-600 dark:text-amber-400',
+    countTone: 'bg-amber-500/12 text-amber-600 dark:text-amber-400',
+  },
 ];
 
 export interface ResidentAssistModalProps {
@@ -170,23 +187,32 @@ export function ResidentAssistModal({
         aria-label={t('residentAssist.modalTitle')}
         className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl"
       >
-        {/* 顶栏：标题、总开关与状态 */}
+        {/* 顶栏：标题、总开关与状态（与侧栏常驻卡片风格统一） */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-primary/60 px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
+            <div
+              className={clsx(
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors',
+                assistEnabled
+                  ? assistStatus === 'error'
+                    ? 'bg-warning/15 text-warning'
+                    : 'bg-accent/15 text-accent'
+                  : 'bg-bg-tertiary text-text-secondary',
+              )}
+            >
               <Sparkles className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-text-primary">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-[15px] font-semibold tracking-tight text-text-primary">
                   {t('residentAssist.modalTitle')}
                 </h2>
-                <span className="rounded bg-bg-tertiary px-1.5 py-0.5 font-mono text-xs text-text-secondary">
+                <span className="rounded bg-bg-tertiary px-1.5 py-0.5 font-mono text-[11px] leading-none text-text-secondary">
                   {hotkeyLabel}
                 </span>
                 <span
                   className={clsx(
-                    'rounded px-2 py-0.5 text-xs font-medium',
+                    'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium leading-none',
                     assistEnabled
                       ? assistStatus === 'running'
                         ? 'bg-accent/15 text-accent'
@@ -196,10 +222,22 @@ export function ResidentAssistModal({
                       : 'bg-bg-tertiary text-text-muted',
                   )}
                 >
+                  <span
+                    className={clsx(
+                      'h-1.5 w-1.5 rounded-full',
+                      assistEnabled
+                        ? assistStatus === 'running'
+                          ? 'bg-accent animate-pulse'
+                          : assistStatus === 'error'
+                            ? 'bg-warning'
+                            : 'bg-text-muted'
+                        : 'bg-text-muted/60',
+                    )}
+                  />
                   {getExplorationStatusLabel(assistStatus)}
                 </span>
               </div>
-              <p className="mt-0.5 text-xs text-text-muted">
+              <p className="mt-1 text-xs text-text-muted">
                 {t('residentAssist.modalSubtitle', {
                   selected: selectedCount,
                   total: totalCount,
@@ -208,13 +246,15 @@ export function ResidentAssistModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <label
               className={clsx(
-                'relative flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors',
+                'relative flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors',
                 assistEnabled
-                  ? 'border-accent/40 bg-accent/12 text-accent'
-                  : 'border-border bg-bg-secondary text-text-primary hover:bg-bg-hover',
+                  ? assistStatus === 'error'
+                    ? 'border-warning/45 bg-warning/12 text-warning'
+                    : 'border-accent/40 bg-accent/10 text-accent'
+                  : 'border-border/70 bg-bg-secondary text-text-primary hover:border-accent/35 hover:bg-bg-hover',
                 selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
               )}
               title={t('residentAssist.masterTooltip')}
@@ -233,7 +273,7 @@ export function ResidentAssistModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary"
+              className="rounded-xl p-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text-primary"
               aria-label={t('residentAssist.closeConfig')}
             >
               <X className="h-5 w-5" />
@@ -248,32 +288,47 @@ export function ResidentAssistModal({
           </div>
         )}
 
-        {/* 主体：按场景分组管理开关 */}
-        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+        {/* 主体：按场景分组的语义色块卡片 */}
+        <div className="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5">
           {CATEGORIES.map((category) => {
             const GroupIcon = category.icon;
             const items = ASSIST_ITEMS.filter((item) => item.category === category.id);
             const groupSelected = items.filter((item) => !!explorationSettings[item.key]).length;
             const allOn = groupSelected === items.length;
             return (
-              <section key={category.id} className="space-y-2.5">
+              <section
+                key={category.id}
+                className="rounded-xl border border-border/60 bg-bg-primary/35 p-3.5 space-y-2.5"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <GroupIcon className="h-4 w-4 shrink-0 text-accent" />
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={clsx(
+                        'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg',
+                        category.badgeTone,
+                      )}
+                    >
+                      <GroupIcon className="h-3.5 w-3.5" />
+                    </span>
                     <h3 className="text-[13px] font-semibold text-text-primary">
                       {t(`residentAssist.groups.${category.id}.title`)}
                     </h3>
-                    <span className="rounded bg-bg-tertiary px-1.5 py-0.5 text-[11px] font-medium text-text-secondary tabular-nums">
+                    <span
+                      className={clsx(
+                        'rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none',
+                        groupSelected > 0 ? category.countTone : 'bg-bg-tertiary text-text-muted',
+                      )}
+                    >
                       {groupSelected}/{items.length}
                     </span>
-                    <span className="hidden text-xs text-text-muted sm:inline">
+                    <span className="hidden truncate text-xs text-text-muted sm:inline">
                       · {t(`residentAssist.groups.${category.id}.desc`)}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleToggleCategory(category.id, !allOn)}
-                    className="rounded-md border border-border bg-bg-primary/70 px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-accent"
+                    className="rounded-lg border border-border/70 bg-bg-secondary/80 px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-accent/45 hover:text-accent"
                   >
                     {allOn
                       ? t('residentAssist.disableGroup')
@@ -281,7 +336,7 @@ export function ResidentAssistModal({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {items.map((item) => {
                     const Icon = item.icon;
                     const checked = !!explorationSettings[item.key];
@@ -297,17 +352,17 @@ export function ResidentAssistModal({
                             ? isLive && assistStatus === 'error'
                               ? 'border-warning/45 bg-warning/10'
                               : 'border-accent/40 bg-accent/8'
-                            : 'border-border/70 bg-bg-primary/60 hover:border-border hover:bg-bg-hover/55',
+                            : 'border-border/65 bg-bg-secondary/65 hover:border-border hover:bg-bg-hover/55',
                         )}
                       >
                         <div className="flex min-w-0 items-start gap-2.5">
                           <div
                             className={clsx(
-                              'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+                              'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
                               checked
                                 ? isLive && assistStatus === 'error'
                                   ? 'bg-warning/15 text-warning'
-                                  : 'bg-accent/15 text-accent'
+                                  : category.badgeTone
                                 : 'bg-bg-tertiary text-text-muted',
                             )}
                           >
@@ -315,11 +370,14 @@ export function ResidentAssistModal({
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[13px] font-semibold text-text-primary">
+                              <span className="text-[13px] font-semibold leading-tight text-text-primary">
                                 {itemLabel}
                               </span>
+                              {isLive && assistStatus === 'running' && (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                              )}
                             </div>
-                            <p className="mt-1 text-xs leading-relaxed text-text-muted">
+                            <p className="mt-1 text-[11.5px] leading-relaxed text-text-muted">
                               {itemHint}
                             </p>
                           </div>
@@ -351,7 +409,7 @@ export function ResidentAssistModal({
             <button
               type="button"
               onClick={handleResetDefaults}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-text-primary"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border/75 bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-text-primary"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {t('residentAssist.resetDefaults')}
@@ -360,7 +418,7 @@ export function ResidentAssistModal({
               type="button"
               onClick={handleDisableAll}
               disabled={selectedCount === 0}
-              className="rounded-lg border border-border bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-warning/40 hover:text-warning disabled:opacity-45"
+              className="rounded-xl border border-border/75 bg-bg-secondary px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:border-warning/40 hover:text-warning disabled:opacity-45"
             >
               {t('residentAssist.disableAll')}
             </button>
@@ -372,7 +430,7 @@ export function ResidentAssistModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg bg-accent px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              className="rounded-xl bg-accent px-4 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
             >
               {t('residentAssist.done')}
             </button>

@@ -980,6 +980,7 @@ export default {
     title: 'Petit Planet · Quick Assist',
     resetCountdown: 'Next 06:00 reset in {{countdown}}',
     resetCompact: 'Reset {{countdown}}',
+    resetTileLabel: '06:00 Reset',
     resetTooltip: 'Game day {{dayKey}} (resets at 06:00), next reset in {{countdown}}',
     countdownHM: '{{hours}}h {{minutes}}m',
     countdownM: '{{minutes}}m',
@@ -995,16 +996,22 @@ export default {
     flowerWorkbench: 'Flower Hybrid Workbench',
     flowerWorkbenchShort: 'Flowers',
     flowerWorkbenchMeta: 'Recipes · Solver · Tracker',
+    flowerTileTitle: 'Flowers',
+    flowerTileSub: 'Hybrid · Grid',
     flowerWorkbenchTooltip:
       'Open Flower Hybrid Workbench: multi-generation recipe lookup, dual-constraint solver & collection tracker',
     cropWorkbench: 'Crop & Compost Workbench',
     cropWorkbenchShort: 'Crops/NPK',
     cropWorkbenchMeta: 'Radiant · NPK · Market',
+    cropTileTitle: 'Crops',
+    cropTileSub: 'NPK · Market',
     cropWorkbenchTooltip:
       'Open Crop & Compost Workbench: 68 Radiant King mutations, N-P-K compost calculator, Crop Market profit & 153-fruit tracker',
     cookingWorkbench: 'Cooking Recipe Workbench',
     cookingWorkbenchShort: 'Cooking',
     cookingWorkbenchMeta: 'Recipes · Pantry · Index',
+    cookingTileTitle: 'Cooking',
+    cookingTileSub: 'Recipes · Index',
     cookingWorkbenchTooltip:
       'Open Cooking Recipe Workbench: all 165 dish stamina & buff lookups, pantry matcher & collection tracker',
   },
@@ -1023,6 +1030,7 @@ export default {
     masterTooltip:
       'Toggle all selected Resident Assist features at once; click Configure below to pick items',
     selectedSummary: '{{selected}}/{{total}} selected · Master toggle',
+    selectedCountShort: '{{selected}}/{{total}} enabled',
     noneSelectedHint: 'No features selected — configure below first',
     compactTooltipSelected: 'Resident Assist ({{status}}, hotkey {{hotkey}}): {{items}}',
     compactTooltipEmpty:
