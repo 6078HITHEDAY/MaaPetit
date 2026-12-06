@@ -1072,6 +1072,39 @@ export default {
         shortLabel: '做菜',
         hint: '做菜时自动按 Esc 跳过过场并关闭获得物品页，不抢鼠标',
       },
+      AssistFootprints: {
+        label: '足迹手册自动领取',
+        shortLabel: '足迹',
+        hint: '手动打开足迹手册时自动领取常驻卡片与每日绕圈奖励，领完不强制关闭页面',
+      },
+      AssistEncyclopedia: {
+        label: '万象收藏自动领取',
+        shortLabel: '图鉴',
+        hint: '手动打开万象收藏或分类子页时自动领取橙色礼物角标奖励，领完不强制关闭页面',
+      },
+    },
+    manageSwitches: '管理开关',
+    modalTitle: '常驻辅助开关管理',
+    modalSubtitle: '已启用 {{selected}} / {{total}} 项 · 统一节拍调度，降低多开截图占用',
+    masterSwitchLabel: '总开关',
+    enableGroup: '本组全开',
+    disableGroup: '本组全关',
+    resetDefaults: '恢复默认',
+    disableAll: '全部关闭',
+    done: '完成',
+    groups: {
+      explore: {
+        title: '探索与互动',
+        desc: '日常跑图、剧情推进与自动补给',
+      },
+      activity: {
+        title: '采集与小游戏',
+        desc: '钓鱼、赶海、捕虫、烹饪与节奏舞台',
+      },
+      claim: {
+        title: '界面自动领奖',
+        desc: '手动打开对应界面时自动清空待领角标，平时零 OCR 开销',
+      },
     },
   },
 

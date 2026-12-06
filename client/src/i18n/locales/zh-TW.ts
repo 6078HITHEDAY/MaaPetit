@@ -1071,6 +1071,39 @@ export default {
         shortLabel: '做菜',
         hint: '做菜時自動按 Esc 跳過過場動畫並關閉獲得物品頁，不搶滑鼠',
       },
+      AssistFootprints: {
+        label: '足跡手冊自動領取',
+        shortLabel: '足跡',
+        hint: '手動開啟足跡手冊時自動領取常駐卡片與每日繞圈獎勵，領完不強制關閉頁面',
+      },
+      AssistEncyclopedia: {
+        label: '萬象收藏自動領取',
+        shortLabel: '圖鑑',
+        hint: '手動開啟萬象收藏或分類子頁時自動領取橘色禮物角標獎勵，領完不強制關閉頁面',
+      },
+    },
+    manageSwitches: '管理開關',
+    modalTitle: '常駐輔助開關管理',
+    modalSubtitle: '已啟用 {{selected}} / {{total}} 項 · 統一節拍排程，降低多開截圖負擔',
+    masterSwitchLabel: '總開關',
+    enableGroup: '本組全開',
+    disableGroup: '本組全關',
+    resetDefaults: '恢復預設',
+    disableAll: '全部關閉',
+    done: '完成',
+    groups: {
+      explore: {
+        title: '探索與互動',
+        desc: '日常跑圖、劇情推進與自動補給',
+      },
+      activity: {
+        title: '採集與小遊戲',
+        desc: '釣魚、趕海、捕蟲、烹飪與節奏舞台',
+      },
+      claim: {
+        title: '介面自動領獎',
+        desc: '手動開啟對應介面時自動清空待領角標，平時零 OCR 開銷',
+      },
     },
   },
 

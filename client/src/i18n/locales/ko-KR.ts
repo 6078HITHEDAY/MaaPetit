@@ -1090,6 +1090,39 @@ export default {
         shortLabel: '요리',
         hint: '요리 중 마우스를 움직이지 않고 Esc를 눌러 컷신을 건너뛰고 아이템 획득 창을 닫습니다',
       },
+      AssistFootprints: {
+        label: '발자취 수첩 자동 수령',
+        shortLabel: '발자취',
+        hint: '발자취 수첩을 열면 상시 보상과 일일 궤도 보상을 자동 수령합니다 (화면 유지)',
+      },
+      AssistEncyclopedia: {
+        label: '만상 도감 자동 수령',
+        shortLabel: '도감',
+        hint: '만상 도감이나 분류 페이지를 열면 선물 배지 보상을 자동 수령합니다 (화면 유지)',
+      },
+    },
+    manageSwitches: '스위치 관리',
+    modalTitle: '상시 어시스트 관리',
+    modalSubtitle: '{{selected}} / {{total}}개 활성 · 통합 주기 스케줄링으로 캡처 부하 절감',
+    masterSwitchLabel: '전체 스위치',
+    enableGroup: '그룹 전체 켜기',
+    disableGroup: '그룹 전체 끄기',
+    resetDefaults: '기본값 복원',
+    disableAll: '모두 끄기',
+    done: '완료',
+    groups: {
+      explore: {
+        title: '탐험 및 상호작용',
+        desc: '자동 대화, 줍기, 점프 및 자동 음식 섭취',
+      },
+      activity: {
+        title: '채집 및 미니게임',
+        desc: '낚시, 갯벌 채집, 곤충 채집, 요리 및 리듬 챌린지',
+      },
+      claim: {
+        title: 'UI 자동 보상 수령',
+        desc: '해당 화면을 열었을 때만 배지 보상 자동 수령 (평소 OCR 부하 없음)',
+      },
     },
   },
 

@@ -1,0 +1,235 @@
+"""Offline unit tests for resident assist performance optimizations & Footprints/Encyclopedia auto-claim."""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+import unittest
+
+import cv2
+import numpy as np
+
+try:
+    from tests._support import ROOT, ensure_paths
+except ImportError:
+    from _support import ROOT, ensure_paths
+
+ensure_paths()
+
+from claim_assist import (
+    CollectionAssistVision,
+    ENCYCLOPEDIA_HEADER_ROI,
+    ENCYCLOPEDIA_MAIN_BADGE_ROI,
+    ENCYCLOPEDIA_RETURN_PT,
+    FOOTPRINTS_CARDS_ROI,
+    FOOTPRINTS_HEADER_KEYWORDS,
+    FOOTPRINTS_HEADER_ROI,
+    FOOTPRINTS_SIDEBAR_ROI,
+    claim_encyclopedia_category_page,
+    claim_footprints_current_page,
+    encyclopedia_main_target,
+)
+from scheduling import PeriodicSchedule
+from tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
+
+
+def _paste_rgba(canvas: np.ndarray, rgba: np.ndarray, x: int, y: int) -> None:
+    h, w = rgba.shape[:2]
+    alpha = rgba[:, :, 3:4].astype(np.float32) / 255.0
+    bgr = rgba[:, :, :3].astype(np.float32)
+    dst = canvas[y : y + h, x : x + w].astype(np.float32)
+    canvas[y : y + h, x : x + w] = np.clip(bgr * alpha + dst * (1.0 - alpha), 0, 255).astype(np.uint8)
+
+
+class TestResidentAssistSchedulingAndPerf(unittest.TestCase):
+    def test_periodic_schedule_coalesces_nearby_deadlines(self) -> None:
+        sched = PeriodicSchedule(
+            {"fast": 0.10, "med": 0.20, "slow": 0.60},
+            {"fast": 0.50, "med": 0.50, "slow": 1.00},
+            now=0.0,
+        )
+        # Initial tick: all due at t=0.
+        self.assertEqual(set(sched.due(0.0, coalesce_window=0.035)), {"fast", "med", "slow"})
+        for name in ("fast", "med", "slow"):
+            sched.checked(name, 0.0, acted=False)
+
+        # Before earliest deadline (0.10): must never fire early even with coalesce_window.
+        self.assertEqual(sched.due(0.08, coalesce_window=0.035), [])
+
+        # Simulate slight drift on med (deadline 0.12) when fast is due at 0.10:
+        sched.next_check["med"] = 0.125
+        due = set(sched.due(0.10, coalesce_window=0.035))
+        self.assertEqual(due, {"fast", "med"})
+        # Coalesced check advances beyond its original deadline cleanly.
+        sched.checked("fast", 0.10, acted=False)
+        sched.checked("med", 0.10, acted=False)
+        self.assertAlmostEqual(sched.next_check["fast"], 0.20, places=6)
+        self.assertAlmostEqual(sched.next_check["med"], 0.20, places=6)
+
+    def test_shared_yellow_candidates_detect_tongs_and_bug_net(self) -> None:
+        tongs = TongsVision()
+        bug = BugNetVision()
+        if not tongs.ready or not bug.ready:
+            self.skipTest("tongs/bug templates missing")
+
+        # Dark blue frame -> zero yellow candidates -> zero masked matchTemplate work.
+        blank = np.full((720, 1280, 3), (90, 50, 20), dtype=np.uint8)
+        self.assertEqual(extract_yellow_catch_candidates(blank), [])
+        self.assertIsNone(tongs.detect(blank, candidates=[]))
+        self.assertIsNone(bug.detect(blank, candidates=[]))
+
+        # Paste real tongs catch icon inside CATCH_SEARCH_ROI.
+        tpl_dir = ROOT / "resource" / "image" / "exploration"
+        tongs_rgba = cv2.imdecode(
+            np.fromfile(str(tpl_dir / "tongs_catch_icon.png"), dtype=np.uint8),
+            cv2.IMREAD_UNCHANGED,
+        )
+        frame = np.full((720, 1280, 3), (110, 90, 75), dtype=np.uint8)
+        _paste_rgba(frame, tongs_rgba, 620, 280)
+        cands = extract_yellow_catch_candidates(frame)
+        self.assertTrue(len(cands) >= 1)
+        hit = tongs.detect(frame, candidates=cands)
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        self.assertGreaterEqual(hit.icon_score, 0.82)
+        # Cross-tool icon must stay rejected.
+        self.assertIsNone(bug.detect(frame, candidates=cands))
+
+
+class TestResidentCollectionClaimAssist(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vision = CollectionAssistVision()
+
+    def test_gift_badge_pre_screen_for_footprints_and_encyclopedia(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+
+        # Blank frame: zero cues.
+        blank = np.full((720, 1280, 3), (60, 70, 80), dtype=np.uint8)
+        badges_blank = self.vision.scan_gift_badges(blank)
+        self.assertEqual(badges_blank, [])
+        self.assertFalse(self.vision.has_footprints_cue(blank, badges=badges_blank))
+        self.assertFalse(self.vision.has_encyclopedia_cue(blank, badges=badges_blank))
+
+        # Paste gift badge into Footprints sidebar ROI.
+        fp_frame = blank.copy()
+        sx, sy = FOOTPRINTS_SIDEBAR_ROI[0] + 20, FOOTPRINTS_SIDEBAR_ROI[1] + 50
+        fp_frame[sy : sy + th, sx : sx + tw] = tpl
+        fp_badges = self.vision.scan_gift_badges(fp_frame)
+        self.assertTrue(len(fp_badges) >= 1)
+        self.assertTrue(self.vision.has_footprints_cue(fp_frame, badges=fp_badges))
+
+        # Paste gift badge near Encyclopedia "植物" (584, 238) top-right corner.
+        enc_frame = blank.copy()
+        ex, ey = 615, 200
+        enc_frame[ey : ey + th, ex : ex + tw] = tpl
+        enc_badges = self.vision.scan_gift_badges(enc_frame)
+        self.assertTrue(len(enc_badges) >= 1)
+        self.assertTrue(self.vision.has_encyclopedia_cue(enc_frame, badges=enc_badges))
+        name, tx, ty = encyclopedia_main_target(ex + tw // 2, ey + th // 2)
+        self.assertEqual(name, "植物")
+        self.assertEqual((tx, ty), (584, 238))
+
+    def test_resident_footprints_claims_visible_cards_without_closing_page(self) -> None:
+        blank = np.full((720, 1280, 3), (50, 50, 50), dtype=np.uint8)
+        clicks: list[tuple[int, int]] = []
+        remaining_cards = [2]
+
+        class _FakeRuntime:
+            stopped = False
+
+            def log(self, _msg, **_kw):
+                pass
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del frame, exact
+                if roi == FOOTPRINTS_HEADER_ROI and keywords == FOOTPRINTS_HEADER_KEYWORDS:
+                    return SimpleNamespace(text="足迹手册", box=(40, 20, 120, 40))
+                if roi == FOOTPRINTS_CARDS_ROI and keywords == "领取" and remaining_cards[0] > 0:
+                    return SimpleNamespace(text="领取", box=(900, 240, 80, 36))
+                return None
+
+        def _click(x: int, y: int, _delay: float) -> bool:
+            clicks.append((x, y))
+            if 900 <= x <= 980 and 240 <= y <= 276 and remaining_cards[0] > 0:
+                remaining_cards[0] -= 1
+            return True
+
+        perm, daily = claim_footprints_current_page(
+            _FakeRuntime(),
+            None,
+            resident_mode=True,
+            capture_fn=lambda: blank,
+            click_fn=_click,
+            swipe_fn=lambda *_a: True,
+            sleep_fn=lambda _s: True,
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(perm, 2)
+        self.assertEqual(daily, 0)
+        # Never clicked the top-right close X (1222, 40).
+        self.assertNotIn((1222, 40), clicks)
+
+    def test_resident_encyclopedia_category_stays_on_page(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+
+        # Build an expanded milestone bar frame with 1 orange gift badge on the bar.
+        frame_with_badge = np.full((720, 1280, 3), (40, 45, 50), dtype=np.uint8)
+        bx, by = 520, 628
+        frame_with_badge[by : by + th, bx : bx + tw] = tpl
+        frame_clean = np.full((720, 1280, 3), (40, 45, 50), dtype=np.uint8)
+
+        clicks: list[tuple[int, int]] = []
+        claimed_flag = [False]
+
+        class _FakeRuntime:
+            stopped = False
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del keywords, roi, frame, exact
+                return None
+
+        def _capture():
+            return frame_clean if claimed_flag[0] else frame_with_badge
+
+        def _click(x: int, y: int, _delay: float) -> bool:
+            clicks.append((x, y))
+            if 480 <= x <= 530 and 630 <= y <= 680:
+                claimed_flag[0] = True
+            return True
+
+        got = claim_encyclopedia_category_page(
+            _FakeRuntime(),
+            tpl,
+            return_to_main=False,
+            capture_fn=_capture,
+            click_fn=_click,
+            swipe_fn=lambda *_a: True,
+            is_stopped=lambda: False,
+        )
+        self.assertEqual(got, 1)
+        # Must NOT click top-right return arrow when running in category resident mode.
+        self.assertNotIn(ENCYCLOPEDIA_RETURN_PT, clicks)
+
+    def test_footprints_and_encyclopedia_options_wired(self) -> None:
+        exp_opts = json.loads((ROOT / "tasks" / "Exploration.json").read_text(encoding="utf-8"))
+        exp_pipe = json.loads((ROOT / "resource" / "pipeline" / "exploration.json").read_text(encoding="utf-8"))
+        for opt_key, node_key in (
+            ("AssistFootprints", "MaaPetit_Assist_Footprints"),
+            ("AssistEncyclopedia", "MaaPetit_Assist_Encyclopedia"),
+        ):
+            self.assertIn(opt_key, exp_opts["option"])
+            self.assertEqual(exp_opts["option"][opt_key]["default_case"], "No")
+            self.assertIn(node_key, exp_pipe)
+            self.assertEqual(exp_pipe[node_key]["custom_action_param"], {"value": False})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1104,6 +1104,39 @@ export default {
         shortLabel: '料理',
         hint: '料理中に Esc を押して演出スキップとアイテム獲得画面を閉じます（マウス操作を奪いません）',
       },
+      AssistFootprints: {
+        label: '足跡手帳 自動受取',
+        shortLabel: '足跡',
+        hint: '足跡手帳を開いた時に常駐カードとデイリー周回報酬を自動受取（画面は閉じません）',
+      },
+      AssistEncyclopedia: {
+        label: '万象図鑑 自動受取',
+        shortLabel: '図鑑',
+        hint: '万象図鑑または分類ページを開いた時にギフトバッジ報酬を自動受取（画面は閉じません）',
+      },
+    },
+    manageSwitches: 'スイッチ管理',
+    modalTitle: '常駐アシスト管理',
+    modalSubtitle: '{{selected}} / {{total}} 件有効 · 統合ポーリングで負荷を抑制',
+    masterSwitchLabel: 'マスター',
+    enableGroup: 'すべて ON',
+    disableGroup: 'すべて OFF',
+    resetDefaults: '初期設定に戻す',
+    disableAll: 'すべてオフ',
+    done: '完了',
+    groups: {
+      explore: {
+        title: '探索・インタラクト',
+        desc: '会話早送り、拾得、ジャンプ、自動食事',
+      },
+      activity: {
+        title: '採集・ミニゲーム',
+        desc: '釣り、潮干狩り、虫取り、料理、リズム挑戦',
+      },
+      claim: {
+        title: '画面自動受取',
+        desc: '該当画面を開いた時だけ報酬を回収（通常プレイ中は OCR 負荷ゼロ）',
+      },
     },
   },
 

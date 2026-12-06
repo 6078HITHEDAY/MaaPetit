@@ -1102,6 +1102,39 @@ export default {
         shortLabel: 'Cooking',
         hint: 'Presses Esc to skip cooking cutscenes and dismiss Item Obtained without moving the mouse',
       },
+      AssistFootprints: {
+        label: 'Footprints Auto-Claim',
+        shortLabel: 'Footprints',
+        hint: 'Auto-claims permanent milestones and daily lap rewards when you open Loomi Footprints',
+      },
+      AssistEncyclopedia: {
+        label: 'Encyclopedia Auto-Claim',
+        shortLabel: 'Encyclopedia',
+        hint: 'Auto-claims orange gift badges and milestone rewards when you open Encyclopedia',
+      },
+    },
+    manageSwitches: 'Manage',
+    modalTitle: 'Resident Assist Manager',
+    modalSubtitle: '{{selected}} / {{total}} enabled · Unified coalesced polling for low overhead',
+    masterSwitchLabel: 'Master',
+    enableGroup: 'Enable Group',
+    disableGroup: 'Disable Group',
+    resetDefaults: 'Reset Defaults',
+    disableAll: 'Disable All',
+    done: 'Done',
+    groups: {
+      explore: {
+        title: 'Exploration & Interaction',
+        desc: 'Dialogue advance, pickup, obstacle jump & auto-eat',
+      },
+      activity: {
+        title: 'Gathering & Activities',
+        desc: 'Fishing, clamming, bug catching, cooking & rhythm stage',
+      },
+      claim: {
+        title: 'UI Auto-Claim',
+        desc: 'Claims badges automatically when you open the page (zero OCR during gameplay)',
+      },
     },
   },
 

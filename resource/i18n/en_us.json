@@ -227,5 +227,9 @@
   "option.AssistRhythm.label": "Auto-Rhythm Challenge",
   "option.AssistRhythm.description": "Visually recognizes host moves in the Galactic Bazaar Alai Stage Rhythm Challenge and replays A/W/D on beat with adaptive tempo and no audio dependency.",
   "option.AssistCooking.label": "Cooking Assist",
-  "option.AssistCooking.description": "Automatically presses Esc to skip cooking cutscenes and dismiss the Item Obtained screen without moving the mouse."
+  "option.AssistCooking.description": "Automatically presses Esc to skip cooking cutscenes and dismiss the Item Obtained screen without moving the mouse.",
+  "option.AssistFootprints.label": "Footprints Auto-Claim",
+  "option.AssistFootprints.description": "When you open Loomi Footprints, automatically claims visible permanent milestones and daily lap rewards without closing the page.",
+  "option.AssistEncyclopedia.label": "Encyclopedia Auto-Claim",
+  "option.AssistEncyclopedia.description": "When you open Encyclopedia or a category page, automatically claims orange gift badges and milestone rewards without closing the page."
 }

@@ -227,5 +227,9 @@
   "option.AssistRhythm.label": "自动节奏挑战",
   "option.AssistRhythm.description": "参加星空街市阿莱舞台「节奏挑战」时自动识别主持人动作并按节拍回放 A/W/D，不依赖音频、自适应曲速。",
   "option.AssistCooking.label": "辅助做菜",
-  "option.AssistCooking.description": "做菜时自动按 Esc 跳过烹饪过场动画，并在弹出「获得物品」结算页时自动按 Esc 关闭，全程不移动鼠标。"
+  "option.AssistCooking.description": "做菜时自动按 Esc 跳过烹饪过场动画，并在弹出「获得物品」结算页时自动按 Esc 关闭，全程不移动鼠标。",
+  "option.AssistFootprints.label": "足迹手册自动领取",
+  "option.AssistFootprints.description": "手动打开足迹手册时自动领取可见的常驻卡片与每日绕圈奖励，领完留在当前页面不强制关闭。",
+  "option.AssistEncyclopedia.label": "万象收藏自动领取",
+  "option.AssistEncyclopedia.description": "手动打开万象收藏或分类子页时自动领取带橙色礼物角标的收集度与分类奖励，领完不强制关闭页面。"
 }

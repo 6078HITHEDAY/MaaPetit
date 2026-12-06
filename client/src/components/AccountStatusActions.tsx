@@ -1,27 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
-  Bug,
   ChefHat,
-  ChevronDown,
-  ChevronsUp,
+  ChevronRight,
   Clock,
-  CookingPot,
-  Fish,
   Flower2,
-  Hand,
-  MessageSquareMore,
-  Music,
-  Shell,
   SlidersHorizontal,
   Sparkles,
   Sprout,
   Store,
-  Utensils,
-  X,
-  type LucideIcon,
 } from 'lucide-react';
 import {
   cropMarketWindowInfo,
@@ -34,34 +22,18 @@ import {
   setExplorationEnabled,
   useExplorationStore,
 } from '@/services/explorationService';
-import { explorationFeatures, type ExplorationFeature } from '@/types/exploration';
+import { explorationFeatures } from '@/types/exploration';
 import { isTauri } from '@/utils/paths';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
 import { CookingWorkbenchModal } from './CookingWorkbenchModal';
 import { CropWorkbenchModal, type CropWorkbenchTab } from './CropWorkbenchModal';
 import { FlowerWorkbenchModal } from './FlowerWorkbenchModal';
+import { ASSIST_ITEMS, ResidentAssistModal } from './ResidentAssistModal';
 import { SwitchTrack } from './ui/SwitchTrack';
 
 export interface AccountStatusActionsProps {
   compact?: boolean;
 }
-
-interface AssistItemMeta {
-  key: ExplorationFeature;
-  icon: LucideIcon;
-}
-
-const ASSIST_ITEMS: readonly AssistItemMeta[] = [
-  { key: 'AssistDialogue', icon: MessageSquareMore },
-  { key: 'AssistPickup', icon: Hand },
-  { key: 'AssistFishing', icon: Fish },
-  { key: 'AssistAutoEat', icon: Utensils },
-  { key: 'AssistAutoJump', icon: ChevronsUp },
-  { key: 'AssistAutoCatch', icon: Shell },
-  { key: 'AssistAutoBug', icon: Bug },
-  { key: 'AssistRhythm', icon: Music },
-  { key: 'AssistCooking', icon: CookingPot },
-];
 
 export function AccountStatusActions({ compact = false }: AccountStatusActionsProps) {
   const { t } = useTranslation();
@@ -77,7 +49,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
           : rawDialogueHotkey;
   const { enabled: assistEnabled, status: assistStatus, error: assistError } = useExplorationStore();
   const [now, setNow] = useState(() => Date.now());
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [assistModalOpen, setAssistModalOpen] = useState(false);
   const [flowerOpen, setFlowerOpen] = useState(false);
   const [flowerJumpTarget, setFlowerJumpTarget] = useState<{
     family: FlowerFamilyId;
@@ -97,38 +69,11 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     setFlowerJumpTarget({ family, color });
     setFlowerOpen(true);
   };
-  const [compactPopoverPos, setCompactPopoverPos] = useState<{ top: number; right: number } | null>(null);
-  const configBtnRef = useRef<HTMLButtonElement | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
-
-  // 紧凑模式二级浮层点击外部或 Esc 关闭
-  useEffect(() => {
-    if (!compact || !menuOpen) return;
-    const onMouseDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        popoverRef.current?.contains(target) ||
-        configBtnRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setMenuOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onMouseDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [compact, menuOpen]);
 
   const dayKey = petitServerDayKey(now);
   const resetCountdown = nextDailyResetCountdown(now);
@@ -141,21 +86,6 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
   const selectedCount = enabledItems.length;
   const totalCount = ASSIST_ITEMS.length;
 
-  const openCompactMenu = () => {
-    if (menuOpen) {
-      setMenuOpen(false);
-      return;
-    }
-    const rect = configBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setCompactPopoverPos({
-        top: rect.bottom + 6,
-        right: Math.max(8, window.innerWidth - rect.right),
-      });
-    }
-    setMenuOpen(true);
-  };
-
   // 总开关：一键启停所有已勾选的常驻辅助项（保留子项配置）
   const handleToggleMaster = (next: boolean) => {
     if (!next) {
@@ -165,83 +95,12 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     const store = useAppStore.getState();
     const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
     if (!hasAny) {
-      // 未勾选任何项目时展开二级菜单引导勾选
-      if (compact) {
-        openCompactMenu();
-      } else {
-        setMenuOpen(true);
-      }
+      // 未勾选任何项目时打开二级管理菜单引导勾选
+      setAssistModalOpen(true);
       return;
     }
     setExplorationEnabled(true);
   };
-
-  // 二级菜单子项开关：仅维护配置；若总开关已开，则实时生效，全部取消时自动关总开关
-  const handleToggleFeature = (feature: ExplorationFeature, next: boolean) => {
-    const store = useAppStore.getState();
-    store.setExplorationFeature(feature, next);
-    if (!next && useExplorationStore.getState().enabled) {
-      const stillAny = explorationFeatures.some(
-        ({ key }) => key !== feature && !!store.explorationSettings[key],
-      );
-      if (!stillAny) {
-        setExplorationEnabled(false);
-      }
-    }
-  };
-
-  const renderFeatureChecklist = () => (
-    <div className="space-y-1">
-      {ASSIST_ITEMS.map((item) => {
-        const Icon = item.icon;
-        const checked = !!explorationSettings[item.key];
-        const isLive = assistEnabled && checked;
-        const itemLabel = t(`residentAssist.features.${item.key}.label`);
-        const itemHint = t(`residentAssist.features.${item.key}.hint`);
-        return (
-          <label
-            key={item.key}
-            title={itemHint}
-            className={clsx(
-              'flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2 py-1.5 transition-colors',
-              checked
-                ? isLive && assistStatus === 'error'
-                  ? 'border-warning/40 bg-warning/10'
-                  : 'border-accent/35 bg-accent/8'
-                : 'border-transparent bg-bg-primary/60 hover:bg-bg-hover/70',
-            )}
-          >
-            <div className="min-w-0 flex items-center gap-2">
-              <Icon
-                className={clsx(
-                  'h-3.5 w-3.5 shrink-0',
-                  checked
-                    ? isLive && assistStatus === 'error'
-                      ? 'text-warning'
-                      : 'text-accent'
-                    : 'text-text-muted',
-                )}
-              />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[13px] font-medium text-text-primary">{itemLabel}</span>
-                </div>
-                <p className="truncate text-xs text-text-muted">{itemHint}</p>
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              role="switch"
-              className="peer sr-only"
-              checked={checked}
-              onChange={(event) => handleToggleFeature(item.key, event.target.checked)}
-            />
-            <SwitchTrack checked={checked} />
-          </label>
-        );
-      })}
-    </div>
-  );
 
   if (compact) {
     return (
@@ -317,54 +176,26 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
                   : t('residentAssist.title')}
             </button>
             <button
-              ref={configBtnRef}
               type="button"
-              onClick={openCompactMenu}
+              onClick={() => setAssistModalOpen(true)}
               className={clsx(
                 'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors',
-                menuOpen
+                assistModalOpen
                   ? 'border-accent/50 bg-accent/15 text-accent'
                   : 'border-border bg-bg-secondary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
               title={t('residentAssist.configTooltip')}
-              aria-expanded={menuOpen}
+              aria-expanded={assistModalOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
-            {menuOpen &&
-              compactPopoverPos &&
-              createPortal(
-                <div
-                  ref={popoverRef}
-                  style={{ top: compactPopoverPos.top, right: compactPopoverPos.right }}
-                  className="fixed z-[120] w-80 max-h-[calc(100vh-80px)] overflow-y-auto rounded-xl border border-border bg-bg-secondary p-3.5 shadow-lg space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <SlidersHorizontal className="h-4 w-4 text-accent" />
-                      <span className="text-[13px] font-semibold text-text-primary">
-                        {t('residentAssist.configTitle', {
-                          selected: selectedCount,
-                          total: totalCount,
-                        })}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setMenuOpen(false)}
-                      className="rounded p-1 text-text-muted hover:bg-bg-hover hover:text-text-primary"
-                      aria-label={t('residentAssist.closeConfig')}
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                  {renderFeatureChecklist()}
-                  <p className="text-xs text-text-muted">{t('residentAssist.compactSaveHint')}</p>
-                </div>,
-                document.body,
-              )}
           </>
         )}
+        <ResidentAssistModal
+          open={assistModalOpen}
+          onClose={() => setAssistModalOpen(false)}
+          hotkeyLabel={dialogueHotkey}
+        />
         <FlowerWorkbenchModal
           open={flowerOpen}
           onClose={() => setFlowerOpen(false)}
@@ -547,12 +378,13 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             <SwitchTrack checked={assistEnabled} />
           </label>
 
-          {/* 已选功能摘要 + 二级菜单展开栏 */}
+          {/* 已选功能摘要 + 二级管理菜单入口 */}
           <button
             type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            className="flex w-full items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-left transition-colors hover:bg-bg-hover/50"
-            aria-expanded={menuOpen}
+            onClick={() => setAssistModalOpen(true)}
+            className="flex w-full items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-left transition-colors hover:bg-bg-hover/50 rounded-b-lg"
+            aria-haspopup="dialog"
+            aria-expanded={assistModalOpen}
           >
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               {selectedCount > 0 ? (
@@ -577,25 +409,18 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
             </div>
             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-text-secondary">
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{menuOpen ? t('residentAssist.collapse') : t('residentAssist.configure')}</span>
-              <ChevronDown
-                className={clsx('h-3.5 w-3.5 transition-transform', menuOpen && 'rotate-180')}
-              />
+              <span>{t('residentAssist.manageSwitches')}</span>
+              <ChevronRight className="h-3.5 w-3.5" />
             </span>
           </button>
-
-          {/* 二级配置菜单（默认折叠，展开后勾选各项） */}
-          {menuOpen && (
-            <div className="border-t border-border/60 bg-bg-secondary/70 p-2.5 space-y-2 rounded-b-lg">
-              {renderFeatureChecklist()}
-              <p className="px-1 text-xs text-text-muted">
-                {t('residentAssist.expandedSaveHint')}
-              </p>
-            </div>
-          )}
         </div>
       )}
 
+      <ResidentAssistModal
+        open={assistModalOpen}
+        onClose={() => setAssistModalOpen(false)}
+        hotkeyLabel={dialogueHotkey}
+      />
       <FlowerWorkbenchModal
         open={flowerOpen}
         onClose={() => setFlowerOpen(false)}
