@@ -890,15 +890,25 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         self.assertEqual(int(oc_partial[360, 1140]), 255)
         self.assertGreater(int(np.count_nonzero(oc_partial)), 450000)
 
-        # 3. Bright daytime ocean (V=168, R/B=0.14) must still reject bright turquoise
-        #    shallow reef (V=174, R/B=0.28) so surf-edge rocks are never swallowed.
+        # 3a. Bright sunlit daytime ocean (V=168) extends smoothly into calm luminous turquoise
+        #     nearshore water (V=174, R/B=0.282) so shallow daytime fish shadows stay visible.
         day = np.zeros((720, 1280, 3), dtype=np.uint8)
         day[460:, :] = (110, 155, 185)  # sunlit beach
-        day[240:460, :] = (174, 156, 49)  # bright turquoise shallow reef: V=174, R/B=0.282, B-G=18
+        day[240:460, :] = (174, 156, 49)  # smooth sunlit turquoise nearshore water
         day[:240, :] = (168, 138, 24)  # deep sunlit ocean: V=168, R/B=0.143, B-G=30
         oc_day = cv_mod.segment_open_ocean(day)
         self.assertEqual(int(oc_day[120, 640]), 255)
-        self.assertEqual(int(oc_day[360, 640]), 0)
+        self.assertEqual(int(oc_day[360, 640]), 255)
+
+        # 3b. Dimmer overcast ocean (V=136) still rejects shallow turquoise reef bands so
+        #     overcast seagrass/reef shadows are never swallowed into the ocean mask.
+        overcast = np.zeros((720, 1280, 3), dtype=np.uint8)
+        overcast[460:, :] = (100, 132, 150)
+        overcast[240:460, :] = (138, 126, 44)  # overcast shallow reef: R/B=0.319
+        overcast[:240, :] = (136, 110, 22)  # overcast deep ocean: V=136, R/B=0.162
+        oc_ov = cv_mod.segment_open_ocean(overcast)
+        self.assertEqual(int(oc_ov[120, 640]), 255)
+        self.assertEqual(int(oc_ov[360, 640]), 0)
 
         # 4. Bright glowing surf/reef crevice (+35 V above dark ocean median) must not trigger
         #    the dark-shadow primary branch even if darker than its bright turquoise surround.
@@ -1356,9 +1366,9 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
                 cache=aim_cache,
             )
         )
-        # Adding another player's cast line on the left triggers immediately during aiming.
+        # Adding another player's cast line on the left (outside top-left quest panel) triggers during aiming.
         both_aim = own_aim.copy()
-        cv_mod.cv2.line(both_aim, (260, 160), (380, 260), (248, 248, 248), 2, cv_mod.cv2.LINE_AA)
+        cv_mod.cv2.line(both_aim, (395, 160), (505, 260), (248, 248, 248), 2, cv_mod.cv2.LINE_AA)
         hit_during_aim = bv_mod.detect_bazaar_other_player_cast(
             both_aim,
             active_side="left",
@@ -1367,6 +1377,17 @@ class TestBazaarCompetitionAvoidance(unittest.TestCase):
         )
         self.assertIsNotNone(hit_during_aim)
         self.assertEqual(hit_during_aim.kind, "line")
+
+        # Left-side quest tracker icons / yellow progress text (inside x<384, y<270) must never
+        # trigger false gold-fish or other-player bobber detections.
+        quest_hud = base.copy()
+        cv_mod.cv2.circle(quest_hud, (314, 231), 7, (40, 145, 240), -1)  # orange quest bag icon
+        cv_mod.cv2.rectangle(quest_hud, (300, 192), (370, 212), (95, 225, 235), -1)  # yellow quest text
+        self.assertIsNone(bv_mod.detect_bazaar_other_player_cast(quest_hud, active_side="left"))
+        self.assertEqual(
+            [f for f in bv_mod.detect_bazaar_canal_fish(quest_hud, active_side="left") if f.is_gold],
+            [],
+        )
 
     def test_aim_and_cast_reticle_abort_check_cancels_without_opportunistic_hit(self) -> None:
         target = _fish(480, 260, dist=200, source="primary")
@@ -1953,6 +1974,105 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(res.outcome, "caught")
         self.assertEqual(res.red_events, 1)
         self.assertNotIn(0, adapter.buttons)
+
+    def test_round_2_shifted_red_line_recovers_after_round_1_lock(self) -> None:
+        """Regression test for Issue #30: Round 2/3 red line moved out of Round 1 lock box."""
+        adapter = self._FakeClockAdapter()
+        seg_r1 = (780, 220, 980, 300)
+        seg_r2 = (300, 440, 390, 510)  # Shifted to opposite side & closer inshore in round 2
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        def _seg_in_region(seg: tuple[int, int, int, int], region: tuple[int, int, int, int] | None) -> bool:
+            if region is None:
+                return True
+            rx, ry, rw, rh = region
+            x1, y1, x2, y2 = seg
+            return rx <= min(x1, x2) and max(x1, x2) <= rx + rw and ry <= min(y1, y2) and max(y1, y2) <= ry + rh
+
+        def _detect_red(_frame, region=None):
+            if 1.30 <= adapter.now < 2.00:
+                return seg_r1 if _seg_in_region(seg_r1, region) else None
+            if 2.80 <= adapter.now < 3.60:
+                return seg_r2 if _seg_in_region(seg_r2, region) else None
+            return None
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter.now >= 4.00,
+            detect_red_line=_detect_red,
+        )
+
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+            hdr_guard=False,
+        )
+
+        self.assertEqual(res.outcome, "caught")
+        self.assertEqual(res.red_events, 2)
+        self.assertNotIn(0, adapter.buttons)
+
+        # Verify Round 2 ALSO pulsed properly (no continuous hold >= 0.25s during [2.80, 3.60]).
+        r2_holds: list[float] = []
+        down_at: float | None = None
+        for ts, kind in adapter.events:
+            if kind == "down":
+                down_at = ts
+            elif kind == "up" and down_at is not None:
+                if down_at >= 2.80 and ts <= 3.70:
+                    r2_holds.append(ts - down_at)
+                down_at = None
+        self.assertGreaterEqual(len(r2_holds), 3)
+        self.assertLess(max(r2_holds), 0.25)
+
+    def test_short_close_range_red_line_detected_and_default_heartbeat_active(self) -> None:
+        # 1. Close-range 107px red line near lower water band (y=470..535) must be detected (< old 130px floor).
+        canvas = np.full((720, 1280, 3), (180, 120, 20), dtype=np.uint8)
+        cv_mod.cv2.line(canvas, (640, 470), (725, 535), (30, 30, 245), thickness=2)
+        seg = fv_mod.FishingVision.detect_red_line(canvas)
+        self.assertIsNotNone(seg)
+
+        # 2. Default run_reel_loop (hdr_guard=None) keeps universal anti-snap heartbeat ON.
+        adapter = self._FakeClockAdapter()
+
+        def _sleep(sec: float) -> bool:
+            adapter.now += sec
+            return True
+
+        vision = SimpleNamespace(
+            tool_tab_ready=True,
+            is_tool_visible=lambda _f: adapter.now >= 3.00,
+            detect_red_line=lambda _f, region=None: None,
+        )
+        res = fv_mod.run_reel_loop(
+            adapter,
+            vision,
+            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
+            sleep_fn=_sleep,
+            is_stopped=lambda: False,
+            now_fn=lambda: adapter.now,
+            reel_timeout=10.0,
+        )
+        self.assertEqual(res.outcome, "caught")
+        holds_after_lift: list[float] = []
+        down_at: float | None = None
+        for ts, kind in adapter.events:
+            if kind == "down":
+                down_at = ts
+            elif kind == "up" and down_at is not None:
+                if down_at >= fv_mod.INITIAL_LIFT_HOLD_S:
+                    holds_after_lift.append(ts - down_at)
+                down_at = None
+        self.assertGreaterEqual(len(holds_after_lift), 3)
+        self.assertLess(max(holds_after_lift), 0.56)
 
 
 if __name__ == "__main__":

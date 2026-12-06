@@ -131,7 +131,7 @@ WHEEL_SEARCH_ROI = (400, 140, 480, 460)
 WHEEL_BADGE_ROI = (1050, 70, 220, 80)
 WHEEL_CENTER_XY = (640, 360)
 WHEEL_ROD_DEFAULT_XY = (642, 206)
-RED_LINE_ROI = (267, 200, 920, 233)
+RED_LINE_ROI = (80, 100, 1120, 480)
 
 BITE_SCALES = (0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30)
 BITE_CC_THRESHOLD = 0.78
@@ -155,10 +155,11 @@ RED_CLEAR_CONFIRM_FRAMES = 1
 # Backward-compatible aliases (old pulsed-tap naming).
 RED_TAP_PULSE_S = RED_HOLD_S
 RED_TAP_INTERVAL_S = RED_HOLD_S + RED_RELEASE_S
-# HDR / red-blind safety heartbeat: caps continuous hold well below the 0.80s snap ceiling
-# while preserving ~92% reeling duty cycle when Windows HDR washes out HSV red detection.
+# Universal anti-snap safety heartbeat: caps continuous hold well below the 0.80s snap ceiling
+# (~91% duty cycle) even if red-line HSV detection is blinded by HDR, occlusion, short close-range
+# lines, or extreme camera angles.
 HDR_HEARTBEAT_HOLD_S = 0.48
-HDR_HEARTBEAT_RELEASE_S = 0.040
+HDR_HEARTBEAT_RELEASE_S = 0.045
 # Minimum continuous hold before an entry-red flush fires (avoids double-flushing on 1-frame flicker).
 _RED_ENTRY_MIN_HOLD_S = 0.08
 _RED_EVENT_DEBOUNCE_S = 0.35
@@ -579,7 +580,7 @@ class FishingVision:
         mask_low = cv2.inRange(hsv, np.array([0, 190, 150], dtype=np.uint8), np.array([8, 255, 255], dtype=np.uint8))
         red_mask = cv2.bitwise_or(mask_high, mask_low)
 
-        if int(cv2.countNonZero(red_mask)) < 90:
+        if int(cv2.countNonZero(red_mask)) < 60:
             return None
 
         dilated = cv2.dilate(red_mask, np.ones((3, 3), dtype=np.uint8), iterations=1)
@@ -587,9 +588,9 @@ class FishingVision:
             dilated,
             rho=1,
             theta=math.pi / 180.0,
-            threshold=30,
-            minLineLength=130,
-            maxLineGap=18,
+            threshold=24,
+            minLineLength=80,
+            maxLineGap=16,
         )
         if lines is None or len(lines) == 0:
             return None
@@ -603,7 +604,7 @@ class FishingVision:
                 best_len = length
                 best_seg = (x1, y1, x2, y2)
 
-        if best_seg is None or best_len < 130.0:
+        if best_seg is None or best_len < 80.0:
             return None
 
         x1, y1, x2, y2 = best_seg
@@ -651,7 +652,8 @@ class FishingVision:
         if hit_samples < 26 or not thicknesses:
             return None
         median_thickness = float(np.median(thicknesses))
-        if median_thickness > 6.5:
+        max_thickness = 5.5 if best_len < 130.0 else 6.5
+        if median_thickness > max_thickness:
             return None
 
         ys, xs = np.nonzero(red_mask)
@@ -669,8 +671,10 @@ class FishingVision:
         bins = 9
         bin_idx = np.clip((near_proj / best_len * bins).astype(np.int32), 0, bins - 1)
         counts = np.bincount(bin_idx, minlength=bins)
-        active_bins = int(np.sum(counts >= 5))
-        if active_bins < 4:
+        min_bin_px = 4 if best_len < 130.0 else 5
+        min_active_bins = 6 if best_len < 130.0 else 4
+        active_bins = int(np.sum(counts >= min_bin_px))
+        if active_bins < min_active_bins:
             return None
         return (rx + x1, ry + y1, rx + x2, ry + y2)
 
@@ -792,9 +796,10 @@ def run_reel_loop(
         2. While red persists: hold up to `red_hold_s` (160ms, ~78% duty cycle) while continuing
            to capture frames every ~50ms for instant catch/dialogue detection, then flush 45ms.
         3. On red clear: resume continuous hold immediately with zero dead-release wait.
-    - HDR / red-blind failsafe: when Windows HDR is enabled (or `hdr_guard=True`), inserts a
-      brief 40ms micro-release every 480ms (~92% duty cycle) even if red HSV detection is washed
-      out, preventing snaps across all fish profiles.
+    - Universal anti-snap heartbeat: enabled by default (`hdr_guard=None` or `True`), inserting a
+      brief 45ms micro-release every 480ms (~91% duty cycle) even if red HSV detection is blinded
+      by HDR, splash/foliage occlusion, short close-range lines, or unusual camera angles,
+      guaranteeing zero 0.80s snaps across all fish profiles.
     """
     eff_red_hold = max(0.04, float(red_hold_s if red_hold_s is not None else red_tap_pulse))
     eff_red_release = max(
@@ -805,7 +810,7 @@ def run_reel_loop(
             else max(0.035, float(red_tap_interval) - eff_red_hold)
         ),
     )
-    use_hdr_heartbeat = _detect_windows_hdr_active() if hdr_guard is None else bool(hdr_guard)
+    use_hdr_heartbeat = True if hdr_guard is None else bool(hdr_guard)
     eff_hb_hold = max(0.15, float(heartbeat_hold_s))
     eff_hb_release = max(0.035, float(heartbeat_release_s))
 
@@ -906,7 +911,16 @@ def run_reel_loop(
                 continue
 
             # Priority 4: High-duty-cycle red-line anti-snap (160ms hold / 45ms crisp flush).
-            red_seg = vision.detect_red_line(frame, region=line_lock.region or red_line_bounds)
+            # Search locked region first for speed, but always fall back to full `red_line_bounds`
+            # when missed so a fish pulled closer or darting sideways in round 2/3 never goes blind.
+            if line_lock.region is not None:
+                red_seg = vision.detect_red_line(frame, region=line_lock.region)
+                if red_seg is None:
+                    red_seg = vision.detect_red_line(frame, region=red_line_bounds)
+                    if red_seg is not None:
+                        line_lock.reset()
+            else:
+                red_seg = vision.detect_red_line(frame, region=red_line_bounds)
             if red_seg is not None:
                 line_lock.observe(red_seg)
                 red_clear_streak = 0
@@ -946,6 +960,7 @@ def run_reel_loop(
                     if red_clear_streak >= RED_CLEAR_CONFIRM_FRAMES:
                         red_active = False
                         red_clear_streak = 0
+                        line_lock.reset()
 
                 if use_hdr_heartbeat:
                     held_s = (now - hold_started_at) if hold_started_at is not None else 0.0

@@ -682,9 +682,66 @@ def _segment_open_ocean_static(
     # outer deep ocean R/B from ~0.23 nearshore to ~0.26..0.32 offshore while nearshore strict
     # water still exceeds 20k px; allow the muted pass to recover the full deep ocean when it
     # expands the ocean area by >= 2x.
+    def _extend_sunlit_teal_shelf(base_ocean: np.ndarray) -> np.ndarray:
+        """Geodesically extend bright sunlit open ocean (median V >= 150) into adjacent smooth
+        turquoise/cyan-teal nearshore water where daytime coastal fish swim, stopping cleanly
+        before surf foam, sand, grass, and darker overcast/night seagrass reefs."""
+        if int(np.count_nonzero(base_ocean)) < 12000:
+            return base_ocean
+        if float(np.median(vv[base_ocean > 0])) < 150.0:
+            return base_ocean
+        white_foam = ((ss <= 52.0) & (vv >= 168.0)).astype(np.uint8) * 255
+        white_foam = cv2.morphologyEx(
+            white_foam, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        )
+        not_foam = white_foam == 0
+        rg_ratio = r / np.maximum(g, 1.0)
+        shelf = (
+            (hh >= 78.0)
+            & (hh <= 97.0)
+            & (ss >= 145.0)
+            & (vv >= 118.0)
+            & (vv <= 235.0)
+            & (r_ratio <= 0.42)
+            & (rg_ratio <= 0.37)
+            & ((b - g) >= -32.0)
+            & ((b - g) <= 22.0)
+            & not_foam
+        ).astype(np.uint8) * 255
+        shelf = cv2.morphologyEx(
+            shelf, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        )
+        if int(np.count_nonzero(shelf)) < 4000:
+            return base_ocean
+        merged = _fast_morph_close(cv2.bitwise_or(base_ocean, shelf), 21)
+        merged[~not_foam] = 0
+        merged_anchor = cv2.bitwise_or(base_ocean, merged)
+        num_s, lbl_s, _, _ = cv2.connectedComponentsWithStats(merged_anchor)
+        ext = np.zeros_like(base_ocean)
+        for s_lbl in range(1, num_s):
+            cm = lbl_s == s_lbl
+            if np.any(base_ocean[cm] > 0):
+                ext[cm] = 255
+        added = (ext > 0) & (base_ocean == 0)
+        if int(np.count_nonzero(added)) < 4000:
+            return base_ocean
+        vv_f = vv.astype(np.float32)
+        vv_hf_s = np.abs(vv_f - cv2.GaussianBlur(vv_f, (0, 0), 2.0))
+        if float(np.median(vv_hf_s[added])) > 1.45 or float(np.median(vv_f[added])) < 128.0:
+            return base_ocean
+        inv_s = cv2.bitwise_not(ext)
+        nh_s, lh_s, sh_s, _ = cv2.connectedComponentsWithStats(inv_s)
+        for h_lbl in range(1, nh_s):
+            if sh_s[h_lbl, cv2.CC_STAT_AREA] <= 28000:
+                x, y, bw, bh, _ = sh_s[h_lbl]
+                if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
+                    if float(np.mean(~not_foam[lh_s == h_lbl])) < 0.30:
+                        ext[lh_s == h_lbl] = 255
+        return ext
+
     strict_med_v = float(np.median(vv[strict_seed])) if strict_area >= 20000 else 0.0
     if strict_area >= 20000 and strict_med_v > 125.0:
-        return ocean
+        return _extend_sunlit_teal_shelf(ocean)
 
     muted_seed = (
         (hh >= 93)
@@ -700,9 +757,9 @@ def _segment_open_ocean_static(
         r_cap = min(0.44, float(np.median(r_ratio[muted_seed])) + 0.09)
         muted_ocean = _extract_ocean(muted_seed, s_min, r_cap)
         if int(np.count_nonzero(muted_ocean)) >= max(20000, strict_area * 2):
-            return muted_ocean
+            return _extend_sunlit_teal_shelf(muted_ocean)
         if strict_area == 0:
-            return muted_ocean
+            return _extend_sunlit_teal_shelf(muted_ocean)
 
     # When a dark night/overcast ocean already covers >= 50% of visible water in strict_seed,
     # muted_ocean cannot reach 2x area even if 25-45% of the offshore deep-navy ocean is sliced
@@ -873,15 +930,15 @@ def _segment_open_ocean_static(
         # and bordered by sunlit beach sand and white breaking surf foam — separating true
         # tropical beaches from textured moonlit grass, sunlit lawns, and inland town plazas.
         teal_seed = (
-            (hh >= 78.0)
+            (hh >= 75.0)
             & (hh <= 96.0)
             & (ss >= 140.0)
-            & (vv >= 95.0)
+            & (vv >= 85.0)
             & (vv <= 235.0)
-            & (r_ratio <= 0.46)
+            & (r_ratio <= 0.48)
             & ((r / np.maximum(g, 1.0)) <= 0.43)
-            & ((b - g) >= -36.0)
-            & ((b - g) <= 16.0)
+            & ((b - g) >= -38.0)
+            & ((b - g) <= 18.0)
         ).astype(np.uint8) * 255
         teal_seed = cv2.morphologyEx(
             teal_seed, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
@@ -892,28 +949,49 @@ def _segment_open_ocean_static(
             vv_hf: np.ndarray | None = None
             wet_sand_all: np.ndarray | None = None
             white_foam_all: np.ndarray | None = None
+            hud_t: np.ndarray | None = None
             for lbl in range(1, num_t):
                 if st_t[lbl, cv2.CC_STAT_AREA] < 18000:
                     continue
                 cm = lbl_t == lbl
                 cm_v = vv[cm]
-                if float(np.median(cm_v)) < 120.0 or float(np.percentile(cm_v, 90)) < 134.0:
+                med_v = float(np.median(cm_v))
+                p90_v = float(np.percentile(cm_v, 90))
+                if med_v < 100.0 or p90_v < 110.0:
                     continue
                 if vv_hf is None:
-                    vv_hf = np.abs(vv - cv2.GaussianBlur(vv, (0, 0), 2.0))
-                if float(np.median(vv_hf[cm])) > 0.78:
-                    continue
+                    vv_f_t = vv.astype(np.float32)
+                    vv_hf = np.abs(vv_f_t - cv2.GaussianBlur(vv_f_t, (0, 0), 2.0))
+                med_hf = float(np.median(vv_hf[cm]))
                 if wet_sand_all is None:
                     wet_sand_all = (hh >= 6.0) & (hh <= 35.0) & (vv >= 55.0) & ((r - b) >= 15.0)
-                    white_foam_all = (ss <= 48.0) & (vv >= 175.0)
+                    white_foam_all = (ss <= 55.0) & (vv >= 160.0)
+                    hud_t = build_hud_mask(fh, fw)
                 cm_u8 = cm.astype(np.uint8) * 255
-                border = (
+                border_raw = (
                     cv2.dilate(cm_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31))) > 0
                 ) & (~cm)
-                if not np.any(border):
+                if not np.any(border_raw):
                     continue
-                if float(np.mean(wet_sand_all[border])) < 0.06 or float(np.mean(white_foam_all[border])) < 0.04:
-                    continue
+                if med_v < 120.0 or p90_v < 134.0:
+                    # Lower-luminance warm-morning teal beach requires genuine non-HUD beach sand
+                    # and breaking surf foam directly along its border so shaded inland meadows
+                    # near corner HUD buttons can never pass.
+                    border_clean = border_raw & (hud_t == 0)
+                    if int(np.count_nonzero(border_clean)) < 400:
+                        continue
+                    sand_r = float(np.mean(wet_sand_all[border_clean]))
+                    foam_r = float(np.mean(white_foam_all[border_clean]))
+                    if sand_r < 0.09 or foam_r < 0.08 or med_hf > 0.70:
+                        continue
+                else:
+                    sand_r = float(np.mean(wet_sand_all[border_raw]))
+                    foam_r = float(np.mean(white_foam_all[border_raw]))
+                    if sand_r < 0.06 or foam_r < 0.04:
+                        continue
+                    hf_cap = 1.05 if (sand_r >= 0.12 and foam_r >= 0.08) else 0.78
+                    if med_hf > hf_cap:
+                        continue
                 teal_ocean[cm] = 255
             if int(np.count_nonzero(teal_ocean)) >= 18000:
                 teal_ocean = _fast_morph_close(teal_ocean, 31)
@@ -925,7 +1003,7 @@ def _segment_open_ocean_static(
                         if x > 0 and y > 0 and x + bw < fw and y + bh < fh:
                             teal_ocean[lh_t == lbl] = 255
                 return teal_ocean
-    return ocean
+    return _extend_sunlit_teal_shelf(ocean)
 
 
 def _extract_ema_tracked_ocean(
