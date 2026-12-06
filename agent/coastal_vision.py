@@ -2252,6 +2252,10 @@ class CoastalVision:
         self._bobber_templates: list[tuple[str, float, np.ndarray]] = []
         self._bobber_templates_half: list[tuple[str, float, np.ndarray]] = []
         self._last_bobber_scale: float | None = None
+        # Cross-cast calibrated mouse-counts-per-pixel gain (persisted across casts within a task).
+        self.reticle_gain_x: float = 3.2
+        self.reticle_gain_y: float = 3.2
+        self.reticle_gain_calibrated: bool = False
         self._load_templates()
 
     def _load_gray(self, filename: str) -> np.ndarray | None:
@@ -2592,9 +2596,11 @@ def aim_and_cast_reticle(
     vel_samples = 0
     last_fish_at = task_time.monotonic()
     # Verified from live SeizeInput telemetry: ~3.5-4.5 mouse counts per 1280x720 reticle px.
-    # Start slightly conservative (3.2) and self-calibrate on observed displacement.
-    gain_x = 3.2
-    gain_y = 3.2
+    # Reuse cross-cast calibrated gain from `coastal` when available, starting slightly
+    # conservative (3.2) on the first cast and self-calibrating on observed displacement.
+    gain_x = float(getattr(coastal, "reticle_gain_x", 3.2))
+    gain_y = float(getattr(coastal, "reticle_gain_y", 3.2))
+    gain_calibrated = bool(getattr(coastal, "reticle_gain_calibrated", False))
     prev_ret: CastReticle | None = None
     prev_move: tuple[int, int] | None = None
     last_water_ret: tuple[int, int] | None = None
@@ -2607,6 +2613,7 @@ def aim_and_cast_reticle(
     missing_ret_streak = 0
     on_target_miss_steps = 0
     lead_nudges_done = 0
+    center_nudges_done = 0
     sweep_step = 0
     sweeping = False
     hit_cast = False
@@ -2679,6 +2686,32 @@ def aim_and_cast_reticle(
                 ):
                     best_ring_diag = (ret.coverage, ret.transitions, ret.inner_bright)
 
+            # Self-calibrate mouse-delta -> screen-pixel gain BEFORE handling solid `hit` so
+            # even single-step hits calibrate and persist true gain for subsequent casts.
+            if prev_ret is not None and prev_move is not None:
+                sent_dx, sent_dy = prev_move
+                drx = ret.cx - prev_ret.cx
+                dry = ret.cy - prev_ret.cy
+                updated_gain = False
+                if abs(sent_dx) >= 40 and abs(drx) >= 6:
+                    obs_gx = float(sent_dx) / float(drx)
+                    if 0.35 <= obs_gx <= 12.0:
+                        gain_x = 0.55 * gain_x + 0.45 * obs_gx
+                        updated_gain = True
+                if abs(sent_dy) >= 40 and abs(dry) >= 6:
+                    obs_gy = float(sent_dy) / float(dry)
+                    if 0.35 <= obs_gy <= 12.0:
+                        gain_y = 0.55 * gain_y + 0.45 * obs_gy
+                        updated_gain = True
+                if updated_gain:
+                    gain_calibrated = True
+                    if hasattr(coastal, "reticle_gain_x"):
+                        coastal.reticle_gain_x = gain_x
+                    if hasattr(coastal, "reticle_gain_y"):
+                        coastal.reticle_gain_y = gain_y
+                    if hasattr(coastal, "reticle_gain_calibrated"):
+                        coastal.reticle_gain_calibrated = True
+
             # Fast real-time solid-ring lock-on BEFORE running fish shadow detection so a
             # confirmed solid ring releases immediately instead of waiting ~200 ms or drifting
             # off target. In strict gold_only mode, still ignore incidental hits far from our
@@ -2694,6 +2727,67 @@ def aim_and_cast_reticle(
                 hit_allowed = False
 
             if ret.state == "hit" and hit_allowed:
+                # When high-precision AI fish center is known and the reticle only caught the
+                # outer rim of the solid lock (44-110 px away), apply ONE bounded center-nudge
+                # with immediate rollback if it ever slips off the solid ring. This lands the
+                # bobber close to the fish's mouth/body (faster bite, fewer swimming-away misses)
+                # without risking a confirmed solid lock.
+                if (
+                    center_nudges_done == 0
+                    and not first_live_snap
+                    and target_source in ("ai_fish", "ai_gold")
+                    and target_x is not None
+                    and target_y is not None
+                    and (now_t - last_fish_at) <= 0.45
+                ):
+                    edge_dx = target_x - ret.cx
+                    edge_dy = target_y - ret.cy
+                    edge_dist = math.hypot(edge_dx, edge_dy)
+                    if 44.0 < edge_dist <= 110.0:
+                        center_nudges_done += 1
+                        step_frac = min(70.0, edge_dist * 0.75) / edge_dist
+                        cdx = int(max(-280, min(280, round(edge_dx * step_frac * gain_x))))
+                        cdy = int(max(-210, min(210, round(edge_dy * step_frac * gain_y))))
+                        if abs(cdx) >= 16 or abs(cdy) >= 16:
+                            prev_ret = ret
+                            prev_move = (cdx, cdy)
+                            relative_camera(runtime.controller, cdx, cdy)
+                            runtime.sleep(0.065)
+                            post = runtime.capture()
+                            last_frame = post
+                            post_hint = (
+                                int(round(ret.cx + cdx / max(gain_x, 1.0))),
+                                int(round(ret.cy + cdy / max(gain_y, 1.0))),
+                            )
+                            post_ret = _detect_reticle(post, post_hint)
+                            if post_ret is not None and post_ret.state == "hit":
+                                drop_xy = (post_ret.cx, post_ret.cy)
+                                hit_ring_diag = (post_ret.coverage, post_ret.transitions, post_ret.inner_bright)
+                                last_aim_frame = post
+                                hit_cast = True
+                                runtime.log(
+                                    f"抛竿落点已收心至鱼影中心附近并实线锁定（偏移 {edge_dist:.0f}px→居中），立即松手抛竿。",
+                                    detail=True,
+                                )
+                                break
+                            # Slipped off solid lock -> immediately step back to the confirmed solid spot.
+                            relative_camera(runtime.controller, -cdx, -cdy)
+                            runtime.sleep(0.065)
+                            back = runtime.capture()
+                            last_frame = back
+                            back_ret = _detect_reticle(back, (ret.cx, ret.cy))
+                            if back_ret is not None and back_ret.state == "hit":
+                                drop_xy = (back_ret.cx, back_ret.cy)
+                                hit_ring_diag = (back_ret.coverage, back_ret.transitions, back_ret.inner_bright)
+                                last_aim_frame = back
+                                hit_cast = True
+                                runtime.log(
+                                    f"抛竿收心回退至原实线锁定点（cov={back_ret.coverage:.2f}, tr={back_ret.transitions}），立即松手抛竿。",
+                                    detail=True,
+                                )
+                                break
+                            continue
+
                 fish_speed_now = math.hypot(fish_vx, fish_vy)
                 should_lead_nudge = False
                 # A solid coastal lock is authoritative: release immediately instead of risking
@@ -2909,20 +3003,11 @@ def aim_and_cast_reticle(
                 lead_x = (fish_vx / fish_speed) * lead_dist
                 lead_y = (fish_vy / fish_speed) * lead_dist
 
-            # Self-calibrate mouse-delta -> screen-pixel gain and detect max cast-radius clamping.
+            # Detect max cast-radius clamping when a large move barely budges the reticle.
             if prev_ret is not None and prev_move is not None:
                 sent_dx, sent_dy = prev_move
                 drx = ret.cx - prev_ret.cx
                 dry = ret.cy - prev_ret.cy
-                if abs(sent_dx) >= 40 and abs(drx) >= 6:
-                    obs_gx = float(sent_dx) / float(drx)
-                    if 0.35 <= obs_gx <= 12.0:
-                        gain_x = 0.55 * gain_x + 0.45 * obs_gx
-                if abs(sent_dy) >= 40 and abs(dry) >= 6:
-                    obs_gy = float(sent_dy) / float(dry)
-                    if 0.35 <= obs_gy <= 12.0:
-                        gain_y = 0.55 * gain_y + 0.45 * obs_gy
-
                 if math.hypot(sent_dx, sent_dy) >= 90.0 and math.hypot(drx, dry) < 6.0:
                     clamped_streak += 1
                 else:
@@ -2986,11 +3071,17 @@ def aim_and_cast_reticle(
                     dx = int(max(-280, min(280, round(off_x * gain_x))))
                     dy = int(max(-220, min(220, round(off_y * gain_y))))
                 else:
-                    scale_boost = 1.05 if ret.state == "red" else 0.85
-                    # Keep each on-water step <= ~85 px (smaller than the ~115 px solid-ring lock
-                    # diameter) so moving across a fish never skips past a solid ring between frames.
-                    max_dx = 520 if ret.state == "red" else 320
-                    max_dy = 260 if ret.state == "red" else 210
+                    if ret.state == "red":
+                        scale_boost = 1.05
+                        max_dx, max_dy = 680, 260
+                    elif gain_calibrated:
+                        # Gain is calibrated for this PC -> jump directly onto the AI fish center
+                        # in 1-2 moves instead of creeping in small 85px steps.
+                        scale_boost = 0.96
+                        max_dx, max_dy = 680, 260
+                    else:
+                        scale_boost = 0.92
+                        max_dx, max_dy = 520, 240
                     dx = int(max(-max_dx, min(max_dx, round(ex * gain_x * scale_boost))))
                     # Note: relative_camera caps |dy| <= 300; stay safely within +-260.
                     dy = int(max(-max_dy, min(max_dy, round(ey * gain_y * scale_boost))))

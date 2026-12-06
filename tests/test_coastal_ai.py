@@ -226,6 +226,135 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         self.assertFalse(ok)
 
+    def test_aim_reticle_persists_calibrated_gain_across_casts(self) -> None:
+        import coastal_vision as cv_mod
+        import fishing_vision as fv_mod
+
+        oc = np.full((720, 1280), 255, dtype=np.uint8)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fake_clock = [10.0]
+
+        def _sleep(sec: float) -> None:
+            fake_clock[0] += sec
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=_sleep,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False)
+
+        # Real-like coastal instance carrying persistent reticle_gain_x/y across casts.
+        coastal = cv_mod.CoastalVision()
+        self.assertFalse(coastal.reticle_gain_calibrated)
+
+        # Cast 1: starts at 620, fish at 480 (dx=-140px). Uncalibrated gain=3.2 moves ~-412 counts,
+        # but this PC's true ratio is ~5.0 counts/px so reticle lands at 538 (moved -82px) -> hit.
+        moves_1: list[tuple[int, int]] = []
+        seq_1 = iter([
+            cv_mod.CastReticle("miss", 620, 340, 0.9, 0.45, 18, 120),
+            cv_mod.CastReticle("hit", 538, 340, 0.95, 0.96, 0, 195),
+            cv_mod.CastReticle("hit", 495, 340, 0.95, 0.97, 0, 198),
+        ])
+        coastal.detect_cast_reticle = lambda _f, **kw: next(seq_1, None)
+        ai_fish_1 = cv_mod.FishShadow(480.0, 340.0, 400, 80.0, (460, 325, 40, 30), 160.0, False, "ai_fish")
+
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves_1.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
+        ):
+            res1 = cv_mod.aim_and_cast_reticle(
+                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
+            )
+
+        self.assertEqual(res1.status, "hit_cast")
+        self.assertTrue(coastal.reticle_gain_calibrated)
+        self.assertGreater(coastal.reticle_gain_x, 3.8)
+        # Cast 1 hit at 538 (58px off AI center 480) -> performed 1 safe center-nudge to 495!
+        self.assertEqual(res1.drop_xy, (495, 340))
+        self.assertEqual(len(moves_1), 2)
+
+        # Cast 2: same 140px offset -> uses persisted calibrated gain directly on step 1!
+        moves_2: list[tuple[int, int]] = []
+        seq_2 = iter([
+            cv_mod.CastReticle("miss", 620, 340, 0.9, 0.45, 18, 120),
+            cv_mod.CastReticle("hit", 492, 340, 0.95, 0.97, 0, 198),
+        ])
+        coastal.detect_cast_reticle = lambda _f, **kw: next(seq_2, None)
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves_2.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish_1]),
+        ):
+            res2 = cv_mod.aim_and_cast_reticle(
+                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish_1, ocean_side="left"
+            )
+
+        self.assertEqual(res2.status, "hit_cast")
+        # Step 1 of Cast 2 was larger than Step 1 of Cast 1 thanks to persisted calibrated gain,
+        # and landing at 492 (12px from center 480) released immediately with ZERO extra nudge!
+        self.assertGreater(abs(moves_2[0][0]), abs(moves_1[0][0]))
+        self.assertEqual(len(moves_2), 1)
+        self.assertEqual(res2.drop_xy, (492, 340))
+
+    def test_aim_reticle_ai_center_nudge_rolls_back_immediately_when_slipping_off_solid(self) -> None:
+        import coastal_vision as cv_mod
+        import fishing_vision as fv_mod
+
+        oc = np.full((720, 1280), 255, dtype=np.uint8)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fake_clock = [20.0]
+
+        def _sleep(sec: float) -> None:
+            fake_clock[0] += sec
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=_sleep,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False)
+
+        moves: list[tuple[int, int]] = []
+        # Reticle hits outer rim at 550 (70px from AI center 480) -> center-nudge slips to "miss"
+        # -> immediately steps back (-cdx, -cdy) and releases on confirmed solid back_ret at (550, 340).
+        seq = iter([
+            cv_mod.CastReticle("hit", 550, 340, 0.95, 0.96, 0, 195),
+            cv_mod.CastReticle("miss", 495, 340, 0.90, 0.48, 16, 110),
+            cv_mod.CastReticle("hit", 550, 340, 0.95, 0.96, 0, 195),
+        ])
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **kw: next(seq, None))
+        ai_fish = cv_mod.FishShadow(480.0, 340.0, 400, 82.0, (460, 325, 40, 30), 160.0, False, "ai_fish")
+
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="left"
+            )
+
+        self.assertEqual(res.status, "hit_cast")
+        self.assertEqual(res.drop_xy, (550, 340))
+        self.assertEqual(len(moves), 2)
+        self.assertEqual(moves[1], (-moves[0][0], -moves[0][1]))
+
 
 if __name__ == "__main__":
     unittest.main()
