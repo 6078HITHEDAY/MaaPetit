@@ -1375,8 +1375,8 @@ def detect_fish_shadows(
             ocean_gate = ocean if int(np.count_nonzero(ocean)) >= 8000 else np.zeros((h, w), dtype=np.uint8)
             s_fish = tracker.branch_scale("ai_fish") if tracker is not None else 1.0
             s_gold = tracker.branch_scale("ai_gold") if tracker is not None else 1.0
-            conf_fish = max(0.16, min(0.45, 0.22 * s_fish))
-            conf_gold = max(0.24, min(0.55, 0.34 * s_gold))
+            conf_fish = max(0.16, min(0.45, 0.20 * s_fish))
+            conf_gold = max(0.20, min(0.55, 0.26 * s_gold))
             ai_hits = fish_ai.detect(
                 bgr,
                 conf_fish=conf_fish,
