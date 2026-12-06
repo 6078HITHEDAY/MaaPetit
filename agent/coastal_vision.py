@@ -2947,8 +2947,8 @@ def aim_and_cast_reticle(
 
             if ret.state == "hit" and hit_allowed:
                 # When a live AI fish center has been observed on THIS locked aiming camera AND
-                # mouse gain is calibrated for this PC, if the reticle caught the outer rim
-                # of the solid lock (22-110 px away), apply ONE bounded center-nudge with instant
+                # mouse gain is calibrated for this PC, if the reticle caught off-center on
+                # the solid lock (14-110 px away), apply ONE bounded center-nudge with instant
                 # rollback if it ever slips off the solid ring. Never nudge toward stale pre-aim
                 # coordinates before the aiming camera has re-anchored (`live_fish_synced`).
                 if (
@@ -2963,12 +2963,12 @@ def aim_and_cast_reticle(
                     edge_dx = target_x - ret.cx
                     edge_dy = target_y - ret.cy
                     edge_dist = math.hypot(edge_dx, edge_dy)
-                    if 22.0 < edge_dist <= 110.0:
+                    if 14.0 < edge_dist <= 110.0:
                         center_nudges_done += 1
-                        step_frac = min(58.0, edge_dist * 0.72) / edge_dist
+                        step_frac = min(65.0, edge_dist * 0.80) / edge_dist
                         cdx = int(max(-240, min(240, round(edge_dx * step_frac * gain_x))))
                         cdy = int(max(-180, min(180, round(edge_dy * step_frac * gain_y))))
-                        if abs(cdx) >= 16 or abs(cdy) >= 16:
+                        if abs(cdx) >= 10 or abs(cdy) >= 10:
                             prev_ret = ret
                             prev_move = (cdx, cdy)
                             relative_camera(runtime.controller, cdx, cdy)
@@ -3396,8 +3396,8 @@ def aim_and_cast_reticle(
                         max_dy = 180
                     else:
                         scale_boost = 0.55
-                        max_dx = 180
-                        max_dy = 140
+                        max_dx = 160
+                        max_dy = 125
                     if not gain_calibrated:
                         scale_boost = min(scale_boost, 0.78)
                         max_dx = min(max_dx, 360)

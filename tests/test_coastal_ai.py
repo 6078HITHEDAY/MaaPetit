@@ -461,12 +461,12 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(len(moves_2), 1)
         self.assertEqual(res2.drop_xy, (492, 340))
 
-        # Case 3: moderate overshoot at 518 (38px from 480, between 32..48px) -> triggers one safe center-nudge!
+        # Case 3: tighter 18px off-center lock (>14px) -> triggers one safe center-nudge!
         moves_3: list[tuple[int, int]] = []
         seq_3 = iter([
             cv_mod.CastReticle("miss", 620, 340, 0.9, 0.45, 18, 120),
-            cv_mod.CastReticle("hit", 518, 340, 0.95, 0.96, 0, 195),
-            cv_mod.CastReticle("hit", 494, 340, 0.95, 0.97, 0, 198),
+            cv_mod.CastReticle("hit", 498, 340, 0.95, 0.96, 0, 195),
+            cv_mod.CastReticle("hit", 484, 340, 0.95, 0.97, 0, 198),
         ])
         coastal.detect_cast_reticle = lambda _f, **kw: next(seq_3, None)
         with (
@@ -482,7 +482,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         self.assertEqual(res3.status, "hit_cast")
         self.assertEqual(len(moves_3), 2)
-        self.assertEqual(res3.drop_xy, (494, 340))
+        self.assertEqual(res3.drop_xy, (484, 340))
 
     def test_aim_reticle_coarse_to_fine_and_cross_cast_gain_memory(self) -> None:
         import coastal_vision as cv_mod
