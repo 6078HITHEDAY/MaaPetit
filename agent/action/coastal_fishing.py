@@ -539,16 +539,16 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped:
                 return False
 
-        # 2. Yaw ~60 deg inland (away from ocean) and walk landward past the pier ramp base.
+        # 2. Yaw gently (~45 deg) inland and jog just past the wooden pier ramp tip.
         #    Keep exact symmetric yaw angles (+inland -> -inland -> -ocean -> +ocean = 0 net yaw)
-        #    so the character exits back on the beach facing the original coastline heading.
-        yaw_steps = 3
-        yaw_step_dx = inland_sign * 150
+        #    so the character hugs tightly around the pier and returns on the original heading.
+        yaw_steps = 2
+        yaw_step_dx = inland_sign * 130
         for _ in range(yaw_steps):
             if runtime.stopped:
                 return False
             relative_camera(runtime.controller, yaw_step_dx, 0)
-            runtime.sleep(0.06)
+            runtime.sleep(0.05)
 
         stalled_inland = False
         prev_f = runtime.capture()
@@ -558,7 +558,7 @@ class CoastalFishingAction(CustomAction):
         adapter._down(fwd_b)
         try:
             while not runtime.stopped:
-                runtime.sleep(0.18)
+                runtime.sleep(0.15)
                 elapsed = task_time.monotonic() - t_start
                 inland_walk_s = elapsed
                 cur_f = runtime.capture()
@@ -573,9 +573,9 @@ class CoastalFishingAction(CustomAction):
                 if inland_stall >= 4:
                     stalled_inland = True
                     break
-                if elapsed >= 0.85 and not p_st.blocking_center and p_st.ahead_px < 10000:
+                if elapsed >= 0.45 and not p_st.blocking_center and p_st.ahead_px < 12000:
                     break
-                if elapsed >= 1.90:
+                if elapsed >= 1.05:
                     break
         finally:
             adapter._up(fwd_b)
@@ -583,23 +583,22 @@ class CoastalFishingAction(CustomAction):
         if runtime.stopped or stalled_inland:
             return False
 
-        # 3. Turn back parallel to the coast (exact inverse of step 2) and walk past the pier footprint.
+        # 3. Turn back parallel to the coast (exact inverse of step 2) and pass tightly along the pier.
         for _ in range(yaw_steps):
             if runtime.stopped:
                 return False
             relative_camera(runtime.controller, -yaw_step_dx, 0)
-            runtime.sleep(0.06)
+            runtime.sleep(0.05)
 
         stalled_pass = False
         extra_inland_yaw = 0
         prev_f = runtime.capture()
         pass_stall = 0
-        clear_ticks = 0
         t_pass = task_time.monotonic()
         adapter._down(fwd_b)
         try:
             while not runtime.stopped:
-                runtime.sleep(0.18)
+                runtime.sleep(0.15)
                 elapsed = task_time.monotonic() - t_pass
                 cur_f = runtime.capture()
                 oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
@@ -613,17 +612,12 @@ class CoastalFishingAction(CustomAction):
                 if pass_stall >= 5:
                     stalled_pass = True
                     break
-                if p_st.blocking_center:
-                    relative_camera(runtime.controller, inland_sign * 90, 0)
-                    extra_inland_yaw += 90
-                    clear_ticks = 0
-                elif p_st.ahead_px < 4500:
-                    clear_ticks += 1
-                else:
-                    clear_ticks = 0
-                if elapsed >= 1.35 and clear_ticks >= 2:
+                if p_st.blocking_center and extra_inland_yaw < 90:
+                    relative_camera(runtime.controller, inland_sign * 75, 0)
+                    extra_inland_yaw += 75
+                elif elapsed >= 0.65 and not p_st.blocking_center and p_st.ahead_px < 6000:
                     break
-                if elapsed >= 3.20:
+                if elapsed >= 1.65:
                     break
         finally:
             adapter._up(fwd_b)
@@ -631,33 +625,27 @@ class CoastalFishingAction(CustomAction):
         if runtime.stopped or stalled_pass:
             return False
 
-        # 4. Walk diagonally back toward the shoreline FIRST (instead of spinning in place inland),
-        #    stopping as soon as the ocean cleanly re-enters view, then square back parallel to coast.
+        # 4. Walk diagonally back toward the shoreline FIRST, stopping immediately once the ocean
+        #    re-enters view, then square back parallel to the original coastline heading.
         if extra_inland_yaw > 0:
-            # Undo any small inland evasion nudges made during step 3 before angling seaward.
-            undo_steps = max(1, int(round(extra_inland_yaw / 135.0)))
-            undo_dx = -inland_sign * int(round(extra_inland_yaw / undo_steps))
-            for _ in range(undo_steps):
-                if runtime.stopped:
-                    return False
-                relative_camera(runtime.controller, undo_dx, 0)
-                runtime.sleep(0.06)
+            relative_camera(runtime.controller, -inland_sign * extra_inland_yaw, 0)
+            runtime.sleep(0.05)
 
-        return_steps = 3
-        return_dx = -inland_sign * 130
+        return_steps = 2
+        return_dx = -inland_sign * 120
         for _ in range(return_steps):
             if runtime.stopped:
                 return False
             relative_camera(runtime.controller, return_dx, 0)
-            runtime.sleep(0.06)
+            runtime.sleep(0.05)
 
-        max_return_s = max(1.40, min(2.80, inland_walk_s + 0.85))
+        max_return_s = max(0.75, min(1.40, inland_walk_s + 0.40))
         t_ret = task_time.monotonic()
         reacquired = False
         adapter._down(fwd_b)
         try:
             while not runtime.stopped:
-                runtime.sleep(0.16)
+                runtime.sleep(0.14)
                 elapsed = task_time.monotonic() - t_ret
                 cur_f = runtime.capture()
                 oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
@@ -669,7 +657,7 @@ class CoastalFishingAction(CustomAction):
                 )
                 p_st = analyze_pier_obstacle(pr_c)
                 if (
-                    (coast_c.ocean_ratio >= 0.14 or coast_c.front_ocean_ratio >= 0.18)
+                    (coast_c.ocean_ratio >= 0.12 or coast_c.front_ocean_ratio >= 0.15)
                     and not p_st.blocking_center
                 ):
                     reacquired = True
@@ -687,7 +675,7 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped:
                 return False
             relative_camera(runtime.controller, -return_dx, 0)
-            runtime.sleep(0.06)
+            runtime.sleep(0.05)
 
         final_f = runtime.capture()
         final_oc, _ = segment_coastal_scene(final_f, tracker=tracker)
