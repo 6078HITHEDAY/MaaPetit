@@ -158,15 +158,6 @@ pub fn run() {
                 }
             }
 
-            // Windows 下移除系统标题栏（使用自定义标题栏）
-            // macOS/Linux 保留完整的原生标题栏
-            #[cfg(target_os = "windows")]
-            {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.set_decorations(false);
-                }
-            }
-
             // 启动时异步清理 cache/old 目录（更新残留的旧文件），不阻塞应用启动
             if let Ok(data_dir) = commands::get_data_dir() {
                 let old_dir = std::path::Path::new(&data_dir).join("cache").join("old");
@@ -194,6 +185,30 @@ pub fn run() {
             }
 
             app.manage(maa_state);
+
+            // 显式创建主窗口并指定便携数据目录，避免 Tauri 在 Windows 下回退创建
+            // %LOCALAPPDATA%\org.maapetit.desktop 而受外部目录权限或系统隔离策略影响。
+            if let Some(main_cfg) = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+            {
+                let mut builder =
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
+                #[cfg(target_os = "windows")]
+                {
+                    if let Ok(data_dir) = commands::utils::get_app_data_dir() {
+                        builder =
+                            builder.data_directory(data_dir.join("cache").join("webview_data"));
+                    }
+                    // Windows 下移除系统标题栏（使用自定义标题栏）
+                    builder = builder.decorations(false);
+                }
+                builder.build()?;
+            }
 
             // 初始化系统托盘
             if let Err(e) = tray::init_tray(app.handle()) {

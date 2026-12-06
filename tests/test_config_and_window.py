@@ -137,6 +137,26 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
         self.assertIn("MaaPetit-v0.1.11-win-x86_64.zip", notes)
         self.assertIn(".patch.zip", notes)
 
+    def test_tauri_startup_avoids_local_appdata_dependencies(self) -> None:
+        import tomllib
+
+        cargo_toml = tomllib.loads(
+            (ROOT / "client" / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
+        )
+        http_dep = cargo_toml["dependencies"]["tauri-plugin-http"]
+        self.assertIsInstance(http_dep, dict)
+        self.assertIs(http_dep.get("default-features"), False)
+        self.assertNotIn("cookies", http_dep.get("features", []))
+
+        tauri_conf = json.loads(
+            (ROOT / "client" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
+        )
+        main_windows = [
+            w for w in tauri_conf.get("app", {}).get("windows", []) if w.get("label") == "main"
+        ]
+        self.assertEqual(len(main_windows), 1)
+        self.assertIs(main_windows[0].get("create"), False)
+
 
 if __name__ == "__main__":
     unittest.main()
