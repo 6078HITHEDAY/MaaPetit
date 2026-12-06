@@ -344,6 +344,7 @@ class FishingAction(CustomAction):
                             fallback_hold_s=cast_hold,
                             target_quality=target_quality,
                             fish_detector=_detect_stationary_fish,
+                            tracker=adaptive_tracker,
                         )
                         if aim_res.status == "stopped" or runtime.stopped:
                             return False

@@ -484,6 +484,85 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(len(moves_3), 2)
         self.assertEqual(res3.drop_xy, (494, 340))
 
+    def test_aim_reticle_coarse_to_fine_and_cross_cast_gain_memory(self) -> None:
+        import coastal_vision as cv_mod
+        import fishing_vision as fv_mod
+
+        oc = np.full((720, 1280), 255, dtype=np.uint8)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fake_clock = [40.0]
+
+        def _sleep(sec: float) -> None:
+            fake_clock[0] += sec
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=_sleep,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        ai_fish = cv_mod.FishShadow(760.0, 340.0, 400, 82.0, (740, 325, 40, 30), 180.0, False, "ai_fish")
+
+        # Cast 1: starts far on red shore (x=520 -> dist=240px) with true PC ratio ~2.0 counts/px.
+        # Uncalibrated step 1 uses capped 0.78x (dx=360) -> moves 180px to x=700 (dist=60px),
+        # learning gain_x = 0.55*3.2 + 0.45*2.0 = 2.66; step 2 (dist=60 <= 75) brakes with 0.55x!
+        moves_1: list[tuple[int, int]] = []
+        seq_1 = iter([
+            cv_mod.CastReticle("red", 520, 340, 0.2, 0.7, 0, 400),
+            cv_mod.CastReticle("miss", 700, 340, 0.9, 0.45, 16, 110),
+            cv_mod.CastReticle("hit", 756, 340, 0.96, 0.97, 0, 198),
+        ])
+        coastal = cv_mod.CoastalVision()
+        coastal.detect_cast_reticle = lambda _f, **kw: next(seq_1, None)
+
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves_1.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
+        ):
+            res1 = cv_mod.aim_and_cast_reticle(
+                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="right", tracker=tracker
+            )
+
+        self.assertEqual(res1.status, "hit_cast")
+        self.assertEqual(len(moves_1), 2)
+        # Step 1 (far, uncalibrated) capped <= 360; step 2 (near dist=60px) finely damped << step 1!
+        self.assertEqual(moves_1[0][0], 360)
+        self.assertLess(moves_1[1][0], 110)
+        self.assertIsNotNone(tracker.reticle_gain_x)
+        assert tracker.reticle_gain_x is not None
+        self.assertLess(tracker.reticle_gain_x, 2.8)
+
+        # Cast 2: reuses persisted gain_x from tracker immediately on step 1 -> smaller, accurate coarse step!
+        moves_2: list[tuple[int, int]] = []
+        seq_2 = iter([
+            cv_mod.CastReticle("red", 560, 340, 0.2, 0.7, 0, 400),  # dist=200px (>150 -> 0.92x with learned gain)
+            cv_mod.CastReticle("hit", 755, 340, 0.96, 0.97, 0, 198),
+        ])
+        coastal.detect_cast_reticle = lambda _f, **kw: next(seq_2, None)
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves_2.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
+        ):
+            res2 = cv_mod.aim_and_cast_reticle(
+                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="right", tracker=tracker
+            )
+
+        self.assertEqual(res2.status, "hit_cast")
+        self.assertEqual(len(moves_2), 1)
+        expected_dx = int(round(200.0 * tracker.reticle_gain_x * 0.92))
+        self.assertLessEqual(abs(moves_2[0][0] - expected_dx), 35)
+
     def test_aim_reticle_ai_center_nudge_rolls_back_immediately_when_slipping_off_solid(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
