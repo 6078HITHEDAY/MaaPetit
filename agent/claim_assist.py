@@ -31,6 +31,14 @@ FOOTPRINTS_JUMP_UP_ROI = (1135, 145, 115, 105)
 FOOTPRINTS_JUMP_UP_PT = (1191, 191)
 FOOTPRINTS_JUMP_DOWN_ROI = (1135, 590, 115, 115)
 FOOTPRINTS_JUMP_DOWN_PT = (1191, 650)
+FOOTPRINTS_SCROLL_PT = (640, 380)
+FOOTPRINTS_SCROLL_WHEEL_DELTA = -120
+FOOTPRINTS_SCROLL_WHEEL_STEPS = 4
+FOOTPRINTS_SCROLL_START = (640, 540)
+FOOTPRINTS_SCROLL_END = (640, 240)
+FOOTPRINTS_SCROLL_DURATION_MS = 160
+FOOTPRINTS_SCROLL_END_HOLD_MS = 300
+FOOTPRINTS_SCROLL_POST_DELAY = 0.25
 
 # Calibrated 1280x720 ROIs for 万象收藏 (Encyclopedia).
 ENCYCLOPEDIA_HEADER_ROI = (20, 15, 220, 75)
@@ -473,6 +481,7 @@ def claim_footprints_current_page(
     max_rounds: int = 40,
     capture_fn: Callable[[], np.ndarray | None] | None = None,
     click_fn: Callable[[int, int, float], bool] | None = None,
+    scroll_fn: Callable[[int, int, int, int, float], bool] | None = None,
     swipe_fn: Callable[[int, int, int, int, int, float], bool] | None = None,
     sleep_fn: Callable[[float], bool] | None = None,
     now_fn: Callable[[], float] | None = None,
@@ -488,7 +497,14 @@ def claim_footprints_current_page(
     """
     cap = capture_fn or runtime.capture
     clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    swp = swipe_fn or (lambda x1, y1, x2, y2, dur, d: runtime.swipe(x1, y1, x2, y2, duration_ms=dur, post_delay=d))
+    scr = scroll_fn
+    if scr is None and swipe_fn is None and hasattr(runtime, "scroll"):
+        scr = lambda x, y, dy, st, d: runtime.scroll(x, y, dy=dy, steps=st, post_delay=d)
+    swp = swipe_fn or (
+        lambda x1, y1, x2, y2, dur, d: runtime.swipe(
+            x1, y1, x2, y2, duration_ms=dur, end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS, post_delay=d
+        )
+    )
     stopped = is_stopped or (lambda: runtime.stopped)
 
     claimed_perm = 0
@@ -596,11 +612,31 @@ def claim_footprints_current_page(
         if not badges and not (has_up or has_down):
             break
 
-        # 3. Gentle downward scroll to bring partially-clipped claimable cards into view.
-        can_scroll = scroll_steps < 3 and frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
+        # 3. Prefer instant zero-inertia mouse wheel scroll over the cards viewport;
+        #    fall back to fast ease-out drag + end-hold only if wheel scroll is unavailable.
+        can_scroll = scroll_steps < 5 and frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
         if can_scroll:
             last_scroll_frame = frame
-            swp(640, 520, 640, 280, 350, 0.55)
+            scrolled = False
+            if scr is not None:
+                scrolled = bool(
+                    scr(
+                        FOOTPRINTS_SCROLL_PT[0],
+                        FOOTPRINTS_SCROLL_PT[1],
+                        FOOTPRINTS_SCROLL_WHEEL_DELTA,
+                        FOOTPRINTS_SCROLL_WHEEL_STEPS,
+                        FOOTPRINTS_SCROLL_POST_DELAY,
+                    )
+                )
+            if not scrolled:
+                swp(
+                    FOOTPRINTS_SCROLL_START[0],
+                    FOOTPRINTS_SCROLL_START[1],
+                    FOOTPRINTS_SCROLL_END[0],
+                    FOOTPRINTS_SCROLL_END[1],
+                    FOOTPRINTS_SCROLL_DURATION_MS,
+                    FOOTPRINTS_SCROLL_POST_DELAY,
+                )
             scroll_steps += 1
             just_scrolled = True
             last_jump_frame = None
@@ -729,7 +765,11 @@ def claim_encyclopedia_category_page(
 ) -> int:
     cap = capture_fn or runtime.capture
     clk = click_fn or (lambda x, y, d: runtime.click(x, y, post_delay=d))
-    swp = swipe_fn or (lambda x1, y1, x2, y2, dur, d: runtime.swipe(x1, y1, x2, y2, duration_ms=dur, post_delay=d))
+    swp = swipe_fn or (
+        lambda x1, y1, x2, y2, dur, d: runtime.swipe(
+            x1, y1, x2, y2, duration_ms=dur, end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS, post_delay=d
+        )
+    )
     stopped = is_stopped or (lambda: runtime.stopped)
 
     claimed = 0
@@ -815,7 +855,7 @@ def claim_encyclopedia_category_page(
                 continue
             if scroll_steps < 4 and frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
                 last_scroll_frame = frame
-                swp(640, 500, 640, 220, 350, 0.6)
+                swp(640, 500, 640, 220, 160, 0.3)
                 scroll_steps += 1
                 tried_group_badges.clear()
                 continue

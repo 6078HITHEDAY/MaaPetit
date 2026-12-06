@@ -23,6 +23,14 @@ from claim_assist import (
     FOOTPRINTS_CARDS_ROI,
     FOOTPRINTS_HEADER_KEYWORDS,
     FOOTPRINTS_HEADER_ROI,
+    FOOTPRINTS_SCROLL_DURATION_MS,
+    FOOTPRINTS_SCROLL_END,
+    FOOTPRINTS_SCROLL_END_HOLD_MS,
+    FOOTPRINTS_SCROLL_POST_DELAY,
+    FOOTPRINTS_SCROLL_PT,
+    FOOTPRINTS_SCROLL_START,
+    FOOTPRINTS_SCROLL_WHEEL_DELTA,
+    FOOTPRINTS_SCROLL_WHEEL_STEPS,
     FOOTPRINTS_SIDEBAR_ROI,
     claim_encyclopedia_category_page,
     claim_encyclopedia_collection_value_page,
@@ -31,6 +39,7 @@ from claim_assist import (
     is_encyclopedia_main_header,
     is_encyclopedia_value_header,
 )
+from navigation.controller import scroll_controller, swipe_controller
 from scheduling import PeriodicSchedule
 from tongs_vision import BugNetVision, TongsVision, extract_yellow_catch_candidates
 
@@ -358,6 +367,256 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
             self.assertEqual(exp_opts["option"][opt_key]["default_case"], "No")
             self.assertIn(node_key, exp_pipe)
             self.assertEqual(exp_pipe[node_key]["custom_action_param"], {"value": False})
+
+    def test_swipe_controller_fast_ease_out_and_end_hold_suppresses_scrollrect_inertia(self) -> None:
+        import math
+
+        clock = [0.0]
+        events: list[tuple[str, float, int | None, int | None]] = []
+
+        class _FakeJob:
+            def __init__(self, succeeded: bool = True):
+                self.succeeded = succeeded
+
+            def wait(self):
+                return self
+
+        class _FakeController:
+            def post_touch_down(self, x: int, y: int, contact: int = 0):
+                del contact
+                events.append(("down", clock[0], x, y))
+                return _FakeJob(True)
+
+            def post_touch_move(self, x: int, y: int, contact: int = 0):
+                del contact
+                events.append(("move", clock[0], x, y))
+                return _FakeJob(True)
+
+            def post_touch_up(self, contact: int = 0):
+                del contact
+                events.append(("up", clock[0], None, None))
+                return _FakeJob(True)
+
+            def post_swipe(self, *_a):
+                raise AssertionError("inertia-free drag should use touch_down/move/up with end_hold")
+
+        def _sleep(sec: float) -> bool:
+            clock[0] += max(0.0, float(sec))
+            return True
+
+        ok = swipe_controller(
+            _FakeController(),
+            FOOTPRINTS_SCROLL_START,
+            FOOTPRINTS_SCROLL_END,
+            duration_ms=FOOTPRINTS_SCROLL_DURATION_MS,
+            end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS,
+            now_fn=lambda: clock[0],
+            sleep_fn=_sleep,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(events[0][0], "move")  # hover start point before press
+        self.assertEqual(events[1][0], "down")
+        self.assertEqual((events[1][2], events[1][3]), FOOTPRINTS_SCROLL_START)
+        self.assertEqual(events[-1][0], "up")
+
+        down_t = events[1][1]
+        drag_moves = [ev for ev in events if ev[0] == "move" and ev[1] > down_t]
+        self.assertGreaterEqual(len(drag_moves), 6)
+        self.assertEqual((drag_moves[-1][2], drag_moves[-1][3]), FOOTPRINTS_SCROLL_END)
+
+        # Drag finishes rapidly (~duration_ms + priming) and holds stationary for >= end_hold_ms before up.
+        last_move_t = drag_moves[-1][1]
+        up_t = events[-1][1]
+        self.assertLessEqual(last_move_t - down_t, 0.22)
+        self.assertGreaterEqual(up_t - last_move_t, (FOOTPRINTS_SCROLL_END_HOLD_MS - 10) / 1000.0)
+
+        # Simulate Unity ScrollRect velocity integration (m_Velocity = Lerp(v, v_new, dt*10), decel=0.135) at 60 FPS.
+        dt = 1.0 / 60.0
+        sim_t = down_t
+        ptr_y = float(FOOTPRINTS_SCROLL_START[1])
+        dragging = False
+        anchor_y = ptr_y
+        content = 0.0
+        prev_content = 0.0
+        vel = 0.0
+        ev_idx = 1
+        while sim_t < up_t:
+            sim_t += dt
+            while ev_idx + 1 < len(events) and events[ev_idx + 1][1] <= sim_t:
+                ev_idx += 1
+                if events[ev_idx][3] is not None:
+                    ptr_y = float(events[ev_idx][3])
+            if not dragging and abs(ptr_y - FOOTPRINTS_SCROLL_START[1]) >= 10.0:
+                dragging = True
+                anchor_y = ptr_y
+            if dragging:
+                content = ptr_y - anchor_y
+                new_vel = (content - prev_content) / dt
+                vel += (new_vel - vel) * min(1.0, dt * 10.0)
+                prev_content = content
+        post_release_drift = abs(vel) / (-math.log(0.135))
+        # Must scroll nearly the full requested distance while keeping inertial drift minimal (< 25 px).
+        self.assertGreaterEqual(abs(content), 260.0)
+        self.assertLess(post_release_drift, 25.0)
+
+    def test_swipe_controller_releases_via_fallback_without_refocus_on_focus_loss(self) -> None:
+        clock = [0.0]
+        focused = [True]
+        up_calls: list[str] = []
+
+        class _FakeJob:
+            succeeded = True
+
+            def wait(self):
+                return self
+
+        class _FakeController:
+            def __init__(self) -> None:
+                self.moves = 0
+
+            def post_touch_down(self, x: int, y: int, contact: int = 0):
+                del x, y, contact
+                return _FakeJob()
+
+            def post_touch_move(self, x: int, y: int, contact: int = 0):
+                del x, y, contact
+                self.moves += 1
+                if self.moves >= 4:
+                    focused[0] = False
+                return _FakeJob()
+
+            def post_touch_up(self, contact: int = 0):
+                del contact
+                up_calls.append("controller_up")
+                return _FakeJob()
+
+        def _sleep(sec: float) -> bool:
+            clock[0] += max(0.0, float(sec))
+            return True
+
+        ok = swipe_controller(
+            _FakeController(),
+            FOOTPRINTS_SCROLL_START,
+            FOOTPRINTS_SCROLL_END,
+            duration_ms=FOOTPRINTS_SCROLL_DURATION_MS,
+            end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS,
+            ready=lambda: focused[0],
+            now_fn=lambda: clock[0],
+            sleep_fn=_sleep,
+            release_fallback=lambda: up_calls.append("fallback_up"),
+        )
+        self.assertFalse(ok)
+        self.assertEqual(up_calls, ["fallback_up"])
+
+    def test_scroll_controller_hovers_viewport_and_sends_stepped_wheel_ticks(self) -> None:
+        calls: list[tuple[str, int, int]] = []
+
+        class _FakeJob:
+            succeeded = True
+
+            def wait(self):
+                return self
+
+        class _FakeController:
+            def post_touch_move(self, x: int, y: int, contact: int = 0):
+                del contact
+                calls.append(("move", x, y))
+                return _FakeJob()
+
+            def post_scroll(self, dx: int, dy: int):
+                calls.append(("scroll", dx, dy))
+                return _FakeJob()
+
+        ok = scroll_controller(
+            _FakeController(),
+            FOOTPRINTS_SCROLL_PT[0],
+            FOOTPRINTS_SCROLL_PT[1],
+            0,
+            FOOTPRINTS_SCROLL_WHEEL_DELTA,
+            steps=FOOTPRINTS_SCROLL_WHEEL_STEPS,
+            sleep_fn=lambda _s: True,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(calls[0], ("move", FOOTPRINTS_SCROLL_PT[0], FOOTPRINTS_SCROLL_PT[1]))
+        self.assertEqual(
+            calls[1:],
+            [("scroll", 0, FOOTPRINTS_SCROLL_WHEEL_DELTA)] * FOOTPRINTS_SCROLL_WHEEL_STEPS,
+        )
+
+    def test_footprints_prefers_wheel_scroll_and_falls_back_to_fast_swipe(self) -> None:
+        if not self.vision.ready:
+            self.skipTest("gift_badge template missing")
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+
+        # Frame with a sidebar badge and no visible 领取 / jump button -> triggers Footprints scroll.
+        frame = np.full((720, 1280, 3), (50, 55, 60), dtype=np.uint8)
+        sx, sy = FOOTPRINTS_SIDEBAR_ROI[0] + 20, FOOTPRINTS_SIDEBAR_ROI[1] + 80
+        frame[sy : sy + th, sx : sx + tw] = tpl
+        scrolls: list[tuple[int, int, int, int, float]] = []
+        swipes: list[tuple[int, int, int, int, int, float]] = []
+
+        class _FakeRuntime:
+            stopped = False
+
+            def find_text(self, keywords, *, roi=None, frame=None, exact=False):
+                del frame, exact
+                if roi == FOOTPRINTS_HEADER_ROI and keywords == FOOTPRINTS_HEADER_KEYWORDS:
+                    return SimpleNamespace(text="足迹手册", box=(40, 20, 120, 40))
+                return None
+
+        # Case 1: wheel scroll succeeds -> swipe fallback is never invoked.
+        claim_footprints_current_page(
+            _FakeRuntime(),
+            tpl,
+            resident_mode=True,
+            max_rounds=3,
+            capture_fn=lambda: frame,
+            click_fn=lambda *_a: True,
+            scroll_fn=lambda x, y, dy, st, delay: (scrolls.append((x, y, dy, st, delay)), True)[1],
+            swipe_fn=lambda x1, y1, x2, y2, dur, delay: (swipes.append((x1, y1, x2, y2, dur, delay)), True)[1],
+            sleep_fn=lambda _s: True,
+            is_stopped=lambda: False,
+        )
+        self.assertGreaterEqual(len(scrolls), 1)
+        self.assertEqual(
+            scrolls[0],
+            (
+                FOOTPRINTS_SCROLL_PT[0],
+                FOOTPRINTS_SCROLL_PT[1],
+                FOOTPRINTS_SCROLL_WHEEL_DELTA,
+                FOOTPRINTS_SCROLL_WHEEL_STEPS,
+                FOOTPRINTS_SCROLL_POST_DELAY,
+            ),
+        )
+        self.assertEqual(swipes, [])
+
+        # Case 2: wheel scroll returns False -> falls back to fast upward drag.
+        claim_footprints_current_page(
+            _FakeRuntime(),
+            tpl,
+            resident_mode=True,
+            max_rounds=3,
+            capture_fn=lambda: frame,
+            click_fn=lambda *_a: True,
+            scroll_fn=lambda *_a: False,
+            swipe_fn=lambda x1, y1, x2, y2, dur, delay: (swipes.append((x1, y1, x2, y2, dur, delay)), True)[1],
+            sleep_fn=lambda _s: True,
+            is_stopped=lambda: False,
+        )
+        self.assertGreaterEqual(len(swipes), 1)
+        self.assertEqual(
+            swipes[0],
+            (
+                FOOTPRINTS_SCROLL_START[0],
+                FOOTPRINTS_SCROLL_START[1],
+                FOOTPRINTS_SCROLL_END[0],
+                FOOTPRINTS_SCROLL_END[1],
+                FOOTPRINTS_SCROLL_DURATION_MS,
+                FOOTPRINTS_SCROLL_POST_DELAY,
+            ),
+        )
 
 
 if __name__ == "__main__":

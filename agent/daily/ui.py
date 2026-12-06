@@ -181,7 +181,7 @@ class GameUI:
         if hit is not None:
             return True
         # Phone desktop may have a second page; try one horizontal swipe.
-        self.runtime.swipe(960, 360, 320, 360, duration_ms=350, post_delay=0.6)
+        self.runtime.swipe(960, 360, 320, 360, duration_ms=350, end_hold_ms=0, post_delay=0.6)
         return self.runtime.click_text(labels, post_delay=post_delay) is not None
 
     def close_page(self, steps: int = 1) -> None:

@@ -25,7 +25,7 @@ import numpy as np
 from client_config import node_action_params
 from daily.runtime import RESOURCE, Runtime
 from game_view import GameFrameSizeError, require_game_frame
-from navigation.controller import ForegroundInput
+from navigation.controller import ForegroundInput, scroll_controller, swipe_controller
 from navigation.models import GameWindowClosed
 from scheduling import PeriodicSchedule
 from task_control import TaskStopped, active_session
@@ -896,14 +896,50 @@ class Exploration(Runtime):
         y1: int,
         x2: int,
         y2: int,
-        duration_ms: int = 350,
-        post_delay: float = 0.55,
+        duration_ms: int = 160,
+        post_delay: float = 0.25,
+        *,
+        end_hold_ms: int = 300,
     ) -> bool:
         if self.stopped or not adapter.foreground():
             return False
-        sx1, sy1 = max(0, min(1279, int(x1))), max(0, min(719, int(y1)))
-        sx2, sy2 = max(0, min(1279, int(x2))), max(0, min(719, int(y2)))
-        ok = bool(self.controller.post_swipe(sx1, sy1, sx2, sy2, max(100, int(duration_ms))).wait().succeeded)
+        ok = swipe_controller(
+            self.controller,
+            (x1, y1),
+            (x2, y2),
+            duration_ms=max(80, int(duration_ms)),
+            end_hold_ms=max(0, int(end_hold_ms)),
+            stopped=lambda: self.stopped,
+            ready=adapter.foreground,
+            sleep_fn=self._assist_pause,
+            release_fallback=lambda: adapter.force_release_mouse(0),
+        )
+        if ok and post_delay > 0:
+            self._assist_pause(post_delay)
+        return ok
+
+    def _assist_scroll(
+        self,
+        adapter: ForegroundInput,
+        x: int,
+        y: int,
+        dy: int = -120,
+        steps: int = 4,
+        post_delay: float = 0.25,
+    ) -> bool:
+        if self.stopped or not adapter.foreground():
+            return False
+        ok = scroll_controller(
+            self.controller,
+            x,
+            y,
+            0,
+            int(dy),
+            steps=max(1, int(steps)),
+            stopped=lambda: self.stopped,
+            ready=adapter.foreground,
+            sleep_fn=self._assist_pause,
+        )
         if ok and post_delay > 0:
             self._assist_pause(post_delay)
         return ok
@@ -1792,6 +1828,9 @@ class Exploration(Runtime):
                                     resident_mode=True,
                                     capture_fn=self._capture_assist,
                                     click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
+                                    scroll_fn=lambda x, y, dy, st, d: self._assist_scroll(
+                                        adapter, x, y, dy, st, d
+                                    ),
                                     swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
                                         adapter, x1, y1, x2, y2, dur, d
                                     ),

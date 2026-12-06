@@ -21,6 +21,16 @@ import numpy as np
 from maa.custom_action import CustomAction
 
 from account_state import load_account_state, save_account_state
+from claim_assist import (
+    FOOTPRINTS_SCROLL_DURATION_MS,
+    FOOTPRINTS_SCROLL_END,
+    FOOTPRINTS_SCROLL_END_HOLD_MS,
+    FOOTPRINTS_SCROLL_POST_DELAY,
+    FOOTPRINTS_SCROLL_PT,
+    FOOTPRINTS_SCROLL_START,
+    FOOTPRINTS_SCROLL_WHEEL_DELTA,
+    FOOTPRINTS_SCROLL_WHEEL_STEPS,
+)
 from client_config import parse_custom_param
 from daily.runtime import RESOURCE, Runtime
 from registration import agent_action
@@ -751,12 +761,28 @@ class ClaimFootprintsAction(CustomAction):
             if not badges and not (has_up or has_down):
                 break
 
-            # 3. Gentle downward scroll to bring partially-clipped claimable cards into view.
+            # 3. Prefer instant zero-inertia mouse wheel scroll over the cards viewport;
+            #    fall back to fast ease-out drag + end-hold only if wheel scroll is unavailable.
             # If scrolling overshoots a card, step 2 catches the upper-right orange prompt next turn.
-            can_scroll = scroll_steps < 3 and _frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
+            can_scroll = scroll_steps < 5 and _frame_changed(last_scroll_frame, frame, FOOTPRINTS_CARDS_ROI)
             if can_scroll:
                 last_scroll_frame = frame
-                runtime.swipe(640, 520, 640, 280, duration_ms=350, post_delay=0.55)
+                if not runtime.scroll(
+                    FOOTPRINTS_SCROLL_PT[0],
+                    FOOTPRINTS_SCROLL_PT[1],
+                    dy=FOOTPRINTS_SCROLL_WHEEL_DELTA,
+                    steps=FOOTPRINTS_SCROLL_WHEEL_STEPS,
+                    post_delay=FOOTPRINTS_SCROLL_POST_DELAY,
+                ):
+                    runtime.swipe(
+                        FOOTPRINTS_SCROLL_START[0],
+                        FOOTPRINTS_SCROLL_START[1],
+                        FOOTPRINTS_SCROLL_END[0],
+                        FOOTPRINTS_SCROLL_END[1],
+                        duration_ms=FOOTPRINTS_SCROLL_DURATION_MS,
+                        end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS,
+                        post_delay=FOOTPRINTS_SCROLL_POST_DELAY,
+                    )
                 scroll_steps += 1
                 just_scrolled = True
                 last_jump_frame = None
@@ -1426,7 +1452,15 @@ class ClaimEncyclopediaAction(CustomAction):
                     continue
                 if scroll_steps < 4 and _frame_changed(last_scroll_frame, frame, (60, 85, 1130, 520)):
                     last_scroll_frame = frame
-                    runtime.swipe(640, 500, 640, 220, duration_ms=350, post_delay=0.6)
+                    runtime.swipe(
+                        640,
+                        500,
+                        640,
+                        220,
+                        duration_ms=160,
+                        end_hold_ms=FOOTPRINTS_SCROLL_END_HOLD_MS,
+                        post_delay=0.3,
+                    )
                     scroll_steps += 1
                     tried_group_badges.clear()
                     continue
