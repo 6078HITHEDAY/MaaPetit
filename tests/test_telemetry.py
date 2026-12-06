@@ -294,6 +294,225 @@ class TestStructuredTelemetry(unittest.TestCase):
                     self.assertFalse(tm.emit_env_profile_once(quota_path=qpath))
         self.assertEqual(posted, ["0.1.12", "0.1.13"])
 
+    def test_coastal_sample_priority_quota_reserves_high_value_slots(self) -> None:
+        import numpy as np
+        import coastal_samples as cs
+
+        uploaded: list[tuple[str, dict | None]] = []
+
+        def _fake_upload(url, frame, event, lighting, version, client_id, meta, env_cache):
+            uploaded.append((event, meta))
+
+        class _SyncThread:
+            def __init__(self, target, args=(), **_kw):
+                self._target = target
+                self._args = args
+
+            def start(self):
+                self._target(*self._args)
+
+        # Bright daytime frame (mean_v ~ 160 -> day_bright).
+        day_frame = np.full((720, 1280, 3), (170, 160, 150), dtype=np.uint8)
+        env = {
+            "PI_MAAPETIT_COASTAL_SAMPLES": "1",
+            "PI_MAAPETIT_DEV_MODE": "0",
+            "PI_MAAPETIT_COASTAL_UPLOAD_URL": "https://diagnostics.maanikki.cn/maapetit-diagnostics/coastal-samples/upload",
+            "PI_MAAPETIT_APP_VERSION": "0.1.17",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            qpath = Path(td) / "coastal_sample_quota.json"
+            # Use a fixed midday hour (14:00) so routine daytime events are non-priority.
+            real_is_priority = cs._is_priority_sample
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch.object(cs, "_upload_masked_frame", side_effect=_fake_upload),
+                patch.object(cs.threading, "Thread", _SyncThread),
+                patch.object(cs, "collect_environment_metadata", return_value={"hdr": False}),
+                patch.object(
+                    cs,
+                    "_is_priority_sample",
+                    side_effect=lambda ev, lt, **kw: real_is_priority(ev, lt, hour=14, **kw),
+                ),
+            ):
+                # Fill all routine slots (DAILY_ROUTINE_LIMIT = 4) across runs.
+                for i in range(cs.DAILY_ROUTINE_LIMIT):
+                    c = cs.CoastalSampleCollector(mode="coastal", quota_path=qpath)
+                    self.assertTrue(
+                        c.submit(
+                            day_frame,
+                            "startup_ocean",
+                            meta={"frame_kind": "startup", "ai_conf": 0.90},
+                        ),
+                        f"routine slot {i} should succeed",
+                    )
+
+                # Next routine daytime event must be blocked to preserve high-value slots.
+                c_routine = cs.CoastalSampleCollector(mode="coastal", quota_path=qpath)
+                self.assertFalse(c_routine.submit(day_frame, "startup_ocean", meta={"frame_kind": "startup"}))
+
+                # High-value events must still succeed using the reserved slots (5..DAILY_SAMPLE_LIMIT).
+                c_prio = cs.CoastalSampleCollector(mode="coastal", quota_path=qpath)
+                self.assertTrue(
+                    c_prio.submit(
+                        day_frame,
+                        "reticle_hit",
+                        meta={"frame_kind": "pre_aim", "ai_conf": 0.36, "bite_outcome": "caught"},
+                    )
+                )
+                self.assertTrue(
+                    c_prio.submit(
+                        day_frame,
+                        "reticle_hit",
+                        meta={"frame_kind": "reticle_solid", "reticle": {"state": "hit", "xy": [640, 320]}},
+                    )
+                )
+                self.assertTrue(
+                    c_prio.submit(
+                        day_frame,
+                        "turnaround",
+                        meta={"sub_event": "pier_bypass_ok", "frame_kind": "patrol"},
+                    )
+                )
+                self.assertTrue(
+                    c_prio.submit(
+                        day_frame,
+                        "lighting_shift",
+                        meta={"sub_event": "no_fish_patrol", "frame_kind": "patrol"},
+                    )
+                )
+                # Spot mode (freshwater) is also prioritized automatically.
+                c_spot = cs.CoastalSampleCollector(mode="spot", quota_path=qpath)
+                self.assertTrue(
+                    c_spot.submit(day_frame, "startup_ocean", meta={"sub_event": "spot_startup"})
+                )
+
+        self.assertEqual(len(uploaded), cs.DAILY_ROUTINE_LIMIT + 5)
+        self.assertTrue(all(ev in cs._VALID_EVENTS for ev, _ in uploaded))
+        self.assertEqual(uploaded[-1][1]["mode"], "spot")
+        self.assertTrue(uploaded[-1][1]["priority"])
+
+    def test_submit_aim_samples_captures_all_reticle_states_and_metadata(self) -> None:
+        import numpy as np
+        import coastal_samples as cs
+        import coastal_vision as cv_mod
+
+        calls: list[tuple[str, dict | None, bool | None]] = []
+
+        class _RecSampler:
+            def submit(self, frame, event, *, meta=None, priority=None):
+                self.last_frame = frame
+                calls.append((event, meta, priority))
+                return True
+
+        sampler = _RecSampler()
+        f_pre = np.zeros((720, 1280, 3), dtype=np.uint8)
+        f_hit = np.full((720, 1280, 3), 10, dtype=np.uint8)
+        f_miss = np.full((720, 1280, 3), 20, dtype=np.uint8)
+        f_red = np.full((720, 1280, 3), 30, dtype=np.uint8)
+        fish = cv_mod.FishShadow(
+            cx=510.0,
+            cy=280.0,
+            area_px=900,
+            peak_contrast=41.2,
+            box=(480, 260, 60, 40),
+            dist_to_player=190.0,
+            is_gold=False,
+            source="ai_fish",
+        )
+
+        # 1) Solid hit_cast emits both pre_aim and reticle_solid with ai_conf + bite_outcome.
+        hit_res = cv_mod.AimResult(
+            "hit_cast",
+            f_hit,
+            drop_xy=(512, 282),
+            target_source="ai_fish",
+            aim_frame=f_hit,
+            ring_diag=(0.82, 4, 210),
+        )
+        cs.submit_aim_samples(
+            sampler,
+            hit_res,
+            pre_aim_frame=f_pre,
+            target=fish,
+            bite_outcome="caught",
+            extra_meta={"ocean_side": "left"},
+        )
+        self.assertEqual([c[0] for c in calls], ["reticle_hit", "reticle_hit"])
+        self.assertEqual(calls[0][1]["frame_kind"], "pre_aim")
+        self.assertAlmostEqual(calls[0][1]["ai_conf"], 0.412, places=3)
+        self.assertEqual(calls[0][1]["bite_outcome"], "caught")
+        self.assertEqual(calls[1][1]["frame_kind"], "reticle_solid")
+        self.assertEqual(calls[1][1]["reticle"]["state"], "hit")
+        self.assertEqual(calls[1][1]["reticle"]["xy"], [512, 282])
+        self.assertTrue(calls[1][2])
+
+        # 2) Cancelled on_target_miss with dry-land red cancel emits pre_aim + reticle_miss + reticle_red.
+        calls.clear()
+        miss_res = cv_mod.AimResult(
+            "cancelled",
+            f_red,
+            drop_xy=(510, 280),
+            cancel_reason="on_target_miss",
+            target_source="ai_fish",
+            aim_frame=f_miss,
+            miss_frame=f_miss,
+            miss_xy=(510, 280),
+            red_frame=f_red,
+            red_xy=(760, 440),
+        )
+        cs.submit_aim_samples(sampler, miss_res, pre_aim_frame=f_pre, target=fish)
+        self.assertEqual([c[0] for c in calls], ["reticle_miss", "reticle_miss", "reticle_timeout"])
+        self.assertEqual([c[1]["frame_kind"] for c in calls], ["pre_aim", "reticle_miss", "reticle_red"])
+        self.assertEqual(calls[1][1]["reticle"], {"state": "miss", "xy": [510, 280]})
+        self.assertEqual(calls[2][1]["reticle"], {"state": "red", "xy": [760, 440]})
+
+        # 3) Dawn 05:00-08:59 auto-prioritizes routine startup_ocean even in daytime lighting.
+        self.assertTrue(cs._is_priority_sample("startup_ocean", "day_bright", hour=6))
+        self.assertFalse(cs._is_priority_sample("startup_ocean", "day_bright", hour=14))
+        self.assertTrue(cs._is_priority_sample("startup_ocean", "sunset_warm", hour=14))
+
+    def test_upload_metadata_never_clobbers_scene_info(self) -> None:
+        import cv2
+        import numpy as np
+        import coastal_samples as cs
+
+        captured_jpeg: list[bytes] = []
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, _n=0):
+                return b"ok"
+
+        def _fake_urlopen(req, timeout=0):
+            captured_jpeg.append(req.data)
+            return _FakeResp()
+
+        frame = np.full((720, 1280, 3), (120, 130, 140), dtype=np.uint8)
+        with patch.object(cs.urllib.request, "urlopen", side_effect=_fake_urlopen):
+            cs._upload_masked_frame(
+                "https://diagnostics.maanikki.cn/maapetit-diagnostics/coastal-samples/upload",
+                frame,
+                "reticle_hit",
+                "day_bright",
+                "0.1.17",
+                "abcdef123456",
+                meta={"mode": "bazaar", "scene": "should_not_overwrite", "ai_conf": 0.41, "bite_outcome": "caught"},
+                env_cache={"hdr": False},
+            )
+        self.assertEqual(len(captured_jpeg), 1)
+        parsed = cs.read_sample_metadata(captured_jpeg[0])
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["mode"], "bazaar")
+        self.assertIsInstance(parsed["scene"], dict)
+        self.assertEqual(parsed["ai_conf"], 0.41)
+        self.assertEqual(parsed["bite_outcome"], "caught")
+
 
 if __name__ == "__main__":
     unittest.main()

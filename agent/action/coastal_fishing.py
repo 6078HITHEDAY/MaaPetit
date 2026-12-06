@@ -33,7 +33,7 @@ from maa.custom_action import CustomAction
 
 from client_config import parse_custom_param
 from coastal_ai import analyze_pier_obstacle
-from coastal_samples import CoastalSampleCollector
+from coastal_samples import CoastalSampleCollector, submit_aim_samples
 from coastal_vision import (
     COAST_RED_LINE_ROI,
     CoastalAdaptiveTracker,
@@ -969,10 +969,10 @@ class CoastalFishingAction(CustomAction):
                         matched_startup_frame = scan_frame
                         break
             if ocean_side is None:
-                sampler.submit(init_frame, "ocean_not_found")
+                sampler.submit(init_frame, "ocean_not_found", meta={"frame_kind": "startup"}, priority=True)
                 runtime.log("未在视野中识别到海岸深水区：海岸巡逻仅适用于海边沙滩；淡水河塘请改用「定点自动钓鱼」，星空街市请使用「星空街市绕桥自动钓鱼」。")
                 return False
-            sampler.submit(matched_startup_frame, "startup_ocean")
+            sampler.submit(matched_startup_frame, "startup_ocean", meta={"frame_kind": "startup", "ocean_side": ocean_side})
             side_cn = "左侧" if ocean_side == "left" else "右侧"
             runtime.log(f"已锁定最俯视视角，检测到海面位于画面{side_cn}，开始沿海岸线巡逻。", detail=True)
             last_loop_at = task_time.monotonic()
@@ -1168,7 +1168,17 @@ class CoastalFishingAction(CustomAction):
                             rejected_verify_count = 0
                             pre_aim_frame = runtime.capture()
                             if best_fish.is_gold:
-                                sampler.submit(pre_aim_frame, "gold_fish")
+                                gold_meta = {
+                                    "frame_kind": "pre_aim",
+                                    "target_xy": [round(float(best_fish.cx), 1), round(float(best_fish.cy), 1)],
+                                    "box": [int(v) for v in best_fish.box],
+                                    "source": str(best_fish.source),
+                                    "is_gold": True,
+                                    "ocean_side": ocean_side,
+                                }
+                                if best_fish.source in ("ai_fish", "ai_gold"):
+                                    gold_meta["ai_conf"] = round(float(best_fish.peak_contrast) / 100.0, 3)
+                                sampler.submit(pre_aim_frame, "gold_fish", meta=gold_meta, priority=True)
 
                             gold_tag = "金边高品质" if best_fish.is_gold else ""
                             runtime.log(
@@ -1195,6 +1205,11 @@ class CoastalFishingAction(CustomAction):
 
                             if aim_res.status == "stopped" or runtime.stopped:
                                 return False
+                            aim_extra_meta = {
+                                "target_quality": target_quality,
+                                "ocean_side": ocean_side,
+                                "ocean_mode": adaptive_tracker.last_ocean_mode,
+                            }
                             if aim_res.status != "stamina":
                                 adapt_note = adaptive_tracker.record_aim_outcome(
                                     aim_res,
@@ -1203,41 +1218,14 @@ class CoastalFishingAction(CustomAction):
                                 )
                                 if adapt_note:
                                     runtime.log(adapt_note, detail=True)
-                                gt_meta = {
-                                    "target_xy": [round(float(best_fish.cx), 1), round(float(best_fish.cy), 1)],
-                                    "box": [int(v) for v in best_fish.box],
-                                    "area_px": int(best_fish.area_px),
-                                    "source": str(aim_res.target_source or best_fish.source),
-                                    "is_gold": bool(best_fish.is_gold),
-                                    "target_quality": target_quality,
-                                    "drop_xy": [int(aim_res.drop_xy[0]), int(aim_res.drop_xy[1])]
-                                    if aim_res.drop_xy is not None
-                                    else None,
-                                    "ocean_side": ocean_side,
-                                    "ocean_mode": adaptive_tracker.last_ocean_mode,
-                                    "ring": (
-                                        {
-                                            "cov": round(float(aim_res.ring_diag[0]), 3),
-                                            "tr": int(aim_res.ring_diag[1]),
-                                            "ib": int(aim_res.ring_diag[2]),
-                                        }
-                                        if aim_res.ring_diag is not None
-                                        else None
-                                    ),
-                                }
-                                if aim_res.status == "hit_cast":
-                                    sampler.submit(pre_aim_frame, "reticle_hit", meta=gt_meta)
-                                elif aim_res.status == "cancelled":
-                                    gt_meta["cancel_reason"] = aim_res.cancel_reason or "timeout"
-                                    if aim_res.cancel_reason == "on_target_miss":
-                                        sampler.submit(pre_aim_frame, "reticle_miss", meta=gt_meta)
-                                    elif aim_res.cancel_reason in ("timeout", "no_reticle"):
-                                        ret_frame = (
-                                            aim_res.aim_frame
-                                            if aim_res.aim_frame is not None
-                                            else aim_res.frame
-                                        )
-                                        sampler.submit(ret_frame, "reticle_timeout", meta=gt_meta)
+                                if aim_res.status != "hit_cast":
+                                    submit_aim_samples(
+                                        sampler,
+                                        aim_res,
+                                        pre_aim_frame=pre_aim_frame,
+                                        target=best_fish,
+                                        extra_meta=aim_extra_meta,
+                                    )
                             if aim_res.status == "stamina":
                                 if verify_yaw:
                                     relative_camera(runtime.controller, -verify_yaw, 0)
@@ -1292,6 +1280,14 @@ class CoastalFishingAction(CustomAction):
                             eats += eat_inc
                             if outcome == "stopped" or runtime.stopped:
                                 return False
+                            submit_aim_samples(
+                                sampler,
+                                aim_res,
+                                pre_aim_frame=pre_aim_frame,
+                                target=best_fish,
+                                bite_outcome=outcome,
+                                extra_meta=aim_extra_meta,
+                            )
                             if outcome == "stop":
                                 break
                             if outcome == "caught":
@@ -1356,13 +1352,27 @@ class CoastalFishingAction(CustomAction):
                         f"（当前深海占比 {coast.ocean_ratio * 100:.0f}%，目标策略：{quality_label}{reject_note}{adapt_suffix}）；"
                         "如附近明显有鱼却走过，请确认已关闭 HDR/画面滤镜、将视角滚轮拉远，并确保位于海边沙滩。"
                     )
+                    sampler.submit(
+                        frame,
+                        "lighting_shift",
+                        meta={
+                            "sub_event": "no_fish_patrol",
+                            "frame_kind": "patrol",
+                            "no_fish_s": int(now - last_fish_seen_at),
+                            "ocean_ratio": round(float(coast.ocean_ratio), 3),
+                            "rejected_verify": int(rejected_verify_count),
+                            "target_quality": target_quality,
+                            "ocean_side": ocean_side,
+                        },
+                        priority=True,
+                    )
 
                 def _do_turnaround(*, sample_frame=None) -> None:
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
                     nonlocal turn_in_place_ticks, place_warned, prev_motion_frame, stall_grace_until
                     nonlocal last_turnaround_walk, quick_stall_streak
                     if sample_frame is not None:
-                        sampler.submit(sample_frame, "turnaround")
+                        sampler.submit(sample_frame, "turnaround", meta={"frame_kind": "patrol", "ocean_side": ocean_side})
                     walking = False
                     if (walk_time - last_turnaround_walk) <= 9.0:
                         quick_stall_streak = min(3, quick_stall_streak + 1)
@@ -1409,6 +1419,18 @@ class CoastalFishingAction(CustomAction):
                         )
                         if runtime.stopped:
                             return False
+                        sampler.submit(
+                            frame,
+                            "turnaround",
+                            meta={
+                                "sub_event": "pier_bypass_ok" if bypassed else "pier_bypass_blocked",
+                                "frame_kind": "patrol",
+                                "ocean_side": ocean_side,
+                                "pier_ahead_px": int(pier_state.ahead_px),
+                                "pier_near_px": int(pier_state.near_feet_px),
+                            },
+                            priority=True,
+                        )
                         pier_bypass_cooldown_until = task_time.monotonic() + 10.0
                         if bypassed:
                             pier_bypasses += 1
@@ -1558,6 +1580,7 @@ class CoastalFishingAction(CustomAction):
                 gold_catches=gold_catches,
                 eats=eats,
                 turnarounds=turnarounds,
+                pier_bypasses=pier_bypasses,
                 target_quality=target_quality,
                 walk_s=round(walk_time, 1),
                 aim_cancels=aim_cancels,

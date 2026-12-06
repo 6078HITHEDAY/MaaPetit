@@ -48,7 +48,7 @@ from bazaar_fishing_vision import (
     wrap_angle_deg,
 )
 from client_config import parse_custom_param
-from coastal_samples import CoastalSampleCollector
+from coastal_samples import CoastalSampleCollector, submit_aim_samples
 from coastal_vision import CoastalVision, FishShadow, aim_and_cast_reticle
 from daily.exploration import DialogueDetector
 from daily.runtime import Runtime
@@ -999,10 +999,12 @@ class BazaarBridgeFishingAction(CustomAction):
 
             now_t = task_time.monotonic()
             skip_zones = [(sx, sy, exp) for sx, sy, exp in skip_zones if exp > now_t]
-            fishes1 = detect_bazaar_canal_fish(frame, active_side=side)
+            target_frame = frame
+            fishes1 = detect_bazaar_canal_fish(target_frame, active_side=side)
             if not fishes1:
                 runtime.sleep(0.20)
-                fishes1 = detect_bazaar_canal_fish(runtime.capture(), active_side=side)
+                target_frame = runtime.capture()
+                fishes1 = detect_bazaar_canal_fish(target_frame, active_side=side)
 
             def _depth_reachable(fish: FishShadow) -> bool:
                 return bazaar_cast_ellipse_ratio(640.0, fish.cy) <= 1.12
@@ -1052,12 +1054,24 @@ class BazaarBridgeFishingAction(CustomAction):
                 if not refreshed:
                     continue
                 target = refreshed[0]
+                target_frame = slide_frame
             elif bazaar_cast_ellipse_ratio(target.cx, target.cy) > 1.14:
                 skip_zones.append((target.cx, target.cy, task_time.monotonic() + 10.0))
                 continue
 
             if target.is_gold:
-                sampler.submit(frame, "bazaar_gold_fish")
+                gold_meta = {
+                    "frame_kind": "pre_aim",
+                    "target_xy": [round(float(target.cx), 1), round(float(target.cy), 1)],
+                    "box": [int(v) for v in target.box],
+                    "source": str(target.source),
+                    "is_gold": True,
+                    "spot": spot_label,
+                    "side": side,
+                }
+                if target.source in ("ai_fish", "ai_gold"):
+                    gold_meta["ai_conf"] = round(float(target.peak_contrast) / 100.0, 3)
+                sampler.submit(target_frame, "bazaar_gold_fish", meta=gold_meta, priority=True)
             gold_tag = "金边高品质" if target.is_gold else ""
             runtime.log(
                 f"{spot_label}锁定{gold_tag}运河鱼影（{int(target.cx)},{int(target.cy)}，面积 {target.area_px}），精准抛竿瞄准中……",
@@ -1094,6 +1108,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 if ate_ok:
                     eats_added += 1
                 continue
+            bazaar_extra_meta = {"spot": spot_label, "side": side}
             if aim_res.status == "cancelled":
                 if aim_res.cancel_reason == "other_player_cast":
                     runtime.log(
@@ -1103,7 +1118,18 @@ class BazaarBridgeFishingAction(CustomAction):
                 if stats is not None:
                     stats["aim_cancels"] += 1
                     stats[f"cancel:{aim_res.cancel_reason or 'timeout'}"] += 1
-                sampler.submit(aim_res.frame, "bazaar_cast_escape")
+                submit_aim_samples(
+                    sampler,
+                    aim_res,
+                    pre_aim_frame=target_frame,
+                    target=target,
+                    extra_meta=bazaar_extra_meta,
+                )
+                sampler.submit(
+                    aim_res.frame,
+                    "bazaar_cast_escape",
+                    meta={**bazaar_extra_meta, "cancel_reason": aim_res.cancel_reason or "timeout"},
+                )
                 skip_zones.append((target.cx, target.cy, task_time.monotonic() + 7.5))
                 consecutive_misses += 1
                 runtime.sleep(0.35)
@@ -1134,6 +1160,14 @@ class BazaarBridgeFishingAction(CustomAction):
             eats_added += eat_inc
             if outcome == "stopped" or runtime.stopped:
                 return ("stopped", catches_added, casts_added, eats_added)
+            submit_aim_samples(
+                sampler,
+                aim_res,
+                pre_aim_frame=target_frame,
+                target=target,
+                bite_outcome=outcome,
+                extra_meta=bazaar_extra_meta,
+            )
             if outcome == "stop":
                 return ("stop", catches_added, casts_added, eats_added)
             if outcome == "caught":
@@ -1148,7 +1182,11 @@ class BazaarBridgeFishingAction(CustomAction):
                     else:
                         stats["misses"] += 1
                 if outcome in ("escaped", "miss"):
-                    sampler.submit(runtime.capture(), "bazaar_cast_escape")
+                    sampler.submit(
+                        runtime.capture(),
+                        "bazaar_cast_escape",
+                        meta={**bazaar_extra_meta, "bite_outcome": outcome},
+                    )
                 consecutive_misses += 1
                 if consecutive_misses >= 3:
                     return ("done", catches_added, casts_added, eats_added)
@@ -1338,7 +1376,7 @@ class BazaarBridgeFishingAction(CustomAction):
         localizer = BazaarBridgeLocalizer()
         detector = DialogueDetector()
         food_vision = FoodVision()
-        sampler = CoastalSampleCollector()
+        sampler = CoastalSampleCollector(mode="bazaar")
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)
@@ -1389,10 +1427,10 @@ class BazaarBridgeFishingAction(CustomAction):
             if runtime.stopped:
                 return False
             if pose is None:
-                sampler.submit(runtime.capture(), "bazaar_pose_lost")
+                sampler.submit(runtime.capture(), "bazaar_pose_lost", meta={"frame_kind": "startup"}, priority=True)
                 runtime.log("未能通过拱桥视觉定位当前位置，请站在星空街市蓝金色拱桥附近后重试。")
                 return False
-            sampler.submit(runtime.capture(), "bazaar_startup")
+            sampler.submit(runtime.capture(), "bazaar_startup", meta={"frame_kind": "startup"})
 
             # Pick initial bank and starting corner directly from true metric world coordinates.
             bank_idx = 0 if pose.y < 0.0 else 1

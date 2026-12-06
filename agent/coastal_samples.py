@@ -26,13 +26,15 @@ import numpy as np
 from diagnostics import diagnostic_image
 
 ROOT = Path(__file__).resolve().parents[1]
-DAILY_SAMPLE_LIMIT = 8
+DAILY_SAMPLE_LIMIT = 10
+DAILY_ROUTINE_LIMIT = 4
 JPEG_QUALITY = 82
 UPLOAD_TIMEOUT_SEC = 8.0
 LIGHTING_SHIFT_INTERVAL_SEC = 900.0
 LIGHTING_CHECK_INTERVAL_SEC = 60.0
 _JPEG_META_PREFIX = b"MPGT1:"
 _MAX_META_BYTES = 2048
+_LOW_CONF_PRIORITY_MAX = 0.45
 
 _QUOTA_LOCK = threading.Lock()
 _QUOTA_FILE = ROOT / "config" / "coastal_sample_quota.json"
@@ -53,6 +55,21 @@ _VALID_EVENTS = frozenset(
         "reticle_timeout",
     }
 )
+
+_PRIORITY_EVENTS = frozenset(
+    {
+        "reticle_miss",
+        "ocean_not_found",
+        "bazaar_pose_lost",
+        "gold_fish",
+        "bazaar_gold_fish",
+        "bazaar_cast_escape",
+    }
+)
+_RARE_LIGHTING_BUCKETS = frozenset({"sunset_warm", "night_dark", "night_bright"})
+_PRIORITY_FRAME_KINDS = frozenset({"reticle_solid", "reticle_red", "reticle_miss"})
+_PRIORITY_SUB_EVENTS = frozenset({"pier_bypass_ok", "pier_bypass_blocked", "no_fish_patrol", "spot_startup"})
+_PROTECTED_META_KEYS = frozenset({"event", "lighting", "env", "scene", "gfx"})
 
 
 def embed_sample_metadata(jpeg_bytes: bytes, meta: dict | None) -> bytes:
@@ -367,11 +384,17 @@ def _load_quota_state(path: Path, *, version: str | None = None) -> dict:
     return {"date": today, "version": cur_ver, "count": 0, "client_id": secrets.token_hex(6)}
 
 
-def _reserve_daily_slot(path: Path = _QUOTA_FILE, *, version: str | None = None) -> str | None:
+def _reserve_daily_slot(
+    path: Path = _QUOTA_FILE,
+    *,
+    version: str | None = None,
+    limit: int | None = None,
+) -> str | None:
     """Atomically reserve one of today's daily upload slots; return anonymous client_id or None."""
+    cap = DAILY_SAMPLE_LIMIT if limit is None else max(0, int(limit))
     with _QUOTA_LOCK:
         state = _load_quota_state(path, version=version)
-        if state["count"] >= DAILY_SAMPLE_LIMIT:
+        if state["count"] >= cap:
             return None
         state["count"] += 1
         try:
@@ -380,6 +403,76 @@ def _reserve_daily_slot(path: Path = _QUOTA_FILE, *, version: str | None = None)
         except Exception:
             return None
         return str(state["client_id"])
+
+
+def _is_priority_sample(
+    event: str,
+    lighting: str,
+    *,
+    meta: dict | None = None,
+    hour: int | None = None,
+    explicit_priority: bool | None = None,
+) -> bool:
+    """Return True when a sample is high-value and allowed to use reserved daily quota slots."""
+    if explicit_priority is not None:
+        return bool(explicit_priority)
+    if event in _PRIORITY_EVENTS:
+        return True
+    cur_hour = datetime.datetime.now().hour if hour is None else int(hour)
+    if 5 <= cur_hour <= 8 or lighting in _RARE_LIGHTING_BUCKETS:
+        return True
+    if meta:
+        if meta.get("frame_kind") in _PRIORITY_FRAME_KINDS:
+            return True
+        if meta.get("sub_event") in _PRIORITY_SUB_EVENTS:
+            return True
+        if meta.get("mode") == "spot":
+            return True
+        ai_conf = meta.get("ai_conf")
+        if isinstance(ai_conf, (int, float)) and float(ai_conf) <= _LOW_CONF_PRIORITY_MAX:
+            return True
+        if meta.get("bite_outcome") in ("miss", "escaped", "timeout", "bite_timeout", "reel_timeout"):
+            return True
+    return False
+
+
+def _throttle_policy(event: str, meta: dict | None) -> tuple[str, int, float]:
+    """Return `(throttle_key, max_per_run, cooldown_sec)` for per-run rate limiting."""
+    sub = str(meta.get("sub_event") or "").strip() if meta else ""
+    fk = str(meta.get("frame_kind") or "").strip() if meta else ""
+    if fk in ("reticle_solid", "reticle_red", "reticle_miss"):
+        max_run = 2 if fk in ("reticle_solid", "reticle_red") else 1
+        return (f"{event}:{fk}", max_run, 45.0)
+    if sub in ("pier_bypass_ok", "pier_bypass_blocked", "no_fish_patrol"):
+        return (f"{event}:{sub}", 1, 60.0)
+    max_run = (
+        2
+        if event
+        in (
+            "gold_fish",
+            "bazaar_gold_fish",
+            "bazaar_pose_lost",
+            "bazaar_cast_escape",
+            "reticle_hit",
+            "reticle_miss",
+        )
+        else (3 if event == "lighting_shift" else 1)
+    )
+    cooldown = (
+        45.0
+        if event
+        in (
+            "gold_fish",
+            "bazaar_gold_fish",
+            "bazaar_pose_lost",
+            "bazaar_cast_escape",
+            "reticle_hit",
+            "reticle_miss",
+            "reticle_timeout",
+        )
+        else 0.0
+    )
+    return (event, max_run, cooldown)
 
 
 def _upload_masked_frame(
@@ -425,7 +518,9 @@ def _upload_masked_frame(
         if "gfx" in base_env:
             enriched["gfx"] = base_env["gfx"]
         if meta:
-            enriched.update(meta)
+            for k, v in meta.items():
+                if k not in _PROTECTED_META_KEYS:
+                    enriched[k] = v
         payload = embed_sample_metadata(payload, enriched)
         if not payload or len(payload) > 512 * 1024:
             return
@@ -450,14 +545,16 @@ def _upload_masked_frame(
 
 
 class CoastalSampleCollector:
-    """Per-run throttled collector for UID-masked coastal patrol scene samples."""
+    """Per-run throttled collector for UID-masked fishing scene & reticle samples."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, mode: str = "coastal", quota_path: Path = _QUOTA_FILE) -> None:
         enabled_env = os.environ.get("PI_MAAPETIT_COASTAL_SAMPLES", "0").strip()
         dev_env = os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip()
         url = os.environ.get("PI_MAAPETIT_COASTAL_UPLOAD_URL", "").strip()
         self.version = os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()
         self.url = url
+        self.mode = str(mode or "coastal").strip() or "coastal"
+        self.quota_path = quota_path
         self.enabled = (
             enabled_env == "1"
             and dev_env != "1"
@@ -478,50 +575,41 @@ class CoastalSampleCollector:
         event: str,
         *,
         meta: dict | None = None,
+        priority: bool | None = None,
     ) -> bool:
         """Queue a single UID-masked frame if opt-in, per-run caps, and daily quota allow."""
         if not self.enabled or frame is None or frame.size == 0 or event not in _VALID_EVENTS:
             return False
 
         now = time.monotonic()
-        max_per_run = (
-            2
-            if event
-            in (
-                "gold_fish",
-                "bazaar_gold_fish",
-                "bazaar_pose_lost",
-                "bazaar_cast_escape",
-                "reticle_hit",
-                "reticle_miss",
-            )
-            else (3 if event == "lighting_shift" else 1)
-        )
-        if self._event_counts.get(event, 0) >= max_per_run:
+        throttle_key, max_per_run, cooldown_s = _throttle_policy(event, meta)
+        if self._event_counts.get(throttle_key, 0) >= max_per_run:
             return False
-        if (
-            event
-            in (
-                "gold_fish",
-                "bazaar_gold_fish",
-                "bazaar_pose_lost",
-                "bazaar_cast_escape",
-                "reticle_hit",
-                "reticle_miss",
-                "reticle_timeout",
-            )
-            and now - self._last_event_at.get(event, 0.0) < 45.0
-        ):
+        if cooldown_s > 0.0 and now - self._last_event_at.get(throttle_key, 0.0) < cooldown_s:
             return False
 
         bucket, mean_v, warm_diff = _scene_lighting_metrics(frame)
-        client_id = _reserve_daily_slot(version=self.version)
+        meta_copy: dict = dict(meta) if meta else {}
+        meta_copy.setdefault("mode", self.mode)
+        is_priority = _is_priority_sample(
+            event,
+            bucket,
+            meta=meta_copy,
+            explicit_priority=priority,
+        )
+        meta_copy["priority"] = is_priority
+        slot_limit = DAILY_SAMPLE_LIMIT if is_priority else DAILY_ROUTINE_LIMIT
+        client_id = _reserve_daily_slot(
+            path=self.quota_path,
+            version=self.version,
+            limit=slot_limit,
+        )
         if client_id is None:
             return False
 
-        self._event_counts[event] = self._event_counts.get(event, 0) + 1
-        self._last_event_at[event] = now
-        if event in ("startup_ocean", "bazaar_startup", "lighting_shift"):
+        self._event_counts[throttle_key] = self._event_counts.get(throttle_key, 0) + 1
+        self._last_event_at[throttle_key] = now
+        if event in ("startup_ocean", "bazaar_startup", "lighting_shift") and meta_copy.get("sub_event") != "no_fish_patrol":
             self._last_climate_at = now
             self._last_bucket = bucket
             self._last_v = mean_v
@@ -530,7 +618,6 @@ class CoastalSampleCollector:
         if self._env_cache is None:
             self._env_cache = collect_environment_metadata()
         snapshot = frame.copy()
-        meta_copy = dict(meta) if meta else None
         env_copy = dict(self._env_cache)
         thread = threading.Thread(
             target=_upload_masked_frame,
@@ -561,4 +648,133 @@ class CoastalSampleCollector:
         )
         if not shifted:
             return False
-        return self.submit(frame, "lighting_shift")
+        return self.submit(frame, "lighting_shift", meta={"frame_kind": "patrol"})
+
+
+def submit_aim_samples(
+    sampler,
+    aim_res,
+    *,
+    pre_aim_frame: np.ndarray | None = None,
+    target=None,
+    bite_outcome: str | None = None,
+    extra_meta: dict | None = None,
+) -> None:
+    """Submit paired pre-aim & reticle-state samples from an `AimResult` with unified metadata."""
+    if sampler is None or aim_res is None or aim_res.status in ("stamina", "stopped"):
+        return
+
+    meta: dict = {}
+    if target is not None:
+        meta["target_xy"] = [round(float(target.cx), 1), round(float(target.cy), 1)]
+        meta["box"] = [int(v) for v in target.box]
+        meta["area_px"] = int(target.area_px)
+        src = str(aim_res.target_source or target.source)
+        meta["source"] = src
+        meta["is_gold"] = bool(target.is_gold or getattr(aim_res, "target_is_gold", False))
+        if target.source in ("ai_fish", "ai_gold"):
+            meta["ai_conf"] = round(float(target.peak_contrast) / 100.0, 3)
+        elif getattr(aim_res, "target_conf", None) is not None:
+            meta["ai_conf"] = round(float(aim_res.target_conf), 3)
+    else:
+        if getattr(aim_res, "target_box", None) is not None:
+            bx, by, bw, bh = aim_res.target_box
+            meta["box"] = [int(bx), int(by), int(bw), int(bh)]
+            meta["target_xy"] = [round(bx + bw * 0.5, 1), round(by + bh * 0.5, 1)]
+        if aim_res.target_source:
+            meta["source"] = str(aim_res.target_source)
+        meta["is_gold"] = bool(getattr(aim_res, "target_is_gold", False))
+        if getattr(aim_res, "target_conf", None) is not None:
+            meta["ai_conf"] = round(float(aim_res.target_conf), 3)
+
+    if aim_res.drop_xy is not None:
+        meta["drop_xy"] = [int(aim_res.drop_xy[0]), int(aim_res.drop_xy[1])]
+    if aim_res.ring_diag is not None:
+        meta["ring"] = {
+            "cov": round(float(aim_res.ring_diag[0]), 3),
+            "tr": int(aim_res.ring_diag[1]),
+            "ib": int(aim_res.ring_diag[2]),
+        }
+    if bite_outcome is not None:
+        meta["bite_outcome"] = str(bite_outcome)
+    if extra_meta:
+        for k, v in extra_meta.items():
+            if v is not None:
+                meta[k] = v
+
+    if aim_res.status == "hit_cast":
+        if pre_aim_frame is not None:
+            sampler.submit(pre_aim_frame, "reticle_hit", meta={**meta, "frame_kind": "pre_aim"})
+        if aim_res.aim_frame is not None and aim_res.drop_xy is not None:
+            ret_info: dict = {
+                "state": "hit",
+                "xy": [int(aim_res.drop_xy[0]), int(aim_res.drop_xy[1])],
+            }
+            if "ring" in meta:
+                ret_info.update(meta["ring"])
+            sampler.submit(
+                aim_res.aim_frame,
+                "reticle_hit",
+                meta={**meta, "frame_kind": "reticle_solid", "reticle": ret_info},
+                priority=True,
+            )
+    elif aim_res.status == "cancelled":
+        cancel_reason = str(aim_res.cancel_reason or "timeout")
+        cancel_meta = {**meta, "cancel_reason": cancel_reason}
+        if cancel_reason == "on_target_miss":
+            if pre_aim_frame is not None:
+                sampler.submit(
+                    pre_aim_frame,
+                    "reticle_miss",
+                    meta={**cancel_meta, "frame_kind": "pre_aim"},
+                    priority=True,
+                )
+            miss_frame = getattr(aim_res, "miss_frame", None)
+            miss_xy = getattr(aim_res, "miss_xy", None)
+            if miss_frame is not None and miss_xy is not None:
+                sampler.submit(
+                    miss_frame,
+                    "reticle_miss",
+                    meta={
+                        **cancel_meta,
+                        "frame_kind": "reticle_miss",
+                        "reticle": {"state": "miss", "xy": [int(miss_xy[0]), int(miss_xy[1])]},
+                    },
+                    priority=True,
+                )
+        elif cancel_reason in ("timeout", "no_reticle"):
+            ret_frame = aim_res.aim_frame if aim_res.aim_frame is not None else aim_res.frame
+            sampler.submit(
+                ret_frame,
+                "reticle_timeout",
+                meta={**cancel_meta, "frame_kind": "reticle_timeout"},
+            )
+    elif aim_res.status == "fallback_cast":
+        if aim_res.rejected_sources:
+            miss_frame = getattr(aim_res, "miss_frame", None)
+            miss_xy = getattr(aim_res, "miss_xy", None)
+            src_frame = miss_frame if miss_frame is not None else pre_aim_frame
+            fk = "reticle_miss" if miss_frame is not None else "pre_aim"
+            miss_meta = {
+                **meta,
+                "frame_kind": fk,
+                "rejected_sources": list(aim_res.rejected_sources),
+            }
+            if fk == "reticle_miss" and miss_xy is not None:
+                miss_meta["reticle"] = {"state": "miss", "xy": [int(miss_xy[0]), int(miss_xy[1])]}
+            if src_frame is not None:
+                sampler.submit(src_frame, "reticle_miss", meta=miss_meta, priority=True)
+
+    red_frame = getattr(aim_res, "red_frame", None)
+    red_xy = getattr(aim_res, "red_xy", None)
+    if red_frame is not None and red_xy is not None:
+        sampler.submit(
+            red_frame,
+            "reticle_timeout",
+            meta={
+                **meta,
+                "frame_kind": "reticle_red",
+                "reticle": {"state": "red", "xy": [int(red_xy[0]), int(red_xy[1])]},
+            },
+            priority=True,
+        )

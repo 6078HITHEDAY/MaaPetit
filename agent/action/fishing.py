@@ -30,6 +30,7 @@ from bazaar_fishing_vision import (
     segment_bazaar_canal,
 )
 from client_config import parse_custom_param
+from coastal_samples import CoastalSampleCollector, submit_aim_samples
 from coastal_vision import (
     CoastalAdaptiveTracker,
     CoastalVision,
@@ -128,6 +129,7 @@ class FishingAction(CustomAction):
         adaptive_tracker = CoastalAdaptiveTracker()
         detector = DialogueDetector()
         food_vision = FoodVision()
+        sampler = CoastalSampleCollector(mode="spot")
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)
@@ -158,10 +160,13 @@ class FishingAction(CustomAction):
         eats = 0
         hit_casts = 0
         fallback_casts = 0
+        gold_casts = 0
+        rejected_candidates = 0
         cast_cancels = 0
         bite_timeouts = 0
         reel_failures = 0
         exhausted_recoveries = 0
+        startup_sampled = False
         harvest_counts: Counter[str] = Counter()
         max_loop_guards = max_casts * 2 + 8
         loop_steps = 0
@@ -234,6 +239,42 @@ class FishingAction(CustomAction):
                                 runtime.log("连续 2 次按 Z 后饥饿值仍为 0（可能餐食已耗尽或处于冷却），自动钓鱼安全停止。")
                                 break
 
+                if not startup_sampled:
+                    startup_sampled = True
+                    sampler.submit(
+                        pre_frame,
+                        "startup_ocean",
+                        meta={
+                            "sub_event": "spot_startup",
+                            "frame_kind": "startup",
+                            "auto_aim": aim_enabled,
+                            "target_quality": target_quality,
+                        },
+                        priority=True,
+                    )
+                else:
+                    sampler.maybe_capture_lighting_shift(pre_frame)
+
+                cast_aim_res = None
+                cast_pre_frame = None
+                cast_water_type: str | None = None
+
+                def _flush_cast_samples(bite_outcome: str) -> None:
+                    nonlocal cast_aim_res
+                    if cast_aim_res is None:
+                        return
+                    submit_aim_samples(
+                        sampler,
+                        cast_aim_res,
+                        pre_aim_frame=cast_pre_frame,
+                        bite_outcome=bite_outcome,
+                        extra_meta={
+                            "water_type": cast_water_type,
+                            "target_quality": target_quality,
+                        },
+                    )
+                    cast_aim_res = None
+
                 # ── Stage 1: Cast (or resume if already cast manually) ──────────────
                 already_cast = (
                     (vision.tool_tab_ready or vision.rod_action_ready)
@@ -261,11 +302,13 @@ class FishingAction(CustomAction):
                 else:
                     if aim_enabled:
                         used_coastal_detector = False
+                        used_bazaar_detector = False
 
                         def _detect_stationary_fish(frame):
-                            nonlocal used_coastal_detector
+                            nonlocal used_coastal_detector, used_bazaar_detector
                             bazaar_water = segment_bazaar_canal(frame)
                             if is_bazaar_canal_water(frame, water_mask=bazaar_water):
+                                used_bazaar_detector = True
                                 return detect_bazaar_canal_fish(frame, water_mask=bazaar_water)
                             used_coastal_detector = True
                             return detect_fish_shadows(frame, tracker=adaptive_tracker)
@@ -308,6 +351,28 @@ class FishingAction(CustomAction):
                                 eats += 1
                                 runtime.log(f"抛竿时检测到「没有力气」提示，已按 Z 补充食物（累计 {eats} 次）。", detail=True)
                             continue
+                        cast_aim_res = aim_res
+                        cast_pre_frame = pre_frame
+                        cast_water_type = (
+                            "bazaar_canal"
+                            if (used_bazaar_detector and not used_coastal_detector)
+                            else "freshwater_or_coast"
+                        )
+                        if aim_res.rejected_sources:
+                            rejected_candidates += len(aim_res.rejected_sources)
+                        if aim_res.target_is_gold:
+                            gold_casts += 1
+                            gold_meta = {
+                                "frame_kind": "pre_aim",
+                                "water_type": cast_water_type,
+                                "source": aim_res.target_source,
+                                "is_gold": True,
+                            }
+                            if aim_res.target_box is not None:
+                                gold_meta["box"] = [int(v) for v in aim_res.target_box]
+                            if aim_res.target_conf is not None:
+                                gold_meta["ai_conf"] = round(float(aim_res.target_conf), 3)
+                            sampler.submit(pre_frame, "gold_fish", meta=gold_meta, priority=True)
                     else:
                         adapter.check()
                         _set_left_hold(adapter, True)
@@ -360,6 +425,7 @@ class FishingAction(CustomAction):
                         if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
                             runtime.log("当前位置离水面太远或无法抛竿，请靠近水边面向水面后再试。")
                             break
+                        _flush_cast_samples("cast_unconfirmed")
                         casts += 1
                         cast_cancels += 1
                         runtime.log(f"第 {idx} 竿未确认进入钓鱼状态，重试抛竿。", detail=True)
@@ -427,6 +493,7 @@ class FishingAction(CustomAction):
                             eats += 1
                             runtime.log(f"检测到零体力空挥中断，已按 Z 补充食物（累计 {eats} 次）。", detail=True)
                         continue
+                    _flush_cast_samples("cast_cancelled")
                     cast_cancels += 1
                     runtime.log(f"第 {idx} 竿状态回到主界面，准备下一竿。", detail=True)
                     runtime.sleep(0.5)
@@ -435,6 +502,7 @@ class FishingAction(CustomAction):
                 if bite_hit is None and not early_dialogue:
                     exhausted_recoveries = 0
                     bite_timeouts += 1
+                    _flush_cast_samples("bite_timeout")
                     runtime.log(f"第 {idx} 竿等待 {bite_timeout:.0f}s 未检测到咬钩图标，收竿重抛。", detail=True)
                     runtime.diagnostic("fishing_bite_timeout", f"第 {idx} 竿等待咬钩超时")
                     retract_cast_and_wait(runtime, adapter, vision)
@@ -474,6 +542,8 @@ class FishingAction(CustomAction):
 
                 if runtime.stopped or reel_outcome == "stopped":
                     return False
+
+                _flush_cast_samples(reel_outcome)
 
                 # ── Stage 4: Settle / dismiss new-catch dialogue & record harvest ──
                 if reel_outcome == "new_catch":
@@ -530,6 +600,8 @@ class FishingAction(CustomAction):
                 target_quality=target_quality,
                 hit_casts=hit_casts,
                 fallback_casts=fallback_casts,
+                gold_casts=gold_casts,
+                rejected_candidates=rejected_candidates,
                 cast_cancels=cast_cancels,
                 bite_timeouts=bite_timeouts,
                 reel_failures=reel_failures,

@@ -168,6 +168,13 @@ class AimResult:
     rejected_sources: tuple[str, ...] = ()
     aim_frame: object = None
     ring_diag: tuple[float, int, int] | None = None
+    miss_frame: object = None
+    miss_xy: tuple[int, int] | None = None
+    red_frame: object = None
+    red_xy: tuple[int, int] | None = None
+    target_box: tuple[int, int, int, int] | None = None
+    target_conf: float | None = None
+    target_is_gold: bool = False
 
 
 class CoastalAdaptiveTracker:
@@ -2581,10 +2588,17 @@ def aim_and_cast_reticle(
     adapter.release()
     adapter.check()
 
+    def _ai_conf_of(fish: FishShadow | None) -> float | None:
+        if fish is not None and fish.source in ("ai_fish", "ai_gold"):
+            return round(float(fish.peak_contrast) / 100.0, 3)
+        return None
+
     target_x = initial_target.cx if initial_target is not None else None
     target_y = initial_target.cy if initial_target is not None else None
     target_is_gold = bool(initial_target.is_gold) if initial_target is not None else False
     target_source: str | None = initial_target.source if initial_target is not None else None
+    target_box: tuple[int, int, int, int] | None = initial_target.box if initial_target is not None else None
+    target_conf: float | None = _ai_conf_of(initial_target)
     cancel_reason: str | None = None
     rejected_sources: list[str] = []
     fish_vx = 0.0
@@ -2604,6 +2618,10 @@ def aim_and_cast_reticle(
     best_ring_diag: tuple[float, int, int] = (0.0, 99, 0)
     hit_ring_diag: tuple[float, int, int] | None = None
     last_aim_frame = None
+    last_miss_frame = None
+    last_miss_xy: tuple[int, int] | None = None
+    last_red_frame = None
+    last_red_xy: tuple[int, int] | None = None
     clamped_streak = 0
     missing_ret_streak = 0
     on_target_miss_steps = 0
@@ -2679,10 +2697,16 @@ def aim_and_cast_reticle(
             if ret.state in ("hit", "miss"):
                 last_water_ret = (ret.cx, ret.cy)
                 drop_xy = (ret.cx, ret.cy)
+                if ret.state == "miss":
+                    last_miss_frame = frame
+                    last_miss_xy = (ret.cx, ret.cy)
                 if ret.coverage > best_ring_diag[0] or (
                     abs(ret.coverage - best_ring_diag[0]) < 0.02 and ret.transitions < best_ring_diag[1]
                 ):
                     best_ring_diag = (ret.coverage, ret.transitions, ret.inner_bright)
+            elif ret.state == "red":
+                last_red_frame = frame
+                last_red_xy = (ret.cx, ret.cy)
 
             # Self-calibrate mouse-delta -> screen-pixel gain BEFORE handling solid `hit` so
             # even single-step hits calibrate and persist true gain for subsequent casts.
@@ -2907,6 +2931,8 @@ def aim_and_cast_reticle(
                         target_x, target_y = picked.cx, picked.cy
                         target_is_gold = picked.is_gold
                         target_source = picked.source
+                        target_box = picked.box
+                        target_conf = _ai_conf_of(picked)
                         live_fish_synced = True
                         fish_vx, fish_vy = 0.0, 0.0
                         vel_samples = 0
@@ -2916,6 +2942,8 @@ def aim_and_cast_reticle(
                             target_x, target_y = fishes[0].cx, fishes[0].cy
                             target_is_gold = True
                             target_source = fishes[0].source
+                            target_box = fishes[0].box
+                            target_conf = _ai_conf_of(fishes[0])
                             live_fish_synced = True
                             fish_vx, fish_vy = 0.0, 0.0
                             vel_samples = 0
@@ -2938,12 +2966,16 @@ def aim_and_cast_reticle(
                                 target_x, target_y = nearest.cx, nearest.cy
                                 target_is_gold = target_is_gold or nearest.is_gold
                                 target_source = nearest.source
+                                target_box = nearest.box
+                                target_conf = _ai_conf_of(nearest)
                                 live_fish_synced = True
                                 last_fish_at = now_t
                             elif ret.state == "red" or not strict:
                                 target_x, target_y = fishes[0].cx, fishes[0].cy
                                 target_is_gold = fishes[0].is_gold
                                 target_source = fishes[0].source
+                                target_box = fishes[0].box
+                                target_conf = _ai_conf_of(fishes[0])
                                 live_fish_synced = True
                                 fish_vx, fish_vy = 0.0, 0.0
                                 vel_samples = 0
@@ -2952,6 +2984,8 @@ def aim_and_cast_reticle(
                         target_x, target_y = fishes[0].cx, fishes[0].cy
                         target_is_gold = fishes[0].is_gold
                         target_source = fishes[0].source
+                        target_box = fishes[0].box
+                        target_conf = _ai_conf_of(fishes[0])
                         live_fish_synced = True
                         fish_vx, fish_vy = 0.0, 0.0
                         vel_samples = 0
@@ -3140,6 +3174,8 @@ def aim_and_cast_reticle(
                         )
                         break
                     if r_chk is not None and r_chk.state == "red":
+                        last_red_frame = chk
+                        last_red_xy = (r_chk.cx, r_chk.cy)
                         cancelled_on_red = True
                         break
             else:
@@ -3150,7 +3186,11 @@ def aim_and_cast_reticle(
                 if r_chk is not None and r_chk.state == "hit":
                     hit_cast = True
                     drop_xy = (r_chk.cx, r_chk.cy)
+                    hit_ring_diag = (r_chk.coverage, r_chk.transitions, r_chk.inner_bright)
+                    last_aim_frame = chk
                 elif r_chk is not None and r_chk.state == "red" and last_water_ret is not None:
+                    last_red_frame = chk
+                    last_red_xy = (r_chk.cx, r_chk.cy)
                     for _ in range(4):
                         if runtime.stopped:
                             return AimResult("stopped", last_frame, drop_xy)
@@ -3168,7 +3208,15 @@ def aim_and_cast_reticle(
                                 drop_xy = (r_chk.cx, r_chk.cy)
                                 if r_chk.state == "hit":
                                     hit_cast = True
+                                    hit_ring_diag = (r_chk.coverage, r_chk.transitions, r_chk.inner_bright)
+                                    last_aim_frame = chk
+                                elif r_chk.state == "miss":
+                                    last_miss_frame = chk
+                                    last_miss_xy = (r_chk.cx, r_chk.cy)
                             break
+                        if r_chk.state == "red":
+                            last_red_frame = chk
+                            last_red_xy = (r_chk.cx, r_chk.cy)
     finally:
         set_left_hold(adapter, False, allow_background=False)
 
@@ -3203,6 +3251,13 @@ def aim_and_cast_reticle(
             rejected_sources=tuple(rejected_sources),
             aim_frame=last_aim_frame,
             ring_diag=final_ring_diag,
+            miss_frame=last_miss_frame,
+            miss_xy=last_miss_xy,
+            red_frame=last_red_frame,
+            red_xy=last_red_xy,
+            target_box=target_box,
+            target_conf=target_conf,
+            target_is_gold=target_is_gold,
         )
 
     final_ring_diag = hit_ring_diag or (best_ring_diag if best_ring_diag[0] > 0.0 else None)
@@ -3215,5 +3270,12 @@ def aim_and_cast_reticle(
         rejected_sources=tuple(rejected_sources),
         aim_frame=last_aim_frame,
         ring_diag=final_ring_diag,
+        miss_frame=last_miss_frame,
+        miss_xy=last_miss_xy,
+        red_frame=last_red_frame,
+        red_xy=last_red_xy,
+        target_box=target_box,
+        target_conf=target_conf,
+        target_is_gold=target_is_gold,
     )
 
