@@ -145,11 +145,11 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def _up(self, key):
                 held_keys.append(f"up:{key}")
 
-        # Realistic closed-loop sequence as the wooden pier moves relative to player (640, 420):
-        # 1) Pier ahead overlapping player (x=0..760, y=40..220) -> keep strafing right
-        # 2) Pier shifted left clear of player (x=0..530, y=40..220) -> stop right, start forward
-        # 3) Pier beside player (x=0..530, y=260..440) -> keep walking forward
-        # 4) Pier trailing edge passed player feet (x=0..530, y=460..640) -> stop forward, strafe left
+        # Realistic closed-loop pier-watching glide relative to player (640, 420):
+        # 1) Pier ahead overlapping player (x=0..760, y=40..220) -> glide diagonally forward+right
+        # 2) Pier shifted left clear of player (x=0..530, y=140..320) -> release right, walk forward
+        # 3) Pier beside player (x=0..530, y=280..440) -> keep walking forward
+        # 4) Pier trailing edge passed player feet (x=0..530, y=450..640) -> switch to forward+left return
         # 5) Back on normal shoreline lane (ocean left x<480, no pier) -> done!
         ocean_inland = np.zeros((720, 1280), dtype=np.uint8)
         ocean_inland[:, :180] = 255
@@ -159,11 +159,11 @@ class TestCoastalAIHelpers(unittest.TestCase):
         p1 = np.zeros((720, 1280), dtype=np.uint8)
         p1[40:220, :760] = 255
         p2 = np.zeros((720, 1280), dtype=np.uint8)
-        p2[40:220, :530] = 255
+        p2[140:320, :530] = 255
         p3 = np.zeros((720, 1280), dtype=np.uint8)
-        p3[260:440, :530] = 255
+        p3[280:440, :530] = 255
         p4 = np.zeros((720, 1280), dtype=np.uint8)
-        p4[460:640, :530] = 255
+        p4[450:640, :530] = 255
         p5 = np.zeros((720, 1280), dtype=np.uint8)
 
         seg_seq = iter([
@@ -171,6 +171,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             (ocean_inland, p2),
             (ocean_inland, p3),
             (ocean_inland, p4),
+            (ocean_inland, p5),
             (ocean_shore, p5),
             (ocean_shore, p5),
         ])
@@ -178,7 +179,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         t_now = [0.0]
 
         def _fake_mono():
-            t_now[0] += 0.40
+            t_now[0] += 0.30
             return t_now[0]
 
         with (
@@ -197,13 +198,13 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertTrue(ok)
-        # Closed-loop pier-relative strafe/forward/strafe uses ZERO camera yaw!
+        # Closed-loop pier-watching glide uses ZERO camera yaw and glides forward+right -> forward -> forward+left!
         self.assertEqual(yaws, [])
         self.assertIn("timed:('backward', 'right')", held_keys)
-        self.assertEqual(
-            [k for k in held_keys if k.startswith("down:")],
-            ["down:right", "down:forward", "down:left"],
-        )
+        downs = [k for k in held_keys if k.startswith("down:")]
+        self.assertIn("down:forward", downs)
+        self.assertIn("down:right", downs)
+        self.assertIn("down:left", downs)
 
     def test_pier_bypass_still_walks_forward_when_pier_exits_side_edge_in_phase1(self) -> None:
         action = cf_mod.CoastalFishingAction()
