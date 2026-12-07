@@ -23,17 +23,12 @@ from dataclasses import dataclass
 from maa.custom_action import CustomAction
 
 from client_config import parse_custom_param
-from cooking_vision import CookingSkipController, CookingVision
+from cooking_vision import CookingSkipController, CookingVision, SAFE_CONTINUE_CLICK
 from daily.runtime import Runtime
 from registration import agent_action
 from task_control import task_time
 
 VK_ESCAPE = 27
-# Neutral empty-floor point on the 1280x720 cooking screen (between recipe grid x<=421 and
-# quantity slider x>=650, below dish card y<=468, and below HQ modal buttons y<=613).
-# Advances Stage 2 showcase & Stage 3 `点击屏幕继续` without ever risking closing the
-# cooking menu the way a stray Esc press during fade-back does.
-SAFE_CONTINUE_CLICK = (590, 660)
 
 POST_RETURN_SETTLE_SEC = 0.35
 DOUBLE_CHECK_INTERVAL_SEC = 0.14

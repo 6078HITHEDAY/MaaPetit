@@ -620,6 +620,49 @@ class TestCookingVision(unittest.TestCase):
         for pt in rt.clicks[1:]:
             self.assertEqual(pt, (590, 660))
 
+    def test_resident_click_point_restore_cursor_foreground_and_background(self) -> None:
+        from types import SimpleNamespace
+
+        from cooking_vision import SAFE_CONTINUE_CLICK
+        from daily.exploration import Exploration
+        from game_view import REFERENCE_VIEWPORT
+
+        exp = Exploration.__new__(Exploration)
+        exp._input_viewport = lambda: REFERENCE_VIEWPORT  # type: ignore[method-assign]
+        exp._assist_pause = lambda s: True  # type: ignore[method-assign]
+
+        fg_clicks: list[tuple[int, int]] = []
+        exp.controller = SimpleNamespace(
+            post_click=lambda x, y: (
+                fg_clicks.append((x, y)) or SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True))
+            )
+        )
+
+        restored: list[tuple[int, int]] = []
+
+        class _FakeUser32:
+            def GetCursorPos(self, pt_ptr) -> int:
+                pt_ptr._obj.x = 1142
+                pt_ptr._obj.y = 668
+                return 1
+
+            def SetCursorPos(self, x: int, y: int) -> int:
+                restored.append((x, y))
+                return 1
+
+        bg_calls: list[tuple[int, int]] = []
+        adapter = SimpleNamespace(
+            user32=_FakeUser32(),
+            click_window_pos=lambda x, y, pause, seconds, ref_size: (bg_calls.append((x, y)) or True),
+        )
+
+        self.assertTrue(exp._click_point_restore_cursor(adapter, SAFE_CONTINUE_CLICK, foreground=True))
+        self.assertEqual(fg_clicks, [SAFE_CONTINUE_CLICK])
+        self.assertEqual(restored, [(1142, 668)])
+
+        self.assertTrue(exp._click_point_restore_cursor(adapter, SAFE_CONTINUE_CLICK, foreground=False))
+        self.assertEqual(bg_calls, [SAFE_CONTINUE_CLICK])
+
 
 if __name__ == "__main__":
     unittest.main()

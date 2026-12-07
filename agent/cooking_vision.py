@@ -44,6 +44,11 @@ COOK_START_BTN_ROI = (1030, 632, 230, 72)
 HQ_TITLE_ROI = (410, 118, 460, 62)
 HQ_CANCEL_ROI = (400, 548, 260, 78)
 HQ_CANCEL_FALLBACK = (531, 588)
+# Neutral empty-floor point on the 1280x720 cooking screen (between recipe grid x<=421 and
+# quantity slider x>=650, below dish card y<=468, and below HQ modal buttons y<=613).
+# Advances Stage 2 showcase & Stage 3 `点击屏幕继续` without ever risking closing the
+# cooking menu the way a stray Esc press during fade-back does.
+SAFE_CONTINUE_CLICK = (590, 660)
 
 # Right-column ingredient slot scan bounds & solid UI rarity swatches (BGR).
 SLOT_CENTER_X_CANDIDATES = (1206, 1204, 1208)
