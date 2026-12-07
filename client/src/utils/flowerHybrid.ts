@@ -1266,11 +1266,31 @@ function solveOnCanvas(
     return [a, b];
   };
 
-  /** 将任意初始晶格修剪或补齐到 (effMaxA, effMaxB) 预算内 */
+  /** 将任意初始晶格修剪到 (effMaxA, effMaxB) 预算内 */
   const fitToBudget = (raw: Int8Array): Int8Array => {
     const g = new Int8Array(raw);
     let [ua, ub] = countColors(g);
-    // 超出预算时贪心删掉边际贡献最小的对应花色
+    const excess = Math.max(0, ua - effMaxA) + Math.max(0, ub - effMaxB);
+    if (excess === 0) return g;
+
+    // 大画布或超额较多时直接按距重心由近到远保留紧凑核心，避免 O(excess * planted * cells) 退化
+    if (playable.length > 64 || excess > 16) {
+      let keptA = 0;
+      let keptB = 0;
+      for (const idx of playableSortedCenter) {
+        const v = g[idx];
+        if (v === 1) {
+          if (keptA < effMaxA) keptA++;
+          else g[idx] = 0;
+        } else if (v === 2) {
+          if (keptB < effMaxB) keptB++;
+          else g[idx] = 0;
+        }
+      }
+      return g;
+    }
+
+    // 小画布小超额时贪心删掉边际贡献最小的对应花色
     while (ua > effMaxA || ub > effMaxB) {
       const targetColor = ua > effMaxA ? 1 : 2;
       let bestIdx = -1;
@@ -1407,16 +1427,21 @@ function solveOnCanvas(
     candidates.push(unlimitedQuantity ? g : fitToBudget(g));
   };
 
-  // 起点 1：贪心生长（中心启动）
-  candidates.push(buildGreedySeed(playableSortedCenter[0], true));
-  if (playableSortedCenter.length > 2) {
-    candidates.push(buildGreedySeed(playableSortedCenter[0], false));
+  const budgetTotal = selfCross ? effMaxA : effMaxA + effMaxB;
+  const hasObstacles = playable.length < total;
+  const skewedSmall = !selfCross && Math.min(effMaxA, effMaxB) <= 6 && budgetTotal <= 60;
+
+  // 起点 1：贪心生长（中小株数、极偏配比或含地形障碍时效果最佳；大株数由下方晶格 + 局部搜索主导）
+  if (budgetTotal <= 36 || skewedSmall || (hasObstacles && playable.length <= 121)) {
+    candidates.push(buildGreedySeed(playableSortedCenter[0], true));
+    if (playableSortedCenter.length > 2 && budgetTotal <= 28) {
+      candidates.push(buildGreedySeed(playableSortedCenter[0], false));
+    }
   }
 
   // 起点 2：开放草地下极高效的 2 行紧凑条带（适合中小株数）
-  if (openGrass && rows >= 2 && cols >= 2) {
+  if (openGrass && rows >= 2 && cols >= 2 && budgetTotal <= cols * 2) {
     const startR = Math.max(0, Math.floor((rows - 2) / 2));
-    const budgetTotal = selfCross ? effMaxA : effMaxA + effMaxB;
     const stripCols = Math.min(cols, Math.max(2, Math.ceil(budgetTotal / 2)));
     const startC = Math.max(0, Math.floor((cols - stripCols) / 2));
     const inStrip = (r: number, c: number) =>
@@ -1440,8 +1465,13 @@ function solveOnCanvas(
     makeLatticeSeed((_, c) => c % 3 === shift, (r, c) => ((r + c) % 2 === 0 ? 1 : 2));
   }
   makeLatticeSeed((r, c) => (r + c) % 2 === 0, (r) => (r % 2 === 0 ? 1 : 2));
+  if (!selfCross) {
+    makeLatticeSeed((r, c) => (r + c) % 2 === 0, (_, c) => (c % 2 === 0 ? 1 : 2));
+  }
 
-  // 选出前 4 个表现最好且互不相同的起点做精细局部搜索
+  // 选出前若干个表现最好且互不相同的起点做精细局部搜索
+  const maxSeeds = total <= 144 ? 4 : total <= 289 ? 3 : 2;
+  const maxPasses = total <= 144 ? 4 : total <= 289 ? 3 : 2;
   const scoredSeeds = candidates
     .map((g) => ({ g, sc: fastEvaluateGrid(g, ctx) }))
     .sort((x, y) => (isBetterScore(x.sc, y.sc, strictNoByproduct, objective) ? -1 : 1));
@@ -1453,7 +1483,7 @@ function solveOnCanvas(
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
     topSeeds.push(item);
-    if (topSeeds.length >= 4) break;
+    if (topSeeds.length >= maxSeeds) break;
   }
 
   let globalBestGrid = topSeeds[0].g;
@@ -1466,7 +1496,7 @@ function solveOnCanvas(
     let curScore = seed.sc;
     let [ua, ub] = countColors(cur);
 
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < maxPasses; pass++) {
       let improved = false;
 
       // 移动 1：单格调整（在预算允许范围内删除、添加或变色）
@@ -1497,7 +1527,7 @@ function solveOnCanvas(
         }
       }
 
-      // 移动 2：固定数量下的位置挪动（把一株花挪到活跃包围盒邻近空位）
+      // 移动 2：固定数量下的位置挪动（小画布搜全活跃空位；大画布仅搜 2 格邻域以控复杂度）
       if (!unlimitedQuantity) {
         const plantedList: number[] = [];
         const emptyList: number[] = [];
@@ -1506,43 +1536,80 @@ function solveOnCanvas(
           else if (cur[idx] === 0) emptyList.push(idx);
         }
 
-        // 只考虑距离已种花不超过 2 格的空位，控制搜索复杂度
-        const activeEmpties = emptyList.filter((eIdx) => {
-          const er = Math.floor(eIdx / cols);
-          const ec = eIdx % cols;
-          for (const pIdx of plantedList) {
-            if (
-              Math.abs(Math.floor(pIdx / cols) - er) <= 2 &&
-              Math.abs((pIdx % cols) - ec) <= 2
-            ) {
-              return true;
+        const useGlobalRelocate = plantedList.length * emptyList.length <= 900;
+        if (useGlobalRelocate) {
+          const activeEmpties = emptyList.filter((eIdx) => {
+            const er = Math.floor(eIdx / cols);
+            const ec = eIdx % cols;
+            for (const pIdx of plantedList) {
+              if (
+                Math.abs(Math.floor(pIdx / cols) - er) <= 2 &&
+                Math.abs((pIdx % cols) - ec) <= 2
+              ) {
+                return true;
+              }
             }
-          }
-          return false;
-        });
+            return false;
+          });
 
-        for (const fromIdx of plantedList) {
-          const col = cur[fromIdx];
-          if (col <= 0) continue;
-          let bestTo = -1;
-          let localBest = curScore;
-          cur[fromIdx] = 0;
-          for (const toIdx of activeEmpties) {
-            if (cur[toIdx] !== 0) continue;
-            cur[toIdx] = col;
-            const sc = fastEvaluateGrid(cur, ctx);
-            cur[toIdx] = 0;
-            if (isBetterScore(sc, localBest, strictNoByproduct, objective)) {
-              localBest = sc;
-              bestTo = toIdx;
+          for (const fromIdx of plantedList) {
+            const col = cur[fromIdx];
+            if (col <= 0) continue;
+            let bestTo = -1;
+            let localBest = curScore;
+            cur[fromIdx] = 0;
+            for (const toIdx of activeEmpties) {
+              if (cur[toIdx] !== 0) continue;
+              cur[toIdx] = col;
+              const sc = fastEvaluateGrid(cur, ctx);
+              cur[toIdx] = 0;
+              if (isBetterScore(sc, localBest, strictNoByproduct, objective)) {
+                localBest = sc;
+                bestTo = toIdx;
+              }
+            }
+            if (bestTo !== -1) {
+              cur[bestTo] = col;
+              curScore = localBest;
+              improved = true;
+            } else {
+              cur[fromIdx] = col;
             }
           }
-          if (bestTo !== -1) {
-            cur[bestTo] = col;
-            curScore = localBest;
-            improved = true;
-          } else {
-            cur[fromIdx] = col;
+        } else if (total <= 169) {
+          for (const fromIdx of plantedList) {
+            const col = cur[fromIdx];
+            if (col <= 0) continue;
+            const fr = Math.floor(fromIdx / cols);
+            const fc = fromIdx % cols;
+            const r0 = Math.max(0, fr - 2);
+            const r1 = Math.min(rows - 1, fr + 2);
+            const c0 = Math.max(0, fc - 2);
+            const c1 = Math.min(cols - 1, fc + 2);
+            let bestTo = -1;
+            let localBest = curScore;
+            cur[fromIdx] = 0;
+            for (let nr = r0; nr <= r1; nr++) {
+              const rowOff = nr * cols;
+              for (let nc = c0; nc <= c1; nc++) {
+                const toIdx = rowOff + nc;
+                if (toIdx === fromIdx || cur[toIdx] !== 0) continue;
+                cur[toIdx] = col;
+                const sc = fastEvaluateGrid(cur, ctx);
+                cur[toIdx] = 0;
+                if (isBetterScore(sc, localBest, strictNoByproduct, objective)) {
+                  localBest = sc;
+                  bestTo = toIdx;
+                }
+              }
+            }
+            if (bestTo !== -1) {
+              cur[bestTo] = col;
+              curScore = localBest;
+              improved = true;
+            } else {
+              cur[fromIdx] = col;
+            }
           }
         }
       }
@@ -1633,12 +1700,17 @@ export function solveOptimalFlowerLayout(params: SolveLayoutParams): SolveLayout
         ? Math.max(1, params.countA)
         : Math.max(1, params.countA) + Math.max(1, params.countB);
 
+  const needsSparse = params.strictNoByproduct && (aByproduct || bByproduct);
+  const areaFactor = needsSparse ? 2.4 : 1.65;
+  const baseSide = Math.ceil(Math.sqrt(targetTotal * areaFactor)) + 2;
   const workRows = unbounded
-    ? Math.max(6, Math.min(11, Math.ceil(Math.sqrt(targetTotal * 1.9)) + 2))
-    : Math.max(3, Math.min(12, params.rows));
+    ? Math.max(6, Math.min(32, baseSide))
+    : Math.max(3, Math.min(20, params.rows));
   const workCols = unbounded
-    ? Math.max(7, Math.min(12, Math.max(workRows, Math.ceil(targetTotal / 2) + 2)))
-    : Math.max(3, Math.min(12, params.cols));
+    ? targetTotal <= 22
+      ? Math.max(7, Math.min(14, Math.max(workRows, Math.ceil(targetTotal / 2) + 2)))
+      : Math.max(7, Math.min(32, baseSide))
+    : Math.max(3, Math.min(20, params.cols));
   const workObstacles = unbounded
     ? new Array<boolean>(workRows * workCols).fill(false)
     : Array.from({ length: workRows * workCols }, (_, i) => Boolean(params.obstacles?.[i]));
@@ -1656,9 +1728,12 @@ export function solveOptimalFlowerLayout(params: SolveLayoutParams): SolveLayout
     const N = Math.max(2, params.totalCount);
     const minA = Math.max(1, Math.floor(N / 3));
     const maxA = aByproduct === bByproduct ? Math.floor(N / 2) : N - minA;
-    for (let ca = minA; ca <= maxA; ca++) {
+    const tested = new Set<number>();
+
+    const trySplit = (ca: number) => {
       const cb = N - ca;
-      if (cb < 1) continue;
+      if (ca < minA || ca > maxA || cb < 1 || tested.has(ca)) return;
+      tested.add(ca);
       const sol = solveOnCanvas(
         workRows,
         workCols,
@@ -1679,6 +1754,27 @@ export function solveOptimalFlowerLayout(params: SolveLayoutParams): SolveLayout
         isBetterScore(sol.score, bestSolution.score, params.strictNoByproduct, params.objective)
       ) {
         bestSolution = { ...sol, reqA: ca, reqB: cb };
+      }
+    };
+
+    if (maxA - minA <= 6) {
+      for (let ca = minA; ca <= maxA; ca++) {
+        trySplit(ca);
+      }
+    } else {
+      const coarse = new Set<number>([minA, maxA, Math.floor(N / 2)]);
+      const midCeil = Math.ceil(N / 2);
+      if (midCeil >= minA && midCeil <= maxA) coarse.add(midCeil);
+      const probes = 5;
+      for (let k = 1; k < probes; k++) {
+        coarse.add(Math.round(minA + ((maxA - minA) * k) / probes));
+      }
+      for (const ca of coarse) {
+        trySplit(ca);
+      }
+      const peakA = (bestSolution as { reqA: number } | null)?.reqA ?? Math.floor(N / 2);
+      for (let delta = -2; delta <= 2; delta++) {
+        trySplit(peakA + delta);
       }
     }
   } else {
