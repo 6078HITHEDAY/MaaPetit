@@ -172,6 +172,7 @@ def _should_patrol_sprint(
     walking: bool,
     err_x: float | None,
     ocean_ratio: float,
+    front_ocean_ratio: float = 0.0,
     has_fish_candidate: bool = False,
     fish_confirm_streak: int = 0,
     pier_seen_ticks: int = 0,
@@ -179,7 +180,7 @@ def _should_patrol_sprint(
     stall_ticks: int = 0,
     currently_sprinting: bool = False,
 ) -> bool:
-    """判定海钓巡逻当前帧是否应开启无体力奔跑（海岸偏移带 `135 / 155 px` 滞回）。"""
+    """判定海钓巡逻当前帧是否应开启无体力奔跑（海岸偏移带 `135 / 155 px` 滞回，遇前方凹湾提前刹车）。"""
     if (
         (not walking)
         or has_fish_candidate
@@ -188,12 +189,36 @@ def _should_patrol_sprint(
         or turn_in_place
         or stall_ticks > 0
         or float(ocean_ratio) < 0.14
+        or float(front_ocean_ratio) >= 0.35
     ):
         return False
     if err_x is None:
         return True
     err_limit = 155.0 if currently_sprinting else 135.0
     return abs(float(err_x)) <= err_limit
+
+
+def _apply_concave_bay_steering(
+    ocean_side: str,
+    err_x: float,
+    *,
+    front_ocean_ratio: float,
+    ahead_x: float | None = None,
+    side_x: float | None = None,
+) -> float:
+    """当正前方出现 90° 内凹海湾或深水挡路时，绕过脚边旧岸线稀释，输出向内陆侧原地过弯误差。"""
+    inland_sign = 1.0 if ocean_side == "left" else -1.0
+    inward_bend = 0.0
+    if ahead_x is not None and side_x is not None:
+        inward_bend = (float(ahead_x) - float(side_x)) * inland_sign
+    fr = float(front_ocean_ratio)
+    if fr >= 0.58 or (fr >= 0.48 and inward_bend >= 150.0):
+        if err_x * inland_sign < 230.0:
+            return inland_sign * max(abs(err_x), 230.0)
+    elif fr >= 0.48:
+        if err_x * inland_sign < 175.0:
+            return inland_sign * max(abs(err_x), 175.0)
+    return err_x
 
 
 def _ensure_patrol_sprint(
@@ -1411,6 +1436,7 @@ class CoastalFishingAction(CustomAction):
         seen_pier_beside = False
         cleared_pier = False
         forward_s = 0.0
+        inland_moved_s = 0.0
         prev_f = runtime.capture()
         stall_ticks = 0
         t_last = task_time.monotonic()
@@ -1429,6 +1455,8 @@ class CoastalFishingAction(CustomAction):
                 p_st = analyze_pier_obstacle(pr_c)
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
+                if inland_b in held_set and mot >= 1.3:
+                    inland_moved_s += dt
 
                 has_pier = p_st.total_px >= 3500
                 if has_pier and p_st.pier_bottom_y is not None and p_st.pier_bottom_y >= 310.0:
@@ -1448,6 +1476,11 @@ class CoastalFishingAction(CustomAction):
                 )
                 if trailing_passed or exited_after_pass:
                     cleared_pier = True
+                    break
+
+                # Stop early before marching deep into an inland village/forest behind a wide pier.
+                if inland_moved_s >= 3.0 and float(np.mean(oc_c > 0)) < 0.04:
+                    stalled = True
                     break
 
                 clr = _inland_clearance(p_st)
@@ -1484,12 +1517,28 @@ class CoastalFishingAction(CustomAction):
                 runtime.sleep(0.10)
 
             if runtime.stopped or stalled or not cleared_pier:
+                _set_keys(set())
+                if (not runtime.stopped) and inland_moved_s >= 0.45:
+                    self._walk_guarded(
+                        runtime,
+                        adapter,
+                        (seaward_key,),
+                        min(2.2, inland_moved_s),
+                        ocean_side=ocean_side,
+                        tracker=tracker,
+                        stop_on_front_ocean=True,
+                        stop_on_shore_lane=True,
+                        desired_offset_px=desired_offset_px,
+                        step_s=0.10,
+                        stall_confirm_ticks=3,
+                    )
                 return False
 
             # 2. Smooth diagonal return (`forward + seaward`) back onto the normal shoreline lane
             #    right past the pier, guarding against ever clipping the pier or walking into water.
             reacquired = False
             ret_stall = 0
+            ret_budget_s = max(3.0, min(4.5, inland_moved_s + 1.2))
             t_ret = task_time.monotonic()
             while not runtime.stopped:
                 cur_f = runtime.capture()
@@ -1526,13 +1575,18 @@ class CoastalFishingAction(CustomAction):
                     and p_st.pier_top_y < player_feet_y
                     and p_st.blocking_center
                 )
-                _set_keys({fwd_b} if pier_still_blocking else {fwd_b, seaward_b})
+                if pier_still_blocking:
+                    _set_keys({fwd_b})
+                elif coast_c.ocean_ratio < 0.05:
+                    _set_keys({seaward_b})
+                else:
+                    _set_keys({fwd_b, seaward_b})
 
                 if mot < 1.3 and (now_t - t_ret) >= 0.25:
                     ret_stall += 1
                 else:
                     ret_stall = 0
-                if ret_stall >= 6 or (now_t - t_ret) >= 3.0:
+                if ret_stall >= 6 or (now_t - t_ret) >= ret_budget_s:
                     break
                 runtime.sleep(0.10)
         finally:
@@ -1552,7 +1606,7 @@ class CoastalFishingAction(CustomAction):
             desired_offset_px=desired_offset_px,
             ocean_mask=final_oc,
         )
-        return reacquired or final_coast.ocean_ratio >= 0.05
+        return reacquired or final_coast.ocean_ratio >= 0.10
 
     def _turn_around(
         self,
@@ -1778,14 +1832,15 @@ class CoastalFishingAction(CustomAction):
         *,
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker | None = None,
-        max_duration_s: float = 2.2,
+        max_duration_s: float = 2.8,
     ) -> None:
         """Glide diagonally back toward the shoreline after clearing a deep concave cove or wide obstacle.
 
         Uses zero camera rotation (like pier bypass phase 2) so the character smoothly rejoins
         the coastline past the cove's far lip instead of snapping back into the cove wall. If
-        the seaward diagonal grazes the upper lip and stalls, releases seaward and glides pure
-        forward briefly to finish clearing it.
+        ocean temporarily left view after a deep inland bypass, steps pure seaward to re-acquire
+        the coast instead of aborting inland. If the seaward diagonal grazes the upper lip and
+        stalls, releases seaward and glides pure forward briefly to finish clearing it.
         """
         bindings = getattr(adapter, "bindings", None)
         if not bindings:
@@ -1835,12 +1890,10 @@ class CoastalFishingAction(CustomAction):
                         or (ocean_side == "right" and coast_c.steer_err_x <= 85.0)
                     )
                 )
-                if (
-                    (coast_c.ocean_ratio >= 0.14 and on_lane)
-                    or coast_c.front_ocean_ratio >= 0.28
-                    or coast_c.ocean_ratio < 0.03
-                ):
+                if (coast_c.ocean_ratio >= 0.14 and on_lane) or coast_c.front_ocean_ratio >= 0.28:
                     break
+
+                _set_keys({seaward_b} if coast_c.ocean_ratio < 0.05 else {fwd_b, seaward_b})
 
                 elapsed = task_time.monotonic() - t0
                 if elapsed >= 0.25 and mot < 1.25:
@@ -2978,14 +3031,13 @@ class CoastalFishingAction(CustomAction):
                 lost_coast_ticks = 0
                 ever_saw_coast = True
 
-                err_x = coast.steer_err_x
-                if coast.front_ocean_ratio >= 0.68:
-                    # Deep ocean filling the center-forward corridor (facing too head-on into the
-                    # water collider or approaching a transparent end AirWall): bias smoothly inland
-                    # while still allowing a gentle ~15-18 deg shoreline-hugging glide angle.
-                    inland_sign = 1.0 if ocean_side == "left" else -1.0
-                    if err_x * inland_sign < 145.0:
-                        err_x = inland_sign * max(abs(err_x), 165.0)
+                err_x = _apply_concave_bay_steering(
+                    ocean_side,
+                    coast.steer_err_x,
+                    front_ocean_ratio=coast.front_ocean_ratio,
+                    ahead_x=getattr(coast, "ahead_x", None),
+                    side_x=getattr(coast, "side_x", None),
+                )
 
                 if abs(err_x) > 215.0:
                     _sync_sprint(frame, now, want=False)
@@ -3094,6 +3146,7 @@ class CoastalFishingAction(CustomAction):
                     walking=walking,
                     err_x=err_x,
                     ocean_ratio=coast.ocean_ratio,
+                    front_ocean_ratio=coast.front_ocean_ratio,
                     has_fish_candidate=bool(castable),
                     fish_confirm_streak=fish_confirm_streak,
                     pier_seen_ticks=pier_seen_ticks,

@@ -419,6 +419,68 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         self.assertFalse(ok)
 
+    def test_pier_bypass_returns_seaward_before_failing_after_inland_detour(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        walk_calls: list[tuple[tuple[str, ...], bool]] = []
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                pass
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                pass
+
+            def _down(self, _key):
+                pass
+
+            def _up(self, _key):
+                pass
+
+        # Pier ramp extending all the way left (ocean_side="right"): Phase 1 walks inland >3.0s
+        # with zero ocean visible -> aborts early and walks back seaward ("right") onto shore lane.
+        wide_pier = np.zeros((720, 1280), dtype=np.uint8)
+        wide_pier[120:320, :780] = 255
+        empty_oc = np.zeros((720, 1280), dtype=np.uint8)
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.45
+            return t_now[0]
+
+        def _fake_walk(_rt, _ad, keys, _dur, **kw):
+            walk_calls.append((tuple(keys), bool(kw.get("stop_on_shore_lane"))))
+            return "ocean"
+
+        with (
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, wide_pier)),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            patch.object(action, "_walk_guarded", side_effect=_fake_walk),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "right",
+                desired_offset_px=140.0,
+                near_feet_px=0,
+            )
+
+        self.assertFalse(ok)
+        self.assertEqual(walk_calls, [(("right",), True)])
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod

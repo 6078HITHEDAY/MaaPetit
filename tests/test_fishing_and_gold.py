@@ -2840,6 +2840,87 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertGreaterEqual(len(downs), 1)
         self.assertTrue(any("跑图测试" in m for m in logs))
 
+    def test_concave_bay_steering_and_sprint_brake_pivot_in_place_around_90deg_cove(self) -> None:
+        # Straight coast: untouched steering, sprint allowed.
+        self.assertAlmostEqual(
+            cf_mod._apply_concave_bay_steering("left", 32.0, front_ocean_ratio=0.04, ahead_x=532.0, side_x=530.0),
+            32.0,
+        )
+        self.assertTrue(
+            cf_mod._should_patrol_sprint(walking=True, err_x=32.0, ocean_ratio=0.30, front_ocean_ratio=0.04)
+        )
+        # 90-deg concave bay on left (diluted err_x=+38px, fr=0.64, bend=+188px):
+        # brakes sprint and overrides err_x > +215px so patrol pivots inland in place instead of ramming water.
+        self.assertFalse(
+            cf_mod._should_patrol_sprint(walking=True, err_x=38.0, ocean_ratio=0.38, front_ocean_ratio=0.64)
+        )
+        piv_left = cf_mod._apply_concave_bay_steering(
+            "left", 38.4, front_ocean_ratio=0.643, ahead_x=591.0, side_x=403.0
+        )
+        self.assertGreaterEqual(piv_left, 230.0)
+        # 90-deg concave bay on right (fr=0.59, bend=+294px, err_x=-82px): pivots left (inland) <= -230px.
+        piv_right = cf_mod._apply_concave_bay_steering(
+            "right", -81.7, front_ocean_ratio=0.592, ahead_x=616.0, side_x=910.0
+        )
+        self.assertLessEqual(piv_right, -230.0)
+        # Sharp inward bend starting at fr=0.50 with bend >= 150px also triggers early in-place pivot.
+        piv_early = cf_mod._apply_concave_bay_steering(
+            "right", -70.0, front_ocean_ratio=0.50, ahead_x=630.0, side_x=860.0
+        )
+        self.assertLessEqual(piv_early, -230.0)
+
+    def test_return_seaward_after_bypass_does_not_abort_inland_when_ocean_briefly_out_of_view(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        held_seq: list[set[str]] = []
+        cur_held: set[str] = set()
+
+        class _FakeAdapter:
+            bindings = {"forward": "W", "left": "A", "right": "D"}
+
+            def _down(self, b: str) -> None:
+                cur_held.add(b)
+                held_seq.append(set(cur_held))
+
+            def _up(self, b: str) -> None:
+                cur_held.discard(b)
+                held_seq.append(set(cur_held))
+
+            def release(self) -> None:
+                cur_held.clear()
+
+        # First 2 frames deep inland (ocean_ratio=0.01 < 0.03): MUST NOT abort; switches to pure seaward ("D").
+        # Frame 3 back on shoreline lane (ocean_ratio=0.22, err=10): cleanly exits!
+        states = iter([
+            SimpleNamespace(ocean_ratio=0.01, front_ocean_ratio=0.0, steer_err_x=None),
+            SimpleNamespace(ocean_ratio=0.04, front_ocean_ratio=0.0, steer_err_x=-180.0),
+            SimpleNamespace(ocean_ratio=0.22, front_ocean_ratio=0.05, steer_err_x=10.0),
+        ])
+        calls = {"n": 0}
+        t_now = [0.0]
+
+        def _fake_mono() -> float:
+            t_now[0] += 0.10
+            return t_now[0]
+
+        def _fake_analyze(*_a, **_kw):
+            calls["n"] += 1
+            return next(states)
+
+        rt = SimpleNamespace(stopped=False, capture=lambda: frame, sleep=lambda _s: None)
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, empty)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "analyze_coastline", side_effect=_fake_analyze),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            action._return_seaward_after_bypass(rt, _FakeAdapter(), "right", desired_offset_px=140.0)
+
+        self.assertEqual(calls["n"], 3)
+        self.assertIn({"D"}, held_seq)
+
 
 if __name__ == "__main__":
     unittest.main()
