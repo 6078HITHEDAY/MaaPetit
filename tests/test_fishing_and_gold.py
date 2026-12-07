@@ -3006,6 +3006,43 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertLess(abs(res_sun.cx - 610), 6)
         self.assertLess(abs(res_sun.cy - 290), 6)
 
+    def test_curved_forward_progress_recovers_arc_walk_while_keeping_wall_slide_sensitivity(self) -> None:
+        # Smooth left-curving coast walk (dy=+88, dx=-146, angle=+60deg): true progress > 145px (~18+ px/s -> not stalled!).
+        self.assertGreater(cf_mod._curved_forward_progress_px(88.0, -146.0, 60.0), 145.0)
+        # Smooth right-curving coast walk (dy=+88, dx=+146, angle=-60deg): symmetric.
+        self.assertGreater(cf_mod._curved_forward_progress_px(88.0, 146.0, -60.0), 145.0)
+        # Straight diagonal wall sliding with zero camera rotation: stays at pure dy (5px -> stalled!).
+        self.assertAlmostEqual(cf_mod._curved_forward_progress_px(5.0, 140.0, 0.0), 5.0, places=3)
+        # Rotating in place with zero ground translation: stays near 0px (stalled!).
+        self.assertLess(abs(cf_mod._curved_forward_progress_px(1.0, -1.0, 60.0)), 2.0)
+
+    def test_walk_guarded_stop_on_front_ocean_ignores_normal_side_ocean(self) -> None:
+        h, w = 720, 1280
+        # Normal right-side shoreline (ocean starts at x=760..1279; center walking lane x=540..740 is clear grass).
+        side_shore = np.zeros((h, w), dtype=np.uint8)
+        side_shore[:, 760:] = 255
+        frame = np.zeros((h, w, 3), dtype=np.uint8)
+        runtime = SimpleNamespace(stopped=False, capture=lambda: frame, sleep=lambda _s: True)
+        adapter = SimpleNamespace(
+            bindings={"forward": Binding("key", ord("W"))},
+            _down=lambda _b: None,
+            _up=lambda _b: None,
+        )
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(side_shore, np.zeros((h, w), dtype=np.uint8))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+        ):
+            res = cf_mod.CoastalFishingAction._walk_guarded(
+                runtime,
+                adapter,
+                ("forward",),
+                0.30,
+                ocean_side="right",
+                stop_on_front_ocean=True,
+                step_s=0.10,
+            )
+        self.assertEqual(res, "done")
+
 
 if __name__ == "__main__":
     unittest.main()

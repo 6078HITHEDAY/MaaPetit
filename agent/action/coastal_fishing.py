@@ -28,6 +28,7 @@ Workflow:
 from __future__ import annotations
 
 from collections import Counter
+import math
 import time as wall_time
 
 import numpy as np
@@ -153,6 +154,18 @@ def _ahead_corridor_water_ratio(ocean_mask: np.ndarray | None) -> float:
     if y1 <= y0 or x1 <= x0:
         return 0.0
     return float(np.mean(ocean_mask[y0:y1, x0:x1] > 0))
+
+
+def _curved_forward_progress_px(dy_px: float, dx_px: float, angle_deg: float) -> float:
+    """按视角旋转半角还原弧线前行的真实前向位移，避免沿弯岸顺畅走弧线被误判为原地停滞。
+
+    - 沿弯岸平滑转弯时，旧地面点会随视角旋转落到斜后方（`dy` 缩短而 `dx` 增大），沿半角投影可
+      精确还原弧弦前向位移；
+    - 顶着直墙斜滑或原地打转时，`angle_deg ≈ 0`（退化为纯 `dy_px`）或 `(dx, dy) ≈ (0, 0)`，
+      保持对卡墙与原地摆动的原有灵敏度。
+    """
+    half_rad = math.radians(float(angle_deg)) * 0.5
+    return float(dy_px) * math.cos(half_rad) - float(dx_px) * math.sin(half_rad)
 
 
 def _ahead_horizon_ocean_ratio(ocean_mask: np.ndarray | None) -> float:
@@ -902,7 +915,7 @@ class CoastalFishingAction(CustomAction):
                     oc, pier_m = segment_coastal_scene(cur_f, tracker=tracker)
                     oh, ow = oc.shape[:2]
                     front_corridor = oc[: int(oh * 0.58), int(ow * 0.25) : int(ow * 0.75)]
-                    if stop_on_front_ocean and float(np.mean(front_corridor > 0)) >= 0.22:
+                    if stop_on_front_ocean and _ahead_corridor_water_ratio(oc) >= 0.22:
                         return "ocean"
                     if stop_on_shore_lane and ocean_side in ("left", "right"):
                         steer_oc = extend_ocean_with_surf(cur_f, oc, pier_mask=pier_m)
@@ -3253,8 +3266,9 @@ class CoastalFishingAction(CustomAction):
                             dt_w = walk_time - old_wt
                             if dt_w < 1.8:
                                 continue
-                            matched, n_in, dy_px, dx_px, _ = match_shore_progress(old_feat, curr_feat)
-                            if matched and (dy_px / dt_w) <= 20.0:
+                            matched, n_in, dy_px, dx_px, angle_deg = match_shore_progress(old_feat, curr_feat)
+                            fwd_px = _curved_forward_progress_px(dy_px, dx_px, angle_deg)
+                            if matched and (fwd_px / dt_w) <= 20.0:
                                 stagnant_match = (dt_w, n_in, dy_px, dx_px)
                                 break
                         if stagnant_match is not None:
