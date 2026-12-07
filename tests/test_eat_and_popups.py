@@ -133,6 +133,7 @@ class _FakeFishingVision:
 class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
     def test_overeat_confirm_text_matching(self) -> None:
         self.assertTrue(is_overeat_confirm_texts(["现在似乎还不是很饿，", "需要吃饭吗？"]))
+        self.assertTrue(is_overeat_confirm_texts(["似乎还是很饱，", "即便再吃也无法增"]))
         self.assertTrue(is_overeat_confirm_texts(["角色还不是很饿，继续食用将无法完全恢复力气", "取消", "确认"]))
         self.assertTrue(is_overeat_confirm_texts(["当前饱食度已满，是否继续食用？"]))
         self.assertFalse(is_overeat_confirm_texts(["种星月卡每日福利", "点击任意处领取奖励"]))
@@ -305,6 +306,120 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
         self.assertTrue(dismiss_overeat_confirm(rt, "modal"))
         self.assertEqual(rt.keys, [VK_ESCAPE])
         self.assertEqual(rt.clicked_boxes, [])
+
+    def test_dismiss_overeat_confirm_waits_for_delayed_cancel_capsule(self) -> None:
+        cancel_box = (881, 418, 47, 29)
+        rt = _FakeRuntime(
+            frames=["choices_ready"],
+            ocr_by_frame={
+                "bubble_only": [_FakeOCRHit("似乎还是很饱，"), _FakeOCRHit("即便再吃也无法增")],
+                "choices_ready": [
+                    _FakeOCRHit("继续食用", box=(883, 364, 80, 24)),
+                    _FakeOCRHit("取消", box=cancel_box),
+                ],
+            },
+        )
+        self.assertTrue(dismiss_overeat_confirm(rt, "bubble_only"))
+        self.assertEqual(rt.clicked_boxes, [cancel_box])
+        self.assertEqual(rt.keys, [])
+
+    def test_perform_safe_eat_waits_for_idle_hud_and_accepts_full_hidden_z(self) -> None:
+        # Reproduce the exact 03:26 / 05:46 race:
+        # - `eating_flicker`: [Z] still visible, orange `0` momentarily flickers off while Tab is hidden.
+        # - `idle_still_zero`: Tab returns ~30ms before orange `0` flips to full.
+        # - `idle_full_hidden_z`: Tab is back, hunger is full, and game auto-hides the [Z] widget.
+        rt = _FakeRuntime(
+            frames=["eating_zero", "eating_flicker", "idle_still_zero", "idle_full_hidden_z"],
+            ocr_by_frame={},
+        )
+        fv = _FakeFoodVision({
+            "zero": (True, True, True),
+            "eating_zero": (True, True, True),
+            "eating_flicker": (True, False, True),
+            "idle_still_zero": (True, True, True),
+            "idle_full_hidden_z": (False, False, False),
+        })
+        idle_frames = {"idle_still_zero", "idle_full_hidden_z"}
+        ok, eaten, latest = perform_safe_eat(
+            rt,
+            fv,
+            "zero",
+            max_attempts=2,
+            settle_timeout_s=4.2,
+            poll_interval_s=0.01,
+            idle_hud_ready_fn=lambda f: str(f) in idle_frames,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(eaten, 1)
+        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(rt.keys, [VK_Z])
+
+    def test_perform_safe_eat_recovers_after_overeat_cancel_when_full_hides_z_hud(self) -> None:
+        cancel_box = (881, 418, 47, 29)
+        rt = _FakeRuntime(
+            frames=["modal", "modal_closing", "idle_full_hidden_z"],
+            ocr_by_frame={
+                "modal": [
+                    _FakeOCRHit("似乎还是很饱，"),
+                    _FakeOCRHit("继续食用", box=(883, 364, 80, 24)),
+                    _FakeOCRHit("取消", box=cancel_box),
+                ],
+                "modal_closing": [],
+                "idle_full_hidden_z": [],
+            },
+        )
+        fv = _FakeFoodVision({
+            "zero": (True, True, True),
+            "modal": (False, False, False),
+            "modal_closing": (False, False, False),
+            "idle_full_hidden_z": (False, False, False),
+        })
+        ok, eaten, latest = perform_safe_eat(
+            rt,
+            fv,
+            "zero",
+            max_attempts=2,
+            settle_timeout_s=4.2,
+            poll_interval_s=0.01,
+            idle_hud_ready_fn=lambda f: str(f) == "idle_full_hidden_z",
+        )
+        self.assertTrue(ok)
+        self.assertEqual(eaten, 0)
+        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(rt.keys, [VK_Z])
+        self.assertEqual(rt.clicked_boxes, [cancel_box])
+
+    def test_perform_safe_eat_recovers_after_overeat_cancel_without_idle_hud_fn_when_z_autohides(self) -> None:
+        cancel_box = (881, 418, 47, 29)
+        rt = _FakeRuntime(
+            frames=["modal", "idle_full_hidden_z"],
+            ocr_by_frame={
+                "modal": [
+                    _FakeOCRHit("似乎还是很饱，"),
+                    _FakeOCRHit("继续食用", box=(883, 364, 80, 24)),
+                    _FakeOCRHit("取消", box=cancel_box),
+                ],
+                "idle_full_hidden_z": [],
+            },
+        )
+        fv = _FakeFoodVision({
+            "zero": (True, True, True),
+            "modal": (False, False, False),
+            "idle_full_hidden_z": (False, False, False),
+        })
+        ok, eaten, latest = perform_safe_eat(
+            rt,
+            fv,
+            "zero",
+            max_attempts=2,
+            settle_timeout_s=1.0,
+            poll_interval_s=0.01,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(eaten, 0)
+        self.assertEqual(latest, "idle_full_hidden_z")
+        self.assertEqual(rt.keys, [VK_Z])
+        self.assertEqual(rt.clicked_boxes, [cancel_box])
 
 
 class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):

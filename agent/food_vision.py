@@ -48,6 +48,9 @@ OVEREAT_CONTINUE_KEYWORDS = ("继续食用", "确定食用", "确认食用")
 OVEREAT_CONFIRM_KEYWORDS = (
     "还不是很饿",
     "不是很饿",
+    "似乎还是很饱",
+    "还是很饱",
+    "即便再吃",
     "需要吃饭吗",
     "无法恢复",
     "无法完全恢复",
@@ -62,7 +65,7 @@ OVEREAT_CONFIRM_KEYWORDS = (
     "力气已满",
 )
 
-EAT_SETTLE_TIMEOUT_S = 3.6
+EAT_SETTLE_TIMEOUT_S = 4.2
 OVEREAT_TOAST_COOLDOWN_S = 1.2
 EAT_POLL_INTERVAL_S = 0.45
 
@@ -81,17 +84,8 @@ def is_overeat_confirm_texts(texts: Iterable[str]) -> bool:
     return any(kw in joined for kw in OVEREAT_CONFIRM_KEYWORDS)
 
 
-def dismiss_overeat_confirm(runtime, frame: np.ndarray | None = None) -> bool:
-    """Detect and cancel the "现在似乎还不是很饿，需要吃饭吗？" choice dialog without eating.
-
-    In 《星布谷地》 this prompt renders as a standard bottom cream dialogue bubble paired with
-    two right-side charcoal choice capsules (`继续食用` and `取消`). Clicking `取消` dismisses
-    it cleanly without consuming food.
-    """
-    image = runtime.capture() if frame is None else frame
-    if image is None:
-        return False
-
+def _detect_overeat_confirm(runtime, image: np.ndarray) -> tuple[bool, object | None]:
+    """Check whether an overeat confirmation prompt is visible and return `(confirmed, cancel_hit)`."""
     choice_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=image)
     choice_texts = [getattr(h, "text", "") for h in choice_hits]
     has_continue_choice = any(
@@ -122,9 +116,45 @@ def dismiss_overeat_confirm(runtime, frame: np.ndarray | None = None) -> bool:
                 ),
                 None,
             )
+    return (confirmed, cancel_hit)
 
+
+def dismiss_overeat_confirm(runtime, frame: np.ndarray | None = None) -> bool:
+    """Detect and cancel the "现在似乎还不是很饿 / 似乎还是很饱" choice dialog without eating.
+
+    In 《星布谷地》 this prompt renders as a standard bottom cream dialogue bubble paired with
+    two right-side charcoal choice capsules (`继续食用` and `取消`). Clicking `取消` dismisses
+    it cleanly without consuming food.
+    """
+    image = runtime.capture() if frame is None else frame
+    if image is None:
+        return False
+
+    confirmed, cancel_hit = _detect_overeat_confirm(runtime, image)
     if not confirmed:
         return False
+
+    # The dialogue bubble can finish fading in ~0.4s before the right-side choice capsules appear.
+    # Wait briefly once for the `取消` capsule so we click it cleanly instead of relying on Esc.
+    if cancel_hit is None and not getattr(runtime, "stopped", False):
+        sleep_fn = getattr(runtime, "sleep", None)
+        capture_fn = getattr(runtime, "capture", None)
+        if callable(sleep_fn) and callable(capture_fn):
+            sleep_fn(0.4)
+            if not getattr(runtime, "stopped", False):
+                refreshed = capture_fn()
+                if refreshed is not None:
+                    retry_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=refreshed)
+                    cancel_hit = next(
+                        (
+                            h
+                            for h in retry_hits
+                            if any(kw in getattr(h, "text", "") for kw in OVEREAT_CANCEL_KEYWORDS)
+                            and getattr(h, "box", None)
+                        ),
+                        None,
+                    )
+
     if cancel_hit is not None:
         if runtime.click_box(cancel_hit.box, post_delay=0.35) is False:
             return False
@@ -145,11 +175,16 @@ def perform_safe_eat(
     settle_timeout_s: float = EAT_SETTLE_TIMEOUT_S,
     poll_interval_s: float = EAT_POLL_INTERVAL_S,
     stamina_toast_active_fn: Callable[[np.ndarray], bool] | None = None,
+    idle_hud_ready_fn: Callable[[np.ndarray], bool] | None = None,
 ) -> tuple[bool, int, np.ndarray | None]:
     """Press `[Z]` patiently to recover from 0 hunger while preventing double-Z overeat popups.
 
-    Waits for the eating animation (~2-3s) to update the hunger HUD instead of rapidly
-    re-pressing `Z` after 1.45s, and cancels any "还不是很饿" confirmation dialog if one appears.
+    Waits for the eating animation (~2-4s) to finish and update the hunger HUD instead of rapidly
+    re-pressing `Z`, and cancels any overeat confirmation dialog if one appears.
+    When `idle_hud_ready_fn` (e.g. bottom-right `Tab`/rod idle HUD) is provided:
+    - Eating does not exit early mid-animation while the tool HUD is still hidden.
+    - Full-stamina states where the `[Z]` widget auto-hides still count as recovered once the
+      idle tool HUD returns and hunger is no longer `0`.
     When triggered from an OCR low-stamina toast (even if template `low_stamina_toast` missed),
     pass `stamina_toast_active_fn` so recovery requires the toast to actually disappear.
 
@@ -166,8 +201,15 @@ def perform_safe_eat(
         )
     )
 
+    def _is_gameplay_hud_visible(img, *, z_hud_visible: bool | None = None) -> bool:
+        if img is None:
+            return False
+        if idle_hud_ready_fn is not None:
+            return bool(idle_hud_ready_fn(img))
+        return food_vision.is_hud_visible(img) if z_hud_visible is None else z_hud_visible
+
     def _is_recovered(img, st: FoodStatus, *, hud_visible: bool | None = None) -> bool:
-        hud_ok = food_vision.is_hud_visible(img) if hud_visible is None else hud_visible
+        hud_ok = _is_gameplay_hud_visible(img) if hud_visible is None else hud_visible
         if not hud_ok or st.hunger_zero:
             return False
         if started_from_toast and getattr(st, "low_stamina_toast", False):
@@ -177,43 +219,53 @@ def perform_safe_eat(
         return True
 
     def _after_overeat_dismiss() -> tuple[bool, int, np.ndarray | None] | None:
-        """Verify HUD after cancelling '还不是很饿' and suppress repeat `Z` while a stale toast fades."""
+        """Verify state after cancelling an overeat prompt without re-pressing `Z` on full stamina."""
         nonlocal latest
         latest = runtime.capture()
         if latest is None:
             return (False, 0, None)
-        hud_ok = food_vision.is_hud_visible(latest)
+        hud_ok = _is_gameplay_hud_visible(latest)
         st_after = food_vision.inspect(latest)
         if _is_recovered(latest, st_after, hud_visible=hud_ok):
             return (True, 0, latest)
-        if hud_ok and not st_after.hunger_zero:
-            fade_step_s = max(0.15, min(0.4, float(poll_interval_s)))
-            max_polls = max(1, int(round(OVEREAT_TOAST_COOLDOWN_S / fade_step_s)))
-            fade_deadline = task_time.monotonic() + OVEREAT_TOAST_COOLDOWN_S
-            for _ in range(max_polls):
-                if runtime.stopped:
-                    return (False, 0, latest)
-                rem = fade_deadline - task_time.monotonic()
-                if rem <= 0:
-                    break
-                runtime.sleep(min(fade_step_s, rem))
-                if runtime.stopped:
-                    return (False, 0, latest)
-                polled = runtime.capture()
-                if polled is None:
-                    return (False, 0, None)
-                latest = polled
-                polled_hud = food_vision.is_hud_visible(latest)
-                polled_st = food_vision.inspect(latest)
-                if _is_recovered(latest, polled_st, hud_visible=polled_hud):
-                    return (True, 0, latest)
-                if not polled_hud or polled_st.hunger_zero:
-                    break
+        if st_after.hunger_zero:
+            return None
+
+        # Wait briefly for dialog close animation / stale low-stamina toast fade-out.
+        fade_step_s = max(0.15, min(0.4, float(poll_interval_s)))
+        max_polls = max(1, int(round(OVEREAT_TOAST_COOLDOWN_S / fade_step_s)))
+        fade_deadline = task_time.monotonic() + OVEREAT_TOAST_COOLDOWN_S
+        polled_st = st_after
+        for _ in range(max_polls):
+            if runtime.stopped:
+                return (False, 0, latest)
+            rem = fade_deadline - task_time.monotonic()
+            if rem <= 0:
+                break
+            runtime.sleep(min(fade_step_s, rem))
+            if runtime.stopped:
+                return (False, 0, latest)
+            polled = runtime.capture()
+            if polled is None:
+                return (False, 0, None)
+            latest = polled
+            polled_hud = _is_gameplay_hud_visible(latest)
+            polled_st = food_vision.inspect(latest)
+            if _is_recovered(latest, polled_st, hud_visible=polled_hud):
+                return (True, 0, latest)
+            if polled_st.hunger_zero:
+                return None
+
+        if started_from_toast:
             return (False, 0, latest)
-        return None
+        # When full stamina auto-hides the `[Z]` widget and no `idle_hud_ready_fn` is available,
+        # confirm the overeat prompt actually closed; the game itself already proved hunger > 0.
+        if idle_hud_ready_fn is None and not _detect_overeat_confirm(runtime, latest)[0]:
+            return (True, 0, latest)
+        return (False, 0, latest)
 
     # Step 0: If an overeat confirmation dialog is already blocking the screen, cancel it first.
-    if latest is not None and not food_vision.is_hud_visible(latest):
+    if latest is not None and not food_vision.is_hud_visible(latest) and not _is_gameplay_hud_visible(latest):
         if dismiss_overeat_confirm(runtime, latest):
             settled = _after_overeat_dismiss()
             if settled is not None:
@@ -233,13 +285,14 @@ def perform_safe_eat(
             if runtime.stopped:
                 return (False, 0, latest)
             latest = runtime.capture()
-            hud_up = food_vision.is_hud_visible(latest)
+            z_hud_up = food_vision.is_hud_visible(latest)
+            hud_up = _is_gameplay_hud_visible(latest, z_hud_visible=z_hud_up)
             st = food_vision.inspect(latest)
             if _is_recovered(latest, st, hud_visible=hud_up):
                 return (True, 1, latest)
             # If pressing Z opened an overeat confirmation modal (occluding the bottom-right HUD),
-            # cancel it immediately and strictly verify the HUD returned without remaining hunger/toast.
-            if not hud_up:
+            # cancel it immediately and wait for the dialog/toast to settle without double-pressing Z.
+            if not z_hud_up and not hud_up:
                 if dismiss_overeat_confirm(runtime, latest):
                     saw_modal = True
                     settled = _after_overeat_dismiss()

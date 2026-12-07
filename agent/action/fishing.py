@@ -58,6 +58,7 @@ from fishing_vision import (
     extract_catch_name,
     format_harvest_summary,
     is_cast_line_active,
+    make_idle_hud_ready_fn,
     recognize_catch_name,
     retract_cast_and_wait,
     run_reel_loop,
@@ -109,6 +110,7 @@ class FishingAction(CustomAction):
         auto_eat: bool,
         exhausted_recoveries: int,
         reason: str,
+        fishing_vision: FishingVision | None = None,
     ) -> tuple[bool, bool, int]:
         """Attempt one fallback `[Z]` eat after a stamina toast.
 
@@ -133,6 +135,7 @@ class FishingAction(CustomAction):
             ref_frame,
             max_attempts=1,
             stamina_toast_active_fn=toast_chk,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
         )
         return (True, ate_ok, next_recoveries)
 
@@ -252,6 +255,7 @@ class FishingAction(CustomAction):
                                 food_vision,
                                 pre_frame,
                                 max_attempts=MAX_EAT_ATTEMPTS,
+                                idle_hud_ready_fn=make_idle_hud_ready_fn(vision),
                             )
                             if after_eat is not None:
                                 pre_frame = after_eat
@@ -314,6 +318,7 @@ class FishingAction(CustomAction):
                             auto_eat=auto_eat,
                             exhausted_recoveries=exhausted_recoveries,
                             reason="检测到角色没有力气无法使用鱼竿",
+                            fishing_vision=vision,
                         )
                         if not cont:
                             break
@@ -369,6 +374,7 @@ class FishingAction(CustomAction):
                                 auto_eat=auto_eat,
                                 exhausted_recoveries=exhausted_recoveries,
                                 reason="检测到角色没有力气无法继续抛竿",
+                                fishing_vision=vision,
                             )
                             if not cont:
                                 break
@@ -438,6 +444,7 @@ class FishingAction(CustomAction):
                             auto_eat=auto_eat,
                             exhausted_recoveries=exhausted_recoveries,
                             reason="检测到角色没有力气无法继续抛竿",
+                            fishing_vision=vision,
                         )
                         if not cont:
                             break
@@ -511,6 +518,7 @@ class FishingAction(CustomAction):
                             auto_eat=auto_eat,
                             exhausted_recoveries=exhausted_recoveries,
                             reason="检测到角色没有力气无法抛竿",
+                            fishing_vision=vision,
                         )
                         if not cont:
                             break

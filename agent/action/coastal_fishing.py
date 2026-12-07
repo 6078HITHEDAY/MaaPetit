@@ -77,6 +77,7 @@ from fishing_vision import (
     is_cast_line_active,
     is_idle_hud,
     is_map_overlay_frame,
+    make_idle_hud_ready_fn,
     recognize_catch_name,
     retract_cast_and_wait,
     run_reel_loop,
@@ -135,6 +136,7 @@ class CoastalFishingAction(CustomAction):
         frame,
         *,
         auto_eat: bool,
+        fishing_vision: FishingVision | None = None,
     ) -> tuple[bool, int, object]:
         """Ensure character is not at 0 hunger before continuing.
 
@@ -159,6 +161,7 @@ class CoastalFishingAction(CustomAction):
             food_vision,
             frame,
             max_attempts=MAX_EAT_ATTEMPTS,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
         )
         if ate_ok:
             if eaten_now > 0:
@@ -176,6 +179,7 @@ class CoastalFishingAction(CustomAction):
         auto_eat: bool,
         exhausted_recoveries: int,
         reason: str,
+        fishing_vision: FishingVision | None = None,
     ) -> tuple[bool, bool, int]:
         if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
             runtime.log(f"{reason}，海岸巡逻钓鱼安全停止。")
@@ -196,6 +200,7 @@ class CoastalFishingAction(CustomAction):
             ref_frame,
             max_attempts=1,
             stamina_toast_active_fn=toast_chk,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
         )
         return (True, ate_ok, next_recoveries)
 
@@ -354,6 +359,7 @@ class CoastalFishingAction(CustomAction):
                 auto_eat=auto_eat,
                 exhausted_recoveries=0,
                 reason="检测到角色没有力气无法抛竿",
+                fishing_vision=vision,
             )
             if not cont:
                 return ("stop", eats_added)
@@ -447,6 +453,7 @@ class CoastalFishingAction(CustomAction):
                     auto_eat=auto_eat,
                     exhausted_recoveries=0,
                     reason="检测到角色没有力气导致抛竿中断",
+                    fishing_vision=vision,
                 )
                 if not cont:
                     return ("stop", eats_added)
@@ -1426,7 +1433,12 @@ class CoastalFishingAction(CustomAction):
 
                 # 3. Pre-patrol zero-hunger check.
                 can_cont, eat_inc, frame = self._ensure_stamina(
-                    runtime, adapter, food_vision, frame, auto_eat=auto_eat
+                    runtime,
+                    adapter,
+                    food_vision,
+                    frame,
+                    auto_eat=auto_eat,
+                    fishing_vision=fishing_vision,
                 )
                 eats += eat_inc
                 if not can_cont:
@@ -1649,6 +1661,7 @@ class CoastalFishingAction(CustomAction):
                                     auto_eat=auto_eat,
                                     exhausted_recoveries=0,
                                     reason="抛竿时检测到角色没有力气",
+                                    fishing_vision=fishing_vision,
                                 )
                                 if not cont:
                                     break

@@ -68,6 +68,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    make_idle_hud_ready_fn,
     recognize_catch_name,
     retract_cast_and_wait,
     run_reel_loop,
@@ -151,6 +152,7 @@ class BazaarBridgeFishingAction(CustomAction):
         frame,
         *,
         auto_eat: bool,
+        fishing_vision: FishingVision | None = None,
     ) -> tuple[bool, int, object]:
         if not food_vision.ready:
             return (True, 0, frame)
@@ -171,6 +173,7 @@ class BazaarBridgeFishingAction(CustomAction):
             food_vision,
             frame,
             max_attempts=MAX_EAT_ATTEMPTS,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
         )
         if ate_ok:
             if eaten_now > 0:
@@ -187,6 +190,7 @@ class BazaarBridgeFishingAction(CustomAction):
         *,
         auto_eat: bool,
         reason: str,
+        fishing_vision: FishingVision | None = None,
     ) -> tuple[bool, bool]:
         if not auto_eat:
             runtime.log(f"{reason}，街市绕桥钓鱼安全停止。")
@@ -206,6 +210,7 @@ class BazaarBridgeFishingAction(CustomAction):
             ref_frame,
             max_attempts=1,
             stamina_toast_active_fn=toast_chk,
+            idle_hud_ready_fn=make_idle_hud_ready_fn(fishing_vision),
         )
         return (True, ate_ok)
 
@@ -663,6 +668,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 check_frame,
                 auto_eat=auto_eat,
                 reason="检测到角色没有力气无法抛竿",
+                fishing_vision=vision,
             )
             if not cont:
                 return ("stop", eats_added)
@@ -788,6 +794,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     frame,
                     auto_eat=auto_eat,
                     reason="检测到角色没有力气导致抛竿中断",
+                    fishing_vision=vision,
                 )
                 if not cont:
                     return ("stop", eats_added)
@@ -1020,7 +1027,12 @@ class BazaarBridgeFishingAction(CustomAction):
                     continue
 
             can_cont, eat_inc, frame = self._ensure_stamina(
-                runtime, adapter, food_vision, frame, auto_eat=auto_eat
+                runtime,
+                adapter,
+                food_vision,
+                frame,
+                auto_eat=auto_eat,
+                fishing_vision=fishing_vision,
             )
             eats_added += eat_inc
             if not can_cont:
@@ -1142,6 +1154,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     aim_res.frame,
                     auto_eat=auto_eat,
                     reason="抛竿时检测到角色没有力气",
+                    fishing_vision=fishing_vision,
                 )
                 if not cont:
                     return ("stop", catches_added, casts_added, eats_added)

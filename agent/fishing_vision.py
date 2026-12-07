@@ -1031,6 +1031,15 @@ def is_idle_hud(vision: FishingVision, frame: np.ndarray | None) -> bool:
 _is_idle_hud = is_idle_hud
 
 
+def make_idle_hud_ready_fn(vision: FishingVision | None):
+    """Return a frame predicate checking idle gameplay HUD (`Tab`/rod icon) when templates are ready."""
+    if vision is None:
+        return None
+    if not (getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False)):
+        return None
+    return lambda frame: is_idle_hud(vision, frame)
+
+
 def is_cast_line_active(vision: FishingVision, frame: np.ndarray | None) -> bool:
     """Return True only when the HUD confirms a fishing line is actively cast/aiming (not idle/eating)."""
     if frame is None or is_idle_hud(vision, frame):
