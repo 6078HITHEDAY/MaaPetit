@@ -3,7 +3,9 @@
 Design follows MaaNikki's resident exploration architecture:
 - Uses `ForegroundSession.coalesce_stop_queries()` and `background_observation()` so
   switching away from the game never triggers focus-loss popups or steals focus.
-- Runs on a lightweight `PeriodicSchedule` (0.28s foreground / 0.55s background).
+- Runs on a lightweight `PeriodicSchedule` (0.20s foreground / 0.50s background
+  when idle, temporarily boosting to 0.05s foreground / 0.10s background once
+  dialogue triggers until the dialogue bubble disappears).
 - Detects 《星布谷地》's exact dialogue bubble (warm cream interior + text +
   top-right `”` watermark), pauses immediately whenever right-side charcoal
   dialogue choice pills or the bottom 3-dot waiting indicator (`○ ○ ○`) are
@@ -421,7 +423,7 @@ class PickupDetector:
 
 @dataclass(frozen=True)
 class DialogueHit:
-    kind: str  # "choice" | "teardrop" | "typing"
+    kind: str  # "choice" | "teardrop" | "typing" | "waiting"
     template: str
     sq_score: float
     cc_score: float
@@ -583,7 +585,7 @@ class DialogueDetector:
                 return True
         return False
 
-    def detect(self, frame: np.ndarray | None) -> DialogueHit | None:
+    def detect(self, frame: np.ndarray | None, *, include_waiting: bool = False) -> DialogueHit | None:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
         if not self._has_cream_bubble_body(frame):
@@ -605,6 +607,8 @@ class DialogueDetector:
             )
         # Pause cleanly on the 3-dot waiting indicator (`○ ○ ○`).
         if self._has_waiting_dots(frame):
+            if include_waiting:
+                return DialogueHit("waiting", "continue_dots.png", 1.0, 1.0)
             return None
 
         ax, ay, aw, ah = ARROW_ROI
@@ -630,10 +634,15 @@ class Exploration(Runtime):
     """Resident assist runner invoked by `MaaPetit_Exploration`."""
 
     # Unified harmonic polling grid (0.10s base + 0.035s coalescing) keeps IPC
-    # screencaps capped at <=10 Hz even when all 11 assist toggles are enabled.
+    # screencaps capped at <=10 Hz when idle even when all 11 assist toggles are enabled.
+    # Once auto-dialogue triggers, it temporarily boosts to a harmonic 0.05s (fg) / 0.10s (bg)
+    # burst cadence until the dialogue bubble disappears.
     COALESCE_WINDOW = 0.035
     FOREGROUND_INTERVAL = 0.20
     BACKGROUND_INTERVAL = 0.50
+    DIALOGUE_ACTIVE_INTERVAL = 0.05
+    DIALOGUE_ACTIVE_BG_INTERVAL = 0.10
+    DIALOGUE_BURST_GRACE = 0.35
     PICKUP_INTERVAL = 0.20
     PICKUP_COOLDOWN = 0.24
     FISHING_INTERVAL = 0.10
@@ -658,9 +667,11 @@ class Exploration(Runtime):
     FOOTPRINTS_COOLDOWN = 1.60
     ENCYCLOPEDIA_INTERVAL = 0.60
     ENCYCLOPEDIA_COOLDOWN = 1.60
-    TYPING_COOLDOWN = 0.30
-    TEARDROP_COOLDOWN = 0.48
-    CHOICE_COOLDOWN = 0.48
+    TYPING_COOLDOWN = 0.12
+    TEARDROP_COOLDOWN = 0.14
+    CHOICE_COOLDOWN = 0.16
+    SAME_TEARDROP_RETRY_GUARD = 0.45
+    SAME_CHOICE_RETRY_GUARD = 0.48
     CLOSING_LINE_GUARD = 1.0
     TYPING_RETRY_GUARD = 1.2
 
@@ -704,6 +715,21 @@ class Exploration(Runtime):
             return True
         diff = np.abs(prev - curr)
         return float(diff.mean()) >= 3.5 or int(np.count_nonzero(diff >= 12)) >= 6
+
+    @classmethod
+    def _dialogue_poll_interval(
+        cls,
+        *,
+        foreground: bool,
+        can_bg_capture: bool,
+        burst_active: bool,
+    ) -> float:
+        if burst_active:
+            if foreground:
+                return cls.DIALOGUE_ACTIVE_INTERVAL
+            if can_bg_capture:
+                return cls.DIALOGUE_ACTIVE_BG_INTERVAL
+        return cls.FOREGROUND_INTERVAL if foreground else cls.BACKGROUND_INTERVAL
 
     def _feature_enabled(self, node: str, default: bool = True) -> bool:
         params = node_action_params(self.context, node)
@@ -1239,10 +1265,14 @@ class Exploration(Runtime):
         last_eat_at = 0.0
         eat_cooldown_until = 0.0
         last_dialogue_seen_at = 0.0
+        dialogue_burst_active = False
+        dialogue_miss_since: float | None = None
         last_teardrop_sig: np.ndarray | None = None
         last_teardrop_at = 0.0
         typing_acted_sig: np.ndarray | None = None
         typing_acted_at = 0.0
+        last_choice_sig: np.ndarray | None = None
+        last_choice_at = 0.0
         bg_key_stall_count = 0
         bg_key_last_sig: np.ndarray | None = None
         bg_use_click_fallback = False
@@ -1271,13 +1301,17 @@ class Exploration(Runtime):
             nonlocal cook_armed_until, cook_reward_seen, cook_reward_done, cook_reward_miss
             nonlocal cook_showcase_seen, cook_showcase_done, cook_showcase_miss, eat_stall_streak
             nonlocal last_eat_at, eat_cooldown_until, last_dialogue_seen_at
+            nonlocal dialogue_burst_active, dialogue_miss_since
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
+            nonlocal last_choice_sig, last_choice_at
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
             nonlocal fp_reject_sig, fp_stalled_sig, enc_reject_sig, enc_stalled_sig
             while not self.stopped:
                 if not adapter.window_alive():
                     raise GameWindowClosed("连接的游戏窗口已经关闭。")
                 if adapter.minimized():
+                    dialogue_burst_active = False
+                    dialogue_miss_since = None
                     if not self._assist_pause(0.25):
                         break
                     continue
@@ -1286,8 +1320,13 @@ class Exploration(Runtime):
                 can_bg_capture = not adapter.capture_requires_foreground
                 now = wall_time.monotonic()
                 if dialogue_on:
-                    schedule.intervals["dialogue"] = (
-                        self.FOREGROUND_INTERVAL if foreground else self.BACKGROUND_INTERVAL
+                    if dialogue_burst_active and not foreground and not can_bg_capture:
+                        dialogue_burst_active = False
+                        dialogue_miss_since = None
+                    schedule.intervals["dialogue"] = self._dialogue_poll_interval(
+                        foreground=foreground,
+                        can_bg_capture=can_bg_capture,
+                        burst_active=dialogue_burst_active,
                     )
                 if pickup_on:
                     schedule.intervals["pickup"] = self.PICKUP_INTERVAL if foreground else 1.00
@@ -1401,112 +1440,185 @@ class Exploration(Runtime):
                                 f"自动节奏挑战第 {rhythm_runs} 场结束（状态：{result.outcome}，完成 {result.rounds} 轮，按键 {result.notes_played} 次{bar_note}）。"
                             )
                             now_r = wall_time.monotonic()
+                            dialogue_burst_active = False
+                            dialogue_miss_since = None
                             for name in due:
                                 schedule.checked(name, now_r, acted=(name == "rhythm"))
                             continue
                     schedule.checked("rhythm", wall_time.monotonic(), acted=rhythm_acted)
 
                 if "dialogue" in due:
-                    hit = self._detector.detect(frame)
                     acted = False
-                    if hit is None:
-                        last_teardrop_sig = None
-                        last_teardrop_at = 0.0
-                        typing_acted_sig = None
-                        typing_acted_at = 0.0
-                        bg_key_stall_count = 0
-                        bg_key_last_sig = None
-                        bg_use_click_fallback = False
-                        _reset_choice_cache()
-                    elif not self.stopped and adapter.window_alive():
-                        dialogue_active_now = True
+                    if frame is not None:
+                        hit = self._detector.detect(frame, include_waiting=True)
                         now_d = wall_time.monotonic()
-                        last_dialogue_seen_at = now_d
-                        is_fg = adapter.foreground()
-                        if hit.kind == "choice":
+                        if hit is None:
                             last_teardrop_sig = None
                             last_teardrop_at = 0.0
                             typing_acted_sig = None
                             typing_acted_at = 0.0
-                            should_pick = (
-                                choice_mode == "first"
-                                or (choice_mode == "single" and hit.choice_count == 1)
-                            )
-                            if should_pick and hit.box is not None:
-                                blocked, matched_kw = self._should_skip_choice_menu(
-                                    frame, hit, choice_blacklist, choice_cache
-                                )
-                                if blocked:
-                                    if matched_kw and choice_cache.get("logged_kw") != matched_kw:
-                                        choice_cache["logged_kw"] = matched_kw
-                                        choice_blocks += 1
-                                        self.log(
-                                            f"检测到友邻/受保护对话选项（命中「{matched_kw}」），已暂停自动选择等待手动操作。",
-                                            detail=True,
-                                        )
-                                else:
-                                    acted = self._click_choice(adapter, hit.box, is_fg)
-                                    schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
-                        elif hit.kind == "teardrop":
+                            last_choice_sig = None
+                            last_choice_at = 0.0
+                            bg_key_stall_count = 0
+                            bg_key_last_sig = None
+                            bg_use_click_fallback = False
                             _reset_choice_cache()
-                            sig = self._bubble_text_sig(frame)
-                            if not is_fg and not bg_use_click_fallback and binding.kind == "key":
-                                if bg_key_last_sig is not None and not self._bubble_text_changed(bg_key_last_sig, sig):
-                                    bg_key_stall_count += 1
-                                    if bg_key_stall_count >= 2:
-                                        bg_use_click_fallback = True
-                                        self.log(
-                                            "后台键盘消息连续 2 次未被游戏响应，已临时切换为短暂借用鼠标的后台点击推进。",
-                                            detail=True,
-                                        )
-                                else:
-                                    bg_key_stall_count = 0
-                                bg_key_last_sig = sig
-                            else:
-                                bg_key_stall_count = 0
-                                bg_key_last_sig = None
-                            last_teardrop_sig = sig
-                            last_teardrop_at = now_d
-                            typing_acted_sig = None
-                            typing_acted_at = 0.0
-                            acted = self._advance_dialogue(
-                                adapter,
-                                is_fg,
-                                prefer_bg_click=bg_use_click_fallback,
-                            )
-                            schedule.cooldowns["dialogue"] = self.TEARDROP_COOLDOWN
-                        elif hit.kind == "typing":
-                            _reset_choice_cache()
-                            sig = self._bubble_text_sig(frame)
-                            is_closing_same_line = (
-                                last_teardrop_sig is not None
-                                and (now_d - last_teardrop_at) < self.CLOSING_LINE_GUARD
-                                and not self._bubble_text_changed(last_teardrop_sig, sig)
-                            )
-                            already_sped = (
-                                typing_acted_sig is not None
-                                and (now_d - typing_acted_at) < self.TYPING_RETRY_GUARD
-                                and not self._bubble_text_changed(typing_acted_sig, sig)
-                            )
-                            if not is_closing_same_line and not already_sped:
-                                acted = self._advance_dialogue(
-                                    adapter,
-                                    is_fg,
-                                    prefer_bg_click=bg_use_click_fallback,
+                            if dialogue_burst_active:
+                                if dialogue_miss_since is None:
+                                    dialogue_miss_since = now_d
+                                elif (now_d - dialogue_miss_since) >= self.DIALOGUE_BURST_GRACE:
+                                    dialogue_burst_active = False
+                                    dialogue_miss_since = None
+                        elif not self.stopped and adapter.window_alive():
+                            dialogue_active_now = True
+                            last_dialogue_seen_at = now_d
+                            dialogue_miss_since = None
+                            is_fg = adapter.foreground()
+                            if hit.kind == "waiting":
+                                last_teardrop_sig = None
+                                last_teardrop_at = 0.0
+                                typing_acted_sig = None
+                                typing_acted_at = 0.0
+                                last_choice_sig = None
+                                last_choice_at = 0.0
+                                _reset_choice_cache()
+                            elif hit.kind == "choice":
+                                typing_acted_sig = None
+                                typing_acted_at = 0.0
+                                should_pick = (
+                                    choice_mode == "first"
+                                    or (choice_mode == "single" and hit.choice_count == 1)
                                 )
-                                if acted:
-                                    typing_acted_sig = sig
-                                    typing_acted_at = now_d
+                                boxes = (
+                                    hit.choice_boxes
+                                    if hit.choice_boxes
+                                    else ((hit.box,) if hit.box is not None else ())
+                                )
+                                curr_choice_sig = (
+                                    self._choice_menu_sig(frame, choice_menu_roi(boxes))
+                                    if boxes
+                                    else None
+                                )
+                                is_same_choice = (
+                                    last_choice_sig is not None
+                                    and curr_choice_sig is not None
+                                    and (now_d - last_choice_at) < self.SAME_CHOICE_RETRY_GUARD
+                                    and not self._bubble_text_changed(last_choice_sig, curr_choice_sig)
+                                )
+                                if should_pick and hit.box is not None:
+                                    if not is_same_choice:
+                                        blocked, matched_kw = self._should_skip_choice_menu(
+                                            frame, hit, choice_blacklist, choice_cache
+                                        )
+                                        if blocked:
+                                            if (
+                                                matched_kw is None
+                                                and int(choice_cache.get("empty_streak", 0)) > 0
+                                            ):
+                                                dialogue_burst_active = True
+                                            else:
+                                                dialogue_burst_active = False
+                                                if matched_kw and choice_cache.get("logged_kw") != matched_kw:
+                                                    choice_cache["logged_kw"] = matched_kw
+                                                    choice_blocks += 1
+                                                    self.log(
+                                                        f"检测到友邻/受保护对话选项（命中「{matched_kw}」），已暂停自动选择等待手动操作。",
+                                                        detail=True,
+                                                    )
+                                        else:
+                                            acted = self._click_choice(adapter, hit.box, is_fg)
+                                            if acted:
+                                                action_ts = wall_time.monotonic()
+                                                last_choice_sig = curr_choice_sig
+                                                last_choice_at = action_ts
+                                                last_teardrop_sig = self._bubble_text_sig(frame)
+                                                last_teardrop_at = action_ts
+                                                schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
+                                            else:
+                                                last_teardrop_sig = None
+                                                last_teardrop_at = 0.0
+                                else:
+                                    dialogue_burst_active = False
                                     last_teardrop_sig = None
                                     last_teardrop_at = 0.0
-                                    schedule.cooldowns["dialogue"] = self.TYPING_COOLDOWN
-                        if acted:
-                            advances += 1
-                            if advances == 1 or advances % 25 == 0:
-                                self.log(
-                                    f"自动对话已触发 {advances} 次（最近状态：{hit.kind} / {hit.template}）。",
-                                    detail=True,
+                            elif hit.kind == "teardrop":
+                                _reset_choice_cache()
+                                last_choice_sig = None
+                                last_choice_at = 0.0
+                                sig = self._bubble_text_sig(frame)
+                                is_same_teardrop = (
+                                    last_teardrop_sig is not None
+                                    and (now_d - last_teardrop_at) < self.SAME_TEARDROP_RETRY_GUARD
+                                    and not self._bubble_text_changed(last_teardrop_sig, sig)
                                 )
+                                if not is_same_teardrop:
+                                    if not is_fg and not bg_use_click_fallback and binding.kind == "key":
+                                        if bg_key_last_sig is not None and not self._bubble_text_changed(bg_key_last_sig, sig):
+                                            bg_key_stall_count += 1
+                                            if bg_key_stall_count >= 2:
+                                                bg_use_click_fallback = True
+                                                self.log(
+                                                    "后台键盘消息连续 2 次未被游戏响应，已临时切换为短暂借用鼠标的后台点击推进。",
+                                                    detail=True,
+                                                )
+                                        else:
+                                            bg_key_stall_count = 0
+                                        bg_key_last_sig = sig
+                                    else:
+                                        bg_key_stall_count = 0
+                                        bg_key_last_sig = None
+                                    acted = self._advance_dialogue(
+                                        adapter,
+                                        is_fg,
+                                        prefer_bg_click=bg_use_click_fallback,
+                                    )
+                                    if acted:
+                                        last_teardrop_sig = sig
+                                        last_teardrop_at = wall_time.monotonic()
+                                        typing_acted_sig = None
+                                        typing_acted_at = 0.0
+                                        schedule.cooldowns["dialogue"] = self.TEARDROP_COOLDOWN
+                            elif hit.kind == "typing":
+                                _reset_choice_cache()
+                                last_choice_sig = None
+                                last_choice_at = 0.0
+                                sig = self._bubble_text_sig(frame)
+                                is_closing_same_line = (
+                                    last_teardrop_sig is not None
+                                    and (now_d - last_teardrop_at) < self.CLOSING_LINE_GUARD
+                                    and not self._bubble_text_changed(last_teardrop_sig, sig)
+                                )
+                                already_sped = (
+                                    typing_acted_sig is not None
+                                    and (now_d - typing_acted_at) < self.TYPING_RETRY_GUARD
+                                    and not self._bubble_text_changed(typing_acted_sig, sig)
+                                )
+                                if not is_closing_same_line and not already_sped:
+                                    acted = self._advance_dialogue(
+                                        adapter,
+                                        is_fg,
+                                        prefer_bg_click=bg_use_click_fallback,
+                                    )
+                                    if acted:
+                                        typing_acted_sig = sig
+                                        typing_acted_at = wall_time.monotonic()
+                                        last_teardrop_sig = None
+                                        last_teardrop_at = 0.0
+                                        schedule.cooldowns["dialogue"] = self.TYPING_COOLDOWN
+                            if acted:
+                                dialogue_burst_active = True
+                                dialogue_miss_since = None
+                                advances += 1
+                                if advances == 1 or advances % 25 == 0:
+                                    self.log(
+                                        f"自动对话已触发 {advances} 次（最近状态：{hit.kind} / {hit.template}）。",
+                                        detail=True,
+                                    )
+                    schedule.intervals["dialogue"] = self._dialogue_poll_interval(
+                        foreground=adapter.foreground(),
+                        can_bg_capture=can_bg_capture,
+                        burst_active=dialogue_burst_active,
+                    )
                     schedule.checked("dialogue", wall_time.monotonic(), acted=acted)
 
                 # Priority: check zero-stamina auto-eat on its own 0.80s cadence OR lazily
@@ -1654,7 +1766,7 @@ class Exploration(Runtime):
                     in_dialogue_guard = dialogue_active_now or (now_p - last_dialogue_seen_at) < 0.55
                     if not in_dialogue_guard and frame is not None and adapter.foreground() and not self.stopped:
                         # If dialogue_on is disabled, still double-check no dialogue bubble is open.
-                        if not dialogue_on and self._detector.ready and self._detector.detect(frame) is not None:
+                        if not dialogue_on and self._detector.ready and self._detector.detect(frame, include_waiting=True) is not None:
                             last_dialogue_seen_at = now_p
                         else:
                             p_hit = self._pickup.detect(frame, runtime=self)

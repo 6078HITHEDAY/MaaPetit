@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -719,6 +720,364 @@ class TestResidentCollectionClaimAssist(unittest.TestCase):
         )
         self.assertEqual(got_stuck, 0)
         self.assertEqual(len(scrolls_stuck), 1)
+
+
+def _make_dialogue_text_frame(seed: int) -> np.ndarray:
+    """Create a 1280x720 frame with a distinct dark-ink bar inside the dialogue bubble interior."""
+    frame = np.full((720, 1280, 3), (212, 234, 236), dtype=np.uint8)
+    y0 = 560 + (seed % 4) * 20
+    x0 = 400 + (seed % 5) * 60
+    frame[y0 : y0 + 18, x0 : x0 + 180] = (55, 60, 72)
+    return frame
+
+
+class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
+    def _run_dialogue_timeline(
+        self,
+        *,
+        timeline_fn,
+        stop_at: float,
+        foreground: bool = True,
+        capture_requires_foreground: bool = False,
+        choice_mode: str = "first",
+        ocr_texts_by_t=None,
+    ):
+        from daily import exploration as exp_mod
+        from daily.exploration import DialogueHit, Exploration
+        from game_keys import Binding
+
+        clock = [0.0]
+        captures: list[float] = []
+        advances: list[tuple[float, bool]] = []
+        choice_clicks: list[float] = []
+        bg_keys: list[float] = []
+        bg_clicks: list[float] = []
+
+        class _FakeJob:
+            succeeded = True
+
+            def wait(self):
+                return self
+
+        class _FakeController:
+            def post_click_key(self, code: int):
+                del code
+                advances.append((round(clock[0], 4), False))
+                return _FakeJob()
+
+            def post_click(self, x: int, y: int):
+                del x, y
+                choice_clicks.append(round(clock[0], 4))
+                return _FakeJob()
+
+        class _FakeAdapter:
+            def __init__(self) -> None:
+                self.capture_requires_foreground = capture_requires_foreground
+
+            def window_alive(self) -> bool:
+                return True
+
+            def minimized(self) -> bool:
+                return False
+
+            def foreground(self) -> bool:
+                return foreground
+
+            def capturable(self) -> bool:
+                return not capture_requires_foreground
+
+            def click_window_key(self, code: int, pause_fn, *, seconds: float = 0.06) -> bool:
+                del code
+                pause_fn(seconds)
+                bg_keys.append(round(clock[0], 4))
+                advances.append((round(clock[0], 4), False))
+                return True
+
+            def click_window_pos(self, x: int, y: int, pause_fn, *, seconds: float = 0.06, ref_size=None) -> bool:
+                del x, y, ref_size
+                pause_fn(seconds)
+                bg_clicks.append(round(clock[0], 4))
+                advances.append((round(clock[0], 4), True))
+                return True
+
+            def release(self) -> None:
+                return None
+
+        class _FakeClock:
+            @staticmethod
+            def monotonic() -> float:
+                return clock[0]
+
+            @staticmethod
+            def sleep(sec: float) -> None:
+                clock[0] += max(0.0, float(sec))
+
+        class _FakeDetector:
+            ready = True
+
+            def detect(self, frame, *, include_waiting: bool = False):
+                hit = getattr(frame, "hit", None)
+                if hit is not None and hit.kind == "waiting" and not include_waiting:
+                    return None
+                return hit
+
+        class _TaggedFrame(np.ndarray):
+            hit: DialogueHit | None = None
+
+        def _tag(arr: np.ndarray, hit: DialogueHit | None):
+            view = arr.view(_TaggedFrame)
+            view.hit = hit
+            return view
+
+        exp = object.__new__(Exploration)
+        exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+        exp.controller = _FakeController()
+        exp.game_keys = SimpleNamespace(get=lambda name: Binding("key", ord("F") if name == "skip" else 32))
+        exp._input = _FakeAdapter()
+        exp._detector = _FakeDetector()
+        exp._pickup = SimpleNamespace(ready=False)
+        exp._fishing_vision = None
+        exp._food_vision = None
+        exp._tongs_vision = None
+        exp._bug_vision = None
+        exp._rhythm_vision = None
+        exp._cooking_vision = None
+        exp._collection_vision = None
+        exp._tool_tab_tpl = None
+        exp._last_frame_size_error = None
+        exp.frame_viewport = None
+        exp._viewport_generation = None
+        exp.log = lambda *_a, **_kw: None
+        exp._foreground_input = lambda: exp._input
+        exp._feature_enabled = lambda node, default=True: node == "MaaPetit_Assist_Dialogue"
+        exp._choice_mode = lambda: choice_mode
+        exp._choice_blacklist_config = lambda: (True, (), exp_mod.DEFAULT_DIALOGUE_CHOICE_BLACKLIST)
+        exp._input_viewport = lambda: SimpleNamespace(to_capture=lambda x, y: (x, y), frame_size=(1280, 720))
+
+        def _fake_ocr(*, roi=None, frame=None):
+            del roi, frame
+            texts = ocr_texts_by_t(clock[0]) if ocr_texts_by_t is not None else []
+            return [SimpleNamespace(text=t, box=(900, 300, 120, 40)) for t in texts]
+
+        exp.ocr = _fake_ocr
+
+        def _capture_assist():
+            t = round(clock[0], 4)
+            captures.append(t)
+            arr, hit = timeline_fn(t)
+            if clock[0] >= stop_at:
+                exp.context.tasker.stopping = True
+            return _tag(arr, hit)
+
+        exp._capture_assist = _capture_assist
+
+        with patch.object(exp_mod, "wall_time", _FakeClock), patch.object(exp_mod, "active_session", lambda: None):
+            exp.run_assist()
+
+        return {
+            "captures": captures,
+            "advances": advances,
+            "choice_clicks": choice_clicks,
+            "bg_keys": bg_keys,
+            "bg_clicks": bg_clicks,
+        }
+
+    def test_dialogue_detector_include_waiting_preserves_default_and_reports_dots(self) -> None:
+        from daily.exploration import DialogueDetector, QUOTE_ROI
+
+        detector = DialogueDetector()
+        if not detector.ready or detector._quote_template is None:
+            self.skipTest("dialogue templates missing")
+
+        # Build a valid warm-cream dialogue bubble with quote watermark, ink text, and 3 waiting dots.
+        frame = np.full((720, 1280, 3), (212, 234, 236), dtype=np.uint8)
+        frame[570:595, 420:760] = (55, 65, 80)  # dialogue ink
+        _, q_bgr, q_alpha = detector._quote_template
+        qx, qy, _, _ = QUOTE_ROI
+        qh, qw = q_bgr.shape[:2]
+        alpha = q_alpha[:, :, None].astype(np.float32) / 255.0
+        dst = frame[qy : qy + qh, qx : qx + qw].astype(np.float32)
+        frame[qy : qy + qh, qx : qx + qw] = np.clip(q_bgr.astype(np.float32) * alpha + dst * (1.0 - alpha), 0, 255).astype(np.uint8)
+        # Draw 3 aligned golden waiting dots in y=666..688, x=610..672.
+        for dx in (616, 636, 656):
+            frame[672:682, dx : dx + 10] = (90, 190, 235)
+
+        self.assertIsNone(detector.detect(frame))
+        hit = detector.detect(frame, include_waiting=True)
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        self.assertEqual(hit.kind, "waiting")
+
+    def test_auto_dialogue_boosts_to_high_frequency_until_bubble_disappears(self) -> None:
+        from daily.exploration import DialogueHit, Exploration
+
+        blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
+        line1_typing = _make_dialogue_text_frame(0)
+        line1_full = _make_dialogue_text_frame(1)
+        line2_full = _make_dialogue_text_frame(2)
+
+        # Timeline:
+        # [0.00, 0.55): idle (no bubble) -> should poll at 0.20s
+        # [0.55, 0.72): Line 1 typing -> triggers F at t=0.60, enters burst mode
+        # [0.72, 0.90): Line 1 teardrop -> advances at t=0.72; stays visible until 0.90 (same-teardrop guard prevents double F)
+        # [0.90, 1.05): Line 2 teardrop -> different text breaks guard immediately! advances right after 0.90
+        # [1.05, 1.20): Line 2 closing (typing, same text) -> closing-line guard blocks stray F
+        # [1.20, 2.30]: Bubble gone -> exits burst after DIALOGUE_BURST_GRACE (0.35s) and returns to 0.20s idle!
+        def _timeline(t: float):
+            if t < 0.55:
+                return blank, None
+            if t < 0.72:
+                return line1_typing, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            if t < 0.90:
+                return line1_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
+            if t < 1.05:
+                return line2_full, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
+            if t < 1.20:
+                return line2_full, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            return blank, None
+
+        res = self._run_dialogue_timeline(timeline_fn=_timeline, stop_at=2.25)
+        captures = res["captures"]
+        adv_times = [t for t, _ in res["advances"]]
+
+        # 1. Idle polling before dialogue stayed at 0.20s (t=0.0, 0.2, 0.4, 0.6).
+        idle_before = [t for t in captures if t <= 0.61]
+        self.assertEqual([round(t, 2) for t in idle_before], [0.0, 0.2, 0.4, 0.6])
+
+        # 2. Exactly 3 clean advances: Line 1 typing (0.60), Line 1 teardrop (0.72), Line 2 teardrop (~0.90).
+        #    Zero double-F on same teardrop (0.72..0.90) and zero stray F on closing bubble (1.05..1.20)!
+        self.assertEqual(len(adv_times), 3, f"unexpected advance times: {adv_times}")
+        self.assertAlmostEqual(adv_times[0], 0.60, places=2)
+        self.assertAlmostEqual(adv_times[1], 0.72, places=2)
+        self.assertLessEqual(adv_times[2], 0.95)
+
+        # 3. During active dialogue (0.72..1.55), polling ran at high frequency (0.05s steps).
+        active_gaps = [
+            round(b - a, 3)
+            for a, b in zip(captures, captures[1:])
+            if 0.85 <= a <= 1.50
+        ]
+        self.assertTrue(
+            any(gap <= Exploration.DIALOGUE_ACTIVE_INTERVAL + 0.01 for gap in active_gaps),
+            f"expected high-frequency burst gaps <= 0.06s, got {active_gaps}",
+        )
+
+        # 4. After bubble disappeared (1.20) + grace (0.35 -> ~1.55), polling dropped back to 0.20s!
+        idle_after_gaps = [
+            round(b - a, 3)
+            for a, b in zip(captures, captures[1:])
+            if a >= 1.65
+        ]
+        self.assertTrue(len(idle_after_gaps) >= 2, f"expected idle ticks after burst exit: {captures}")
+        for gap in idle_after_gaps:
+            self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
+
+    def test_waiting_dots_hold_high_frequency_and_blacklisted_choice_drops_burst(self) -> None:
+        from daily.exploration import DialogueHit, Exploration
+
+        line1 = _make_dialogue_text_frame(0)
+        line2 = _make_dialogue_text_frame(3)
+        choice_box = (860, 280, 180, 44)
+
+        # Timeline:
+        # [0.00, 0.10): Line 1 typing -> triggers burst at t=0.00
+        # [0.10, 0.40): Waiting dots (`○ ○ ○`) -> no F pressed, stays in high-freq burst!
+        # [0.40, 0.55): Line 2 teardrop -> caught quickly (within 0.05s of 0.40)!
+        # [0.55, 1.50]: Blacklisted choice menu ("聊一聊") -> pauses and drops burst back to 0.20s!
+        def _timeline(t: float):
+            if t < 0.10:
+                return line1, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            if t < 0.40:
+                return line1, DialogueHit("waiting", "continue_dots.png", 1.0, 1.0)
+            if t < 0.55:
+                return line2, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
+            return line2, DialogueHit("choice", "choice_1", 1.0, 1.0, box=choice_box, choice_count=1, choice_boxes=(choice_box,))
+
+        res = self._run_dialogue_timeline(
+            timeline_fn=_timeline,
+            stop_at=1.45,
+            ocr_texts_by_t=lambda _t: ["聊一聊"],
+        )
+        captures = res["captures"]
+        adv_times = [t for t, _ in res["advances"]]
+
+        # Must advance Line 1 typing at 0.00 and Line 2 teardrop right at ~0.40 (never during waiting dots 0.10..0.40).
+        self.assertEqual(len(adv_times), 2, f"unexpected advance times: {adv_times}")
+        self.assertAlmostEqual(adv_times[0], 0.00, places=2)
+        self.assertTrue(0.40 <= adv_times[1] <= 0.46, f"line 2 after waiting dots was slow: {adv_times}")
+        self.assertEqual(res["choice_clicks"], [])
+
+        # While paused on blacklisted choice menu (t >= 0.70), polling must have relaxed back to 0.20s.
+        paused_gaps = [round(b - a, 3) for a, b in zip(captures, captures[1:]) if a >= 0.70]
+        self.assertTrue(len(paused_gaps) >= 2, f"expected relaxed ticks on paused choice: {captures}")
+        for gap in paused_gaps:
+            self.assertAlmostEqual(gap, Exploration.FOREGROUND_INTERVAL, delta=0.02)
+
+    def test_background_burst_boosts_to_10hz_without_false_stall_fallback(self) -> None:
+        from daily.exploration import DialogueHit, Exploration
+
+        blank = np.full((720, 1280, 3), (80, 110, 90), dtype=np.uint8)
+        line1 = _make_dialogue_text_frame(0)
+        line2 = _make_dialogue_text_frame(2)
+
+        # Background capture supported:
+        # [0.00, 0.90): idle -> polls at 0.50s (t=0.0, 0.5)
+        # [0.90, 1.35): Line 1 teardrop -> advances at t=1.00; stays visible briefly until 1.35 (no stall fallback!)
+        # [1.35, 1.55): Line 2 teardrop -> advances quickly in background burst (0.10s cadence)!
+        # [1.55, 3.20]: Bubble gone -> exits burst and returns to 0.50s background idle!
+        def _timeline(t: float):
+            if t < 0.90:
+                return blank, None
+            if t < 1.35:
+                return line1, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
+            if t < 1.55:
+                return line2, DialogueHit("teardrop", "continue_gold.png", 0.99, 0.99)
+            return blank, None
+
+        res = self._run_dialogue_timeline(
+            timeline_fn=_timeline,
+            stop_at=3.10,
+            foreground=False,
+            capture_requires_foreground=False,
+        )
+        captures = res["captures"]
+        self.assertEqual(len(res["bg_keys"]), 2, f"expected 2 bg key advances, got {res['bg_keys']}")
+        self.assertEqual(res["bg_clicks"], [], "high-freq bg polling must not falsely trigger click fallback")
+        # Idle before dialogue stayed at 0.50s; after burst exit (>= 2.00) returned to 0.50s.
+        idle_after_gaps = [round(b - a, 3) for a, b in zip(captures, captures[1:]) if a >= 2.05]
+        self.assertTrue(len(idle_after_gaps) >= 1, f"expected bg idle ticks: {captures}")
+        for gap in idle_after_gaps:
+            self.assertAlmostEqual(gap, Exploration.BACKGROUND_INTERVAL, delta=0.03)
+
+    def test_choice_click_guards_fading_pill_and_old_question_then_advances_reply_fast(self) -> None:
+        from daily.exploration import DialogueHit
+
+        question_frame = _make_dialogue_text_frame(0)
+        question_frame[280:324, 860:1040] = (42, 46, 53)
+        question_frame[295:312, 885:985] = (235, 235, 235)
+        reply_frame = _make_dialogue_text_frame(3)
+        choice_box = (860, 280, 180, 44)
+
+        # Timeline:
+        # [0.00, 0.28): Choice pill visible (safe text "好的") -> clicked at t=0.00; stays fading until 0.28 (must not double-click!)
+        # [0.28, 0.38): Choice pill gone, old question bubble lingers without teardrop -> closing guard blocks stray F!
+        # [0.38, 0.60]: NPC reply typing appears -> immediately speeds up within burst cadence!
+        def _timeline(t: float):
+            if t < 0.28:
+                return question_frame, DialogueHit("choice", "choice_1", 1.0, 1.0, box=choice_box, choice_count=1, choice_boxes=(choice_box,))
+            if t < 0.38:
+                return question_frame, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+            return reply_frame, DialogueHit("typing", "bubble_quote.png", 0.99, 0.99)
+
+        res = self._run_dialogue_timeline(
+            timeline_fn=_timeline,
+            stop_at=0.55,
+            ocr_texts_by_t=lambda _t: ["好的"],
+        )
+        self.assertEqual(len(res["choice_clicks"]), 1, f"should click fading choice once: {res['choice_clicks']}")
+        adv_times = [t for t, _ in res["advances"]]
+        self.assertEqual(len(adv_times), 1, f"should advance reply once without stray F on old question: {adv_times}")
+        self.assertTrue(0.38 <= adv_times[0] <= 0.45, f"reply advance should happen rapidly after 0.38: {adv_times}")
 
 
 if __name__ == "__main__":
