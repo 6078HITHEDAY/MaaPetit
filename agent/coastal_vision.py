@@ -1334,6 +1334,54 @@ def extend_ocean_with_surf(
     return cv2.resize(out_s, (w, h), interpolation=cv2.INTER_NEAREST)
 
 
+def _row_shoreline_edge(
+    row: np.ndarray,
+    ocean_side: str,
+    *,
+    center_x: int,
+    bridge_px: int = 48,
+    min_run_px: int = 25,
+) -> float | None:
+    """提取单行内属于当前巡逻海侧（`ocean_side`）的陆海交界点 `x`。
+
+    在细长半岛、岬角或圆弧凸滩尖端，海面会从画面顶端同时绕到角色左右两侧并连成同一连通域；
+    若简单取整行最左/最右像素，会将半岛另一侧的对岸海面错当成本侧岸线，导致镜头左右来回抖动。
+    此处先合并 `< bridge_px` 的碎浪空隙得到连续海面区段，再以角色所在陆地中心列 `center_x`
+    为参考，只选取当前海侧的陆海交界，同时完整保留 90° 内凹深水墙横跨画面时的内陆转向信号。
+    """
+    xs = np.nonzero(row)[0]
+    if xs.size < min_run_px:
+        return None
+    gaps = np.nonzero(np.diff(xs) >= bridge_px)[0]
+    starts = np.concatenate(([0], gaps + 1))
+    ends = np.concatenate((gaps, [xs.size - 1]))
+    runs = [
+        (int(xs[s]), int(xs[e]))
+        for s, e in zip(starts, ends)
+        if (int(xs[e]) - int(xs[s]) + 1) >= min_run_px
+    ]
+    if not runs:
+        return None
+
+    w = int(row.size)
+    if ocean_side == "right":
+        for idx, (r0, r1) in enumerate(runs):
+            if r0 <= center_x <= r1:
+                if idx + 1 < len(runs) and (runs[idx + 1][0] - r1) >= 100 and r0 <= 120:
+                    return float(runs[idx + 1][0])
+                return float(r0)
+        right_runs = [r for r in runs if r[0] > center_x]
+        return float(right_runs[0][0]) if right_runs else None
+
+    for idx, (r0, r1) in enumerate(runs):
+        if r0 <= center_x <= r1:
+            if idx - 1 >= 0 and (r0 - runs[idx - 1][1]) >= 100 and r1 >= (w - 120):
+                return float(runs[idx - 1][1])
+            return float(r1)
+    left_runs = [r for r in runs if r[1] < center_x]
+    return float(left_runs[-1][1]) if left_runs else None
+
+
 def analyze_coastline(
     bgr: np.ndarray,
     ocean_side: str,
@@ -1373,12 +1421,11 @@ def analyze_coastline(
 
     ahead_xs: list[float] = []
     side_xs: list[float] = []
+    center_x = fw // 2
     for y in range(140, 500, 10):
-        row = side_ocean[y, :]
-        xs = np.nonzero(row)[0]
-        if xs.size < 25:
+        edge_x = _row_shoreline_edge(side_ocean[y, :], ocean_side, center_x=center_x)
+        if edge_x is None:
             continue
-        edge_x = float(xs[-1]) if ocean_side == "left" else float(xs[0])
         if y <= 330:
             ahead_xs.append(edge_x)
         elif y >= 360:

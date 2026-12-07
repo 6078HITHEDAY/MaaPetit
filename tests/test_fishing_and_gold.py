@@ -3216,6 +3216,51 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             self.assertTrue(all(abs(x - 45.0) < 1e-6 for x in offsets_seen), offsets_seen)
             self.assertTrue(any(expected_tag in m for m in logs), f"missing {expected_tag} in {logs}")
 
+    def test_analyze_coastline_ignores_opposite_side_peninsula_ocean_and_eliminates_jitter(self) -> None:
+        h, w = 720, 1280
+        dummy = np.zeros((h, w, 3), dtype=np.uint8)
+
+        # 1. Rounded peninsula tip (ocean_side="right"): ocean wraps across top (y<120) connecting
+        #    left-side sea (x=120..420, y=120..260) and right-side sea (x=820..1279, y=120..500)
+        #    into ONE connected component. Must trace right edge (820), NEVER snap left to 120!
+        pen_r = np.zeros((h, w), dtype=np.uint8)
+        pen_r[:120, :] = 255
+        pen_r[120:260, 120:420] = 255
+        pen_r[120:500, 820:] = 255
+        st_r = cv_mod.analyze_coastline(dummy, "right", ocean_mask=pen_r, desired_offset_px=45.0)
+        self.assertIsNotNone(st_r.ahead_x)
+        assert st_r.ahead_x is not None
+        self.assertGreaterEqual(st_r.ahead_x, 815.0)
+        self.assertGreater(st_r.steer_err_x, 100.0)
+
+        # 2. Mirror peninsula tip (ocean_side="left"): must trace left edge (459), NEVER snap right to 1160!
+        pen_l = np.zeros((h, w), dtype=np.uint8)
+        pen_l[:120, :] = 255
+        pen_l[120:500, :460] = 255
+        pen_l[120:260, 860:1160] = 255
+        st_l = cv_mod.analyze_coastline(dummy, "left", ocean_mask=pen_l, desired_offset_px=45.0)
+        self.assertIsNotNone(st_l.ahead_x)
+        assert st_l.ahead_x is not None
+        self.assertLessEqual(st_l.ahead_x, 465.0)
+        self.assertLess(st_l.steer_err_x, -100.0)
+
+        # 3. Genuine unbroken 90-deg concave bay dead ahead on right (x=0..1279 at y=140..330):
+        #    must still report ahead_x=0 so patrol steers inland (left).
+        bay_r = np.zeros((h, w), dtype=np.uint8)
+        bay_r[:340, :] = 255
+        bay_r[340:500, 820:] = 255
+        st_bay = cv_mod.analyze_coastline(dummy, "right", ocean_mask=bay_r, desired_offset_px=45.0)
+        self.assertEqual(st_bay.ahead_x, 0.0)
+        self.assertLess(st_bay.steer_err_x, -300.0)
+
+        # 4. Offshore rock (60px wide) inside active right sea: must keep near shore (760), not jump to 900.
+        rock_r = np.zeros((h, w), dtype=np.uint8)
+        rock_r[120:500, 760:840] = 255
+        rock_r[120:500, 900:] = 255
+        rock_r[:120, 760:] = 255
+        st_rock = cv_mod.analyze_coastline(dummy, "right", ocean_mask=rock_r, desired_offset_px=45.0)
+        self.assertEqual(st_rock.ahead_x, 760.0)
+
 
 if __name__ == "__main__":
     unittest.main()
