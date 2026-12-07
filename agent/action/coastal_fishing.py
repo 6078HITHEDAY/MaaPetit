@@ -208,8 +208,9 @@ def _should_patrol_sprint(
     turn_in_place: bool = False,
     stall_ticks: int = 0,
     currently_sprinting: bool = False,
+    straight_patrol_ticks: int = 3,
 ) -> bool:
-    """判定海钓巡逻当前帧是否应开启无体力奔跑（海岸偏移带 `135 / 155 px` 滞回，遇前方凹湾提前刹车）。"""
+    """判定海钓巡逻当前帧是否应开启无体力奔跑（直道收紧 `95 / 125 px` + 连续直道确认，弯道提前降速防冲出海边）。"""
     if (
         (not walking)
         or has_fish_candidate
@@ -217,14 +218,50 @@ def _should_patrol_sprint(
         or pier_seen_ticks > 0
         or turn_in_place
         or stall_ticks > 0
-        or float(ocean_ratio) < 0.14
-        or float(front_ocean_ratio) >= 0.35
     ):
+        return False
+    min_ocean = 0.14 if currently_sprinting else 0.18
+    max_front = 0.35 if currently_sprinting else 0.25
+    if float(ocean_ratio) < min_ocean or float(front_ocean_ratio) >= max_front:
+        return False
+    if (not currently_sprinting) and int(straight_patrol_ticks) < 3:
         return False
     if err_x is None:
         return True
-    err_limit = 155.0 if currently_sprinting else 135.0
+    err_limit = 125.0 if currently_sprinting else 95.0
     return abs(float(err_x)) <= err_limit
+
+
+def _patrol_steer_step(
+    ocean_side: str,
+    err_x: float,
+    last_err_x: float,
+) -> tuple[bool, bool, int]:
+    """计算海岸巡逻转向动作：`(need_pivot, turning_seaward, dx)`。
+
+    - 海岸线向海侧急弯拉远（`seaward_err > 165 px`）时提前停步原地转向海侧，防止继续前冲脱岸；
+    - 持续同向过弯（`abs(err_x) >= 95 px` 且无来回摆动）时提高转向增益，显著收小弯道外摆弧度。
+    """
+    err = float(err_x)
+    prev = float(last_err_x)
+    seaward_err = -err if ocean_side == "left" else err
+    turning_seaward = seaward_err > 165.0
+    if turning_seaward or abs(err) > 215.0:
+        dx = int(max(-260, min(260, round(err * 0.50))))
+        return (True, turning_seaward, dx)
+    if abs(err) <= 38.0:
+        return (False, False, 0)
+    if prev * err < 0.0 and abs(prev) < 180.0:
+        gain = 0.20
+        cap = 145
+    elif abs(err) >= 95.0 and prev * err > 0.0:
+        gain = 0.42
+        cap = 165
+    else:
+        gain = 0.28
+        cap = 145
+    dx = int(max(-cap, min(cap, round(err * gain))))
+    return (False, False, dx if abs(dx) >= 12 else 0)
 
 
 def _apply_concave_bay_steering(
@@ -1017,7 +1054,26 @@ class CoastalFishingAction(CustomAction):
                 runtime.sleep(0.08)
                 f = runtime.capture()
                 oc, _ = segment_coastal_scene(f, tracker=tracker)
-                if float(np.mean(oc > 0)) >= 0.05:
+                oc_r = float(np.mean(oc > 0))
+                if oc_r >= 0.05:
+                    if oc_r < 0.14:
+                        # Only a distant ocean sliver is visible from inland: walk toward it
+                        # before declaring recovery so patrol doesn't resume marooned inland.
+                        self._walk_guarded(
+                            runtime,
+                            adapter,
+                            ("forward",),
+                            2.2,
+                            ocean_side=None,
+                            tracker=tracker,
+                            stop_on_front_ocean=True,
+                        )
+                        if runtime.stopped:
+                            return (None, False)
+                        f2 = runtime.capture()
+                        oc2, _ = segment_coastal_scene(f2, tracker=tracker)
+                        if float(np.mean(oc2 > 0)) >= 0.05:
+                            f, oc = f2, oc2
                     return (_align_side_on_ocean(f, oc), True)
             return (None, False)
 
@@ -2253,6 +2309,7 @@ class CoastalFishingAction(CustomAction):
         lost_coast_ticks = 0
         turn_in_place_ticks = 0
         turn_in_place_yaw_accum = 0
+        straight_patrol_ticks = 0
         last_turnaround_walk = -999.0
         last_inland_nudge_walk = -999.0
         quick_stall_streak = 0
@@ -3127,25 +3184,22 @@ class CoastalFishingAction(CustomAction):
                     side_x=getattr(coast, "side_x", None),
                 )
 
-                if abs(err_x) > 215.0:
+                need_pivot, turning_seaward, steer_dx = _patrol_steer_step(ocean_side, err_x, last_err_x)
+                if need_pivot:
                     _sync_sprint(frame, now, want=False)
+                    straight_patrol_ticks = 0
                     # Sharp bend (90-deg outward shoal corner / cape / bay): rotate in place first
-                    # (~4-5 ticks ~= 80-95 deg) before stepping forward so outward 90-deg corners
-                    # re-lock onto the continuing coastline without marching diagonally into wide
-                    # inland shallows. Only step seaward at tick 5 if the ocean is still far off.
+                    # (~4-5 ticks ~= 80-95 deg) before stepping forward so outward corners re-lock
+                    # onto the continuing coastline without marching diagonally off the beach.
                     if walking:
                         adapter._up(fwd_b)
                         walking = False
-                    dx = int(max(-260, min(260, round(err_x * 0.50))))
+                    dx = steer_dx
                     relative_camera(runtime.controller, dx, 0)
                     last_err_x = err_x
                     prev_motion_frame = None
                     turn_in_place_ticks += 1
                     turn_in_place_yaw_accum += dx
-                    turning_seaward = (
-                        (ocean_side == "left" and err_x < -215.0)
-                        or (ocean_side == "right" and err_x > 215.0)
-                    )
                     if (
                         turn_in_place_ticks == 5
                         and turning_seaward
@@ -3216,11 +3270,8 @@ class CoastalFishingAction(CustomAction):
                 turn_in_place_ticks = 0
                 turn_in_place_yaw_accum = 0
 
-                if abs(err_x) > 38.0:
-                    gain = 0.20 if (last_err_x * err_x < 0 and abs(last_err_x) < 180.0) else 0.28
-                    dx = int(max(-145, min(145, round(err_x * gain))))
-                    if abs(dx) >= 12:
-                        relative_camera(runtime.controller, dx, 0)
+                if steer_dx != 0:
+                    relative_camera(runtime.controller, steer_dx, 0)
                 last_err_x = err_x
 
                 # 7. Hold forward key to patrol along the shoreline & sync no-stamina auto-sprint.
@@ -3230,6 +3281,19 @@ class CoastalFishingAction(CustomAction):
                     prev_motion_frame = frame
                     prev_motion_at = now
                     stall_ticks = 0
+                    straight_patrol_ticks = 0
+                if (
+                    abs(err_x) <= 95.0
+                    and coast.ocean_ratio >= 0.18
+                    and coast.front_ocean_ratio < 0.25
+                    and pier_seen_ticks == 0
+                    and stall_ticks == 0
+                    and not castable
+                    and fish_confirm_streak == 0
+                ):
+                    straight_patrol_ticks = min(10, straight_patrol_ticks + 1)
+                else:
+                    straight_patrol_ticks = 0
                 want_sprint = _should_patrol_sprint(
                     walking=walking,
                     err_x=err_x,
@@ -3241,6 +3305,7 @@ class CoastalFishingAction(CustomAction):
                     turn_in_place=False,
                     stall_ticks=stall_ticks,
                     currently_sprinting=_safe_is_sprinting(frame),
+                    straight_patrol_ticks=straight_patrol_ticks,
                 )
                 _sync_sprint(frame, now, want=want_sprint)
 

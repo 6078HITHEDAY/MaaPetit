@@ -153,8 +153,9 @@ class TestSprintDetectionAndControl(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             cf_mod._ensure_patrol_sprint(rt, ad, frame, now=5.0, last_toggle_at=-999.0, want_sprint=True, is_sprinting_fn=lambda _f: False, sleep_fn=_boom)
         self.assertEqual([op for op, _ in ad.events], ["down", "up"])
-        self.assertFalse(cf_mod._should_patrol_sprint(walking=True, err_x=145.0, ocean_ratio=0.25, currently_sprinting=False))
-        self.assertTrue(cf_mod._should_patrol_sprint(walking=True, err_x=145.0, ocean_ratio=0.25, currently_sprinting=True))
+        self.assertFalse(cf_mod._should_patrol_sprint(walking=True, err_x=110.0, ocean_ratio=0.25, currently_sprinting=False))
+        self.assertTrue(cf_mod._should_patrol_sprint(walking=True, err_x=110.0, ocean_ratio=0.25, currently_sprinting=True))
+        self.assertFalse(cf_mod._should_patrol_sprint(walking=True, err_x=20.0, ocean_ratio=0.25, currently_sprinting=False, straight_patrol_ticks=2))
         self.assertFalse(cf_mod._should_patrol_sprint(walking=True, err_x=20.0, ocean_ratio=0.25, has_fish_candidate=True))
         self.assertFalse(cf_mod._should_patrol_sprint(walking=True, err_x=20.0, ocean_ratio=0.25, pier_seen_ticks=1))
         self.assertFalse(cf_mod._should_patrol_sprint(walking=True, err_x=20.0, ocean_ratio=0.25, stall_ticks=1))

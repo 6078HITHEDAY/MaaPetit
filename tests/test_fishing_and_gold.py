@@ -3043,6 +3043,58 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             )
         self.assertEqual(res, "done")
 
+    def test_patrol_steer_step_pivots_early_on_seaward_bend_and_boosts_sustained_curve_gain(self) -> None:
+        # Seaward bend > 165px pivots in place instead of charging off the beach.
+        piv, sea, dx = cf_mod._patrol_steer_step("right", 180.0, 120.0)
+        self.assertTrue(piv)
+        self.assertTrue(sea)
+        self.assertEqual(dx, 90)
+
+        piv_l, sea_l, dx_l = cf_mod._patrol_steer_step("left", -180.0, -120.0)
+        self.assertTrue(piv_l)
+        self.assertTrue(sea_l)
+        self.assertEqual(dx_l, -90)
+
+        # Inland bend at 180px stays walking (only pivots inland above 215px) with boosted 0.42 gain.
+        piv_in, sea_in, dx_in = cf_mod._patrol_steer_step("right", -120.0, -100.0)
+        self.assertFalse(piv_in)
+        self.assertFalse(sea_in)
+        self.assertEqual(dx_in, -50)
+
+        # Sign-flip oscillation stays damped at 0.20 gain.
+        piv_osc, _, dx_osc = cf_mod._patrol_steer_step("right", 120.0, -80.0)
+        self.assertFalse(piv_osc)
+        self.assertEqual(dx_osc, 24)
+
+    def test_reacquire_lost_coast_walks_toward_distant_ocean_sliver_before_aligning(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        h, w = 100, 200
+        # 6% distant ocean sliver on first scan step -> must walk forward toward it before resuming.
+        distant = np.zeros((h, w), dtype=np.uint8)
+        distant[:12, :100] = 255  # 1200 / 20000 = 6%
+        close = np.zeros((h, w), dtype=np.uint8)
+        close[:, :60] = 255  # 30%
+        frame = np.zeros((h, w, 3), dtype=np.uint8)
+        seg_seq = iter([(distant, np.zeros_like(distant)), (close, np.zeros_like(close))])
+        walk_calls: list[tuple[str, ...]] = []
+
+        rt = SimpleNamespace(stopped=False, controller=object(), capture=lambda: frame, sleep=lambda _s: True)
+        ad = SimpleNamespace(release=lambda: None)
+        with (
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq)),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(
+                action,
+                "_walk_guarded",
+                side_effect=lambda _rt, _ad, keys, *_a, **_kw: walk_calls.append(tuple(keys)) or "ocean",
+            ),
+        ):
+            side, ok = action._reacquire_lost_coast(rt, ad, "right", desired_offset_px=140.0, allow_map_return=False)
+        self.assertTrue(ok)
+        self.assertEqual(side, "left")
+        self.assertEqual(walk_calls, [("forward",)])
+
 
 if __name__ == "__main__":
     unittest.main()
