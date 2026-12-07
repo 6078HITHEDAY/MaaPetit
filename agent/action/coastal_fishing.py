@@ -1478,7 +1478,7 @@ class CoastalFishingAction(CustomAction):
         adaptive_tracker = CoastalAdaptiveTracker()
         detector = DialogueDetector()
         food_vision = FoodVision()
-        sampler = CoastalSampleCollector()
+        sampler = CoastalSampleCollector(controller=runtime.controller)
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)

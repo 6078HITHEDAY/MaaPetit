@@ -435,6 +435,12 @@ export interface AppState {
   minimizeToTray: boolean;
   setMinimizeToTray: (enabled: boolean) => void;
 
+  // Windows HDR 画面兼容设置（自动 / 强制 FP16 / 关闭 + 50-150% 亮度补偿）
+  hdrCaptureMode: 'auto' | 'force' | 'off';
+  hdrBrightness: number;
+  setHdrCaptureMode: (mode: 'auto' | 'force' | 'off') => void;
+  setHdrBrightness: (brightness: number) => void;
+
   // 是否为开机自启动模式（无人值守，跳过阻塞式弹窗）
   isAutoStartMode: boolean;
   setIsAutoStartMode: (mode: boolean) => void;

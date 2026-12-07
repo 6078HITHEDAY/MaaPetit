@@ -316,36 +316,112 @@ fn build_linux_controller_config(
     }
 }
 
+/// 热更新全局 Windows HDR 采集模式与亮度补偿（无需重连即可生效亮度与 `auto <-> force`）。
+#[tauri::command]
+pub fn set_hdr_capture_settings(mode: String, brightness: u16) -> Result<(), String> {
+    let parsed = crate::hdr::HdrCaptureMode::from_str_lossy(&mode);
+    crate::hdr::global_config().set(parsed, brightness);
+    let clamped = crate::hdr::global_config().brightness();
+    info!(
+        "HDR capture settings updated: mode={}, brightness={}%",
+        parsed.as_str(),
+        clamped
+    );
+    Ok(())
+}
+
+/// 将 Win32 配置中的 `hdr_mode` / `hdr_brightness` 同步到全局原子配置，
+/// 并归约为仅区分 `Off` 与 `Auto|Force` 的 `hdr_proxy` 池键（拖动亮度滑块不重建控制器）。
+fn normalize_win32_hdr_config(config: ControllerConfig) -> ControllerConfig {
+    match config {
+        ControllerConfig::Win32 {
+            handle,
+            screencap_method,
+            screencap_fallbacks,
+            mouse_method,
+            keyboard_method,
+            display_short_side,
+            hdr_mode,
+            hdr_brightness,
+            hdr_proxy: _,
+        } => {
+            let cfg = crate::hdr::global_config();
+            let eff_mode = match hdr_mode.as_deref() {
+                Some(raw) => {
+                    let parsed = crate::hdr::HdrCaptureMode::from_str_lossy(raw);
+                    cfg.set_mode(parsed);
+                    parsed
+                }
+                None => cfg.mode(),
+            };
+            if let Some(b) = hdr_brightness {
+                cfg.set_brightness(b);
+            }
+            #[cfg(windows)]
+            let use_proxy = eff_mode.uses_proxy();
+            #[cfg(not(windows))]
+            let use_proxy = {
+                let _ = eff_mode;
+                false
+            };
+            ControllerConfig::Win32 {
+                handle,
+                screencap_method,
+                screencap_fallbacks,
+                mouse_method,
+                keyboard_method,
+                display_short_side,
+                hdr_mode: None,
+                hdr_brightness: None,
+                hdr_proxy: Some(use_proxy),
+            }
+        }
+        other => other,
+    }
+}
+
 /// 更新实例的 Controller 并清理不再使用的旧 Pool 条目
 fn update_instance_controller(
     state: &super::types::MaaState,
     instance_id: &str,
-    controller: maa_framework::controller::Controller,
+    controller: crate::hdr::ManagedController,
     new_config: super::types::ControllerConfig,
 ) -> Result<(), String> {
-    let cleanup_config = {
+    let (old_tasker, old_ctrl, cleanup_config) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
+        // 递增代数以取消在途异步 `start_single_agent`，防止旧控制器下的 Agent 在切控后落库。
+        instance.start_generation = instance.start_generation.wrapping_add(1);
+        // 移出旧 tasker 与旧 controller 到锁外析构，避免与 `handle_task_callback` 产生锁序死锁。
+        // 既有 `BoundTasker` / `BoundAgentClient` 各自持有 `ManagedController` 守卫，保证零 UAF。
+        let old_tasker = instance.tasker.take();
         let old_config = instance.controller_config.clone();
-        instance.controller = Some(controller);
+        let old_ctrl = instance.controller.replace(controller);
         instance.controller_config = Some(new_config.clone());
-        instance.tasker = None;
 
-        old_config.filter(|old| {
+        let cleanup_config = old_config.filter(|old| {
             *old != new_config
                 && !instances
                     .values()
                     .any(|inst| inst.controller_config.as_ref() == Some(old))
-        })
+        });
+        (old_tasker, old_ctrl, cleanup_config)
     };
 
-    if let Some(old_cfg) = cleanup_config {
-        if let Ok(mut pool) = state.controller_pool.lock() {
-            pool.remove(&old_cfg);
+    drop(old_tasker);
+    drop(old_ctrl);
+
+    let removed_pool_ctrl = if let Some(old_cfg) = cleanup_config {
+        state.controller_pool.lock().ok().and_then(|mut pool| {
+            let removed = pool.remove(&old_cfg);
             info!("ControllerPool: removed unused entry for old config");
-        }
-    }
+            removed
+        })
+    } else {
+        None
+    };
+    drop(removed_pool_ctrl);
 
     Ok(())
 }
@@ -1160,14 +1236,14 @@ pub fn maa_create_instance(state: State<Arc<MaaState>>, instance_id: String) -> 
 pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
     info!("destroy_instance_impl called, instance_id: {}", instance_id);
 
-    let cleanup_config = {
+    let (removed_instance, cleanup_config) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let old_config = instances
             .get(instance_id)
             .and_then(|inst| inst.controller_config.clone());
-        let removed = instances.remove(instance_id).is_some();
+        let removed_instance = instances.remove(instance_id);
 
-        if removed {
+        let cleanup_config = if removed_instance.is_some() {
             info!(
                 "destroy_instance_impl success, instance_id: {}",
                 instance_id
@@ -1183,16 +1259,24 @@ pub fn destroy_instance_impl(state: &Arc<MaaState>, instance_id: &str) -> Result
                 instance_id
             );
             None
-        }
+        };
+        (removed_instance, cleanup_config)
     };
 
-    // ControllerPool: 清理不再被任何实例使用的条目
-    if let Some(cfg) = cleanup_config {
-        if let Ok(mut pool) = state.controller_pool.lock() {
-            pool.remove(&cfg);
+    // 在 instances 锁外析构 InstanceRuntime（含断开 agent、回收子进程与销毁 Tasker/Controller）。
+    drop(removed_instance);
+
+    // ControllerPool: 清理不再被任何实例使用的条目（同样在锁外 drop）。
+    let removed_pool_ctrl = if let Some(cfg) = cleanup_config {
+        state.controller_pool.lock().ok().and_then(|mut pool| {
+            let removed = pool.remove(&cfg);
             info!("ControllerPool: cleaned up entry after instance destroy");
-        }
-    }
+            removed
+        })
+    } else {
+        None
+    };
+    drop(removed_pool_ctrl);
 
     if let Ok(mut log_buffer) = state.log_buffer.lock() {
         log_buffer.clear_instance(instance_id);
@@ -1248,10 +1332,14 @@ fn connect_win32_ordered(
         mouse_method,
         keyboard_method,
         display_short_side,
+        hdr_proxy,
+        ..
     } = &config
     else {
         return Err("Ordered screenshot fallback requires a Win32 controller".to_string());
     };
+    let use_hdr_proxy = hdr_proxy.unwrap_or(false);
+    let target_short_side = display_short_side.unwrap_or(720);
     let mut methods = vec![*screencap_method];
     for method in screencap_fallbacks {
         if *method != 0 && !methods.contains(method) {
@@ -1288,9 +1376,16 @@ fn connect_win32_ordered(
                 continue;
             }
         };
-        controller
-            .set_screenshot_target_short_side(display_short_side.unwrap_or(720))
-            .map_err(|e| e.to_string())?;
+        if use_hdr_proxy {
+            // HDR 代理模式下内层保持原生 1:1 客户区坐标，仅由外层 CustomController 执行短边缩放。
+            controller
+                .set_screenshot_use_raw_size(true)
+                .map_err(|e| e.to_string())?;
+        } else {
+            controller
+                .set_screenshot_target_short_side(target_short_side)
+                .map_err(|e| e.to_string())?;
+        }
         let connected = match controller.post_connection() {
             Ok(id) => controller.wait(id).succeeded() && controller.connected(),
             Err(error) => {
@@ -1318,25 +1413,64 @@ fn connect_win32_ordered(
             "游戏截图初始化失败，已尝试全部截图方式（含回退）。请确认游戏窗口未最小化；双屏或双显卡环境请尝试切换无边框窗口或移至主显示器后重试。"
                 .into();
     }
-    let Some(controller) = last_controller else {
+    let Some(native_controller) = last_controller else {
         on_event("Controller.Action.Failed", &details.to_string());
         return Err(details["error"]
             .as_str()
             .unwrap_or("无法创建游戏截图控制器")
             .to_string());
     };
+    #[cfg(windows)]
+    let controller: crate::hdr::ManagedController = if use_hdr_proxy {
+        if let Some(method) = selected_method {
+            match crate::hdr::controller_proxy::HdrControllerHandle::wrap(
+                native_controller.clone(),
+                *handle,
+                method,
+            ) {
+                Ok(hdr_ctrl) => {
+                    let _ = hdr_ctrl.set_screenshot_target_short_side(target_short_side);
+                    let outer_ok = hdr_ctrl
+                        .post_connection()
+                        .map(|id| hdr_ctrl.wait(id).succeeded() && hdr_ctrl.connected())
+                        .unwrap_or(false);
+                    if outer_ok {
+                        info!("HDR CustomController proxy attached (target_short_side={target_short_side})");
+                        crate::hdr::ManagedController::HdrCustom(hdr_ctrl)
+                    } else {
+                        warn!("HDR CustomController 外层连接失败，回退原生 Win32Controller");
+                        let _ = native_controller.set_screenshot_use_raw_size(false);
+                        let _ = native_controller.set_screenshot_target_short_side(target_short_side);
+                        crate::hdr::ManagedController::Native(native_controller)
+                    }
+                }
+                Err(err) => {
+                    warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
+                    let _ = native_controller.set_screenshot_use_raw_size(false);
+                    let _ = native_controller.set_screenshot_target_short_side(target_short_side);
+                    crate::hdr::ManagedController::Native(native_controller)
+                }
+            }
+        } else {
+            crate::hdr::ManagedController::Native(native_controller)
+        }
+    } else {
+        crate::hdr::ManagedController::Native(native_controller)
+    };
+    #[cfg(not(windows))]
+    let controller = crate::hdr::ManagedController::Native(native_controller);
     // Internal connection failures are hidden until the fallback chain ends.
     // Register the normal sink only after all connection work has completed.
     let sink = on_event.clone();
     controller
-        .add_sink(move |message, detail| sink(message, detail))
-        .map_err(|e| e.to_string())?;
+        .add_sink(move |message, detail| sink(message, detail))?;
     if selected_method.is_some() {
-        state
+        let replaced = state
             .controller_pool
             .lock()
             .map_err(|e| e.to_string())?
             .insert(config.clone(), controller.clone());
+        drop(replaced);
     }
     update_instance_controller(state, instance_id, controller, config)?;
     on_event(
@@ -1359,6 +1493,7 @@ pub async fn connect_controller_impl(
     on_event: Arc<dyn Fn(&str, &str) + Send + Sync + 'static>,
 ) -> Result<i64, String> {
     super::maa_library::ensure_loaded(&state_arc)?;
+    let config = normalize_win32_hdr_config(config);
     tokio::task::spawn_blocking(move || {
         // ControllerPool: 检查是否有可复用的已连接控制器
         let pooled = {
@@ -1387,14 +1522,15 @@ pub async fn connect_controller_impl(
             return Ok(conn_id);
         }
 
-        // Pool 中无可用控制器（不存在或已断连），移除过期条目
-        {
+        // Pool 中无可用控制器（不存在或已断连），移除过期条目并在锁外析构
+        let stale_pooled = {
             let mut pool = state_arc
                 .controller_pool
                 .lock()
                 .map_err(|e| e.to_string())?;
-            pool.remove(&config);
-        }
+            pool.remove(&config)
+        };
+        drop(stale_pooled);
 
         info!(
             "ControllerPool miss: creating new controller for {:?}",
@@ -1406,7 +1542,7 @@ pub async fn connect_controller_impl(
             return connect_win32_ordered(&state_arc, &instance_id, config, &on_event);
         }
 
-        let controller = match &config {
+        let controller: crate::hdr::ManagedController = match &config {
             ControllerConfig::Adb {
                 adb_path,
                 address,
@@ -1437,16 +1573,18 @@ pub async fn connect_controller_impl(
                     .agent_path(&agent_path)
                     .build()
                     .map_err(|e| e.to_string())?
+                    .into()
             }
             ControllerConfig::Win32 {
                 handle,
                 screencap_method,
                 mouse_method,
                 keyboard_method,
+                hdr_proxy,
                 ..
             } => {
                 let hwnd = *handle as *mut std::ffi::c_void;
-                Controller::new_win32(
+                let native = Controller::new_win32(
                     hwnd,
                     maa_framework::common::Win32ScreencapMethod::from_bits_truncate(
                         *screencap_method,
@@ -1457,14 +1595,38 @@ pub async fn connect_controller_impl(
                     maa_framework::common::Win32InputMethod::from_bits_truncate(*keyboard_method)
                         .bits(),
                 )
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+                #[cfg(windows)]
+                {
+                    if hdr_proxy.unwrap_or(false) {
+                        match crate::hdr::controller_proxy::HdrControllerHandle::wrap(
+                            native.clone(),
+                            *handle,
+                            *screencap_method,
+                        ) {
+                            Ok(h) => crate::hdr::ManagedController::HdrCustom(h),
+                            Err(err) => {
+                                warn!("HDR CustomController 包装失败，回退原生 Win32Controller: {err}");
+                                let _ = native.set_screenshot_use_raw_size(false);
+                                native.into()
+                            }
+                        }
+                    } else {
+                        native.into()
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = hdr_proxy;
+                    native.into()
+                }
             }
             ControllerConfig::MacOS {
                 handle,
                 screencap_method,
                 input_method,
                 ..
-            } => create_macos_controller(*handle, *screencap_method, *input_method)?,
+            } => create_macos_controller(*handle, *screencap_method, *input_method)?.into(),
             ControllerConfig::WlRoots {
                 wlr_socket_path,
                 use_win32_vk_code,
@@ -1484,11 +1646,11 @@ pub async fn connect_controller_impl(
                     None,
                     Some(*use_win32_vk_code),
                 );
-                Controller::new_linux(&linux_config).map_err(|e| e.to_string())?
+                Controller::new_linux(&linux_config).map_err(|e| e.to_string())?.into()
             }
             ControllerConfig::PlayCover { address, uuid, .. } => {
                 let uuid_str = uuid.as_deref().unwrap_or("");
-                Controller::new_playcover(address, uuid_str).map_err(|e| e.to_string())?
+                Controller::new_playcover(address, uuid_str).map_err(|e| e.to_string())?.into()
             }
             ControllerConfig::Gamepad {
                 handle,
@@ -1507,7 +1669,7 @@ pub async fn connect_controller_impl(
                     .map(|v| maa_framework::common::Win32ScreencapMethod::from_bits_truncate(v))
                     .unwrap_or(maa_framework::common::Win32ScreencapMethod::DXGI_DESKTOP_DUP);
 
-                Controller::new_gamepad(hwnd, gp_type, screencap).map_err(|e| e.to_string())?
+                Controller::new_gamepad(hwnd, gp_type, screencap).map_err(|e| e.to_string())?.into()
             }
             ControllerConfig::Linux {
                 screencap_method,
@@ -1571,7 +1733,7 @@ pub async fn connect_controller_impl(
                     eis_socket_path.as_deref(),
                     *use_win32_vk_code,
                 );
-                Controller::new_linux(&linux_config).map_err(|e| e.to_string())?
+                Controller::new_linux(&linux_config).map_err(|e| e.to_string())?.into()
             }
         };
 
@@ -1617,14 +1779,15 @@ pub async fn connect_controller_impl(
         // 发起连接
         let conn_id = controller.post_connection().map_err(|e| e.to_string())?;
 
-        // 存入 ControllerPool
-        {
+        // 存入 ControllerPool（被覆盖的旧控制器在锁外析构）
+        let replaced_pooled = {
             let mut pool = state_arc
                 .controller_pool
                 .lock()
                 .map_err(|e| e.to_string())?;
-            pool.insert(config.clone(), controller.clone());
-        }
+            pool.insert(config.clone(), controller.clone())
+        };
+        drop(replaced_pooled);
 
         // 更新实例状态
         debug!("Updating instance state...");
@@ -1808,14 +1971,17 @@ pub fn maa_destroy_resource(
     state: State<Arc<MaaState>>,
     instance_id: String,
 ) -> Result<(), String> {
-    let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances
-        .get_mut(&instance_id)
-        .ok_or("Instance not found")?;
+    let (old_tasker, old_resource) = {
+        let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances
+            .get_mut(&instance_id)
+            .ok_or("Instance not found")?;
 
-    // 销毁旧的资源
-    instance.resource = None;
-    instance.tasker = None;
+        // 移出旧 tasker 与资源到锁外析构，避免持锁等待回调线程。
+        (instance.tasker.take(), instance.resource.take())
+    };
+    drop(old_tasker);
+    drop(old_resource);
 
     Ok(())
 }
@@ -1834,89 +2000,95 @@ pub fn run_task_impl(
     pipeline_override: &str,
     selected_task_id: Option<&str>,
 ) -> Result<i64, String> {
-    let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
+    // 提前声明在锁守卫之前，确保即使重建过程中提前 `?` 返回也在释放 instances 锁后 drop。
+    let mut stale_tasker: Option<crate::hdr::BoundTasker> = None;
+    let task_id = {
+        let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
 
-    let resource = instance.resource.as_ref().ok_or("Resource not loaded")?;
-    let controller = instance
-        .controller
-        .as_ref()
-        .ok_or("Controller not connected")?;
+        let resource = instance.resource.as_ref().ok_or("Resource not loaded")?;
+        let controller = instance
+            .controller
+            .as_ref()
+            .ok_or("Controller not connected")?
+            .clone();
 
-    // 创建或获取 tasker
-    let needs_new_tasker = match instance.tasker.as_ref() {
-        None => true,
-        Some(t) => !t.inited(),
+        // 创建或获取 tasker
+        let needs_new_tasker = match instance.tasker.as_ref() {
+            None => true,
+            Some(t) => !t.inited(),
+        };
+        if needs_new_tasker {
+            if instance.tasker.is_some() {
+                warn!("[run_task] Existing tasker is not initialized, discarding and rebuilding...");
+                stale_tasker = instance.tasker.take();
+            }
+
+            let tasker = Tasker::new().map_err(|e| e.to_string())?;
+
+            let app_for_sink = app.clone();
+            let maa_state_for_sink = Arc::clone(state);
+            let instance_id_for_sink = instance_id.to_string();
+            tasker
+                .add_sink(move |msg, detail| {
+                    handle_task_callback(
+                        &maa_state_for_sink,
+                        &app_for_sink,
+                        &instance_id_for_sink,
+                        msg,
+                        detail,
+                    );
+                    emit_callback_event(&app_for_sink, msg, detail);
+                })
+                .map_err(|e| e.to_string())?;
+
+            let app_for_context_sink = app.clone();
+            let instance_id_for_context_sink = instance_id.to_string();
+            tasker
+                .add_context_sink(move |msg, detail| {
+                    // 遥测：把失败节点挂到任务 Span 下，形成失败链路
+                    super::telemetry::on_node_event(&instance_id_for_context_sink, msg, detail);
+                    emit_callback_event(&app_for_context_sink, msg, detail);
+                })
+                .map_err(|e| e.to_string())?;
+
+            controller.bind_tasker(&tasker, resource)?;
+
+            instance.tasker = Some(crate::hdr::BoundTasker::new(tasker, controller));
+        }
+
+        let tasker = instance.tasker.as_ref().unwrap();
+
+        if !tasker.inited() {
+            return Err("Tasker not initialized even after rebuild".to_string());
+        }
+
+        let job = tasker
+            .post_task(entry, pipeline_override)
+            .map_err(|e| e.to_string())?;
+        let task_id = job.id;
+
+        if !instance.task_ids.contains(&task_id) {
+            instance.task_ids.push(task_id);
+        }
+
+        if let Some(selected_task_id) = selected_task_id {
+            let task_run_state = &mut instance.task_run_state;
+            if !task_run_state.pending_task_ids.contains(&task_id) {
+                task_run_state.pending_task_ids.push(task_id);
+            }
+            task_run_state
+                .mappings
+                .insert(task_id, selected_task_id.to_string());
+            task_run_state
+                .statuses
+                .insert(selected_task_id.to_string(), "pending".to_string());
+            task_run_state.overall_status = Some("Running".to_string());
+        }
+
+        task_id
     };
-    if needs_new_tasker {
-        if instance.tasker.is_some() {
-            warn!("[run_task] Existing tasker is not initialized, discarding and rebuilding...");
-            instance.tasker = None;
-        }
-
-        let tasker = Tasker::new().map_err(|e| e.to_string())?;
-
-        let app_for_sink = app.clone();
-        let maa_state_for_sink = Arc::clone(state);
-        let instance_id_for_sink = instance_id.to_string();
-        tasker
-            .add_sink(move |msg, detail| {
-                handle_task_callback(
-                    &maa_state_for_sink,
-                    &app_for_sink,
-                    &instance_id_for_sink,
-                    msg,
-                    detail,
-                );
-                emit_callback_event(&app_for_sink, msg, detail);
-            })
-            .map_err(|e| e.to_string())?;
-
-        let app_for_context_sink = app.clone();
-        let instance_id_for_context_sink = instance_id.to_string();
-        tasker
-            .add_context_sink(move |msg, detail| {
-                // 遥测：把失败节点挂到任务 Span 下，形成失败链路
-                super::telemetry::on_node_event(&instance_id_for_context_sink, msg, detail);
-                emit_callback_event(&app_for_context_sink, msg, detail);
-            })
-            .map_err(|e| e.to_string())?;
-
-        tasker
-            .bind(resource, controller)
-            .map_err(|e| e.to_string())?;
-
-        instance.tasker = Some(tasker);
-    }
-
-    let tasker = instance.tasker.as_ref().unwrap();
-
-    if !tasker.inited() {
-        return Err("Tasker not initialized even after rebuild".to_string());
-    }
-
-    let job = tasker
-        .post_task(entry, pipeline_override)
-        .map_err(|e| e.to_string())?;
-    let task_id = job.id;
-
-    if !instance.task_ids.contains(&task_id) {
-        instance.task_ids.push(task_id);
-    }
-
-    if let Some(selected_task_id) = selected_task_id {
-        let task_run_state = &mut instance.task_run_state;
-        if !task_run_state.pending_task_ids.contains(&task_id) {
-            task_run_state.pending_task_ids.push(task_id);
-        }
-        task_run_state
-            .mappings
-            .insert(task_id, selected_task_id.to_string());
-        task_run_state
-            .statuses
-            .insert(selected_task_id.to_string(), "pending".to_string());
-        task_run_state.overall_status = Some("Running".to_string());
-    }
+    drop(stale_tasker);
 
     Ok(task_id)
 }

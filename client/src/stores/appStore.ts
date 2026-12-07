@@ -13,6 +13,7 @@ import {
   unregisterCustomAccent,
 } from '@/themes';
 import type {
+  HdrCaptureMode,
   LegacyActionConfig,
   MxuConfig,
   RecentlyClosedInstance,
@@ -87,6 +88,20 @@ import {
   sanitizeOptionValues,
 } from './helpers';
 import { persistRuntimeLogs } from '@/utils/runtimeLogPersistence';
+
+function normalizeHdrCaptureMode(raw: unknown): HdrCaptureMode {
+  return raw === 'force' || raw === 'off' ? raw : 'auto';
+}
+
+function clampHdrBrightness(raw: unknown): number {
+  const num = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : 100;
+  return Math.max(50, Math.min(150, num));
+}
+
+async function syncHdrCaptureSettings(mode: HdrCaptureMode, brightness: number): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('set_hdr_capture_settings', { mode, brightness: clampHdrBrightness(brightness) });
+}
 import { cacheTaskEnabledForController } from '@/utils/taskControllerCache';
 // 从独立模块导入类型和辅助函数
 import type { AppState, LogEntry, TaskRunStatus } from './types';
@@ -1510,6 +1525,8 @@ export const useAppStore = create<AppState>()(
         autoRunOnLaunch: config.settings.autoRunOnLaunch ?? false,
         autoStartRemovedInstanceName: config.settings.autoStartRemovedInstanceName,
         minimizeToTray: config.settings.minimizeToTray ?? false,
+        hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
+        hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
         onboardingCompleted: config.settings.onboardingCompleted ?? false,
         setupVersion: config.settings.setupVersion ?? 0,
         preflightAcks: config.settings.preflightAcks ?? [],
@@ -1564,6 +1581,13 @@ export const useAppStore = create<AppState>()(
           loggers.app.error('同步托盘设置失败:', err);
         });
       }
+
+      // 同步 Windows HDR 画面兼容设置到后端原子配置（仅 Tauri 环境）
+      const loadedHdrMode = normalizeHdrCaptureMode(config.settings.hdrCaptureMode);
+      const loadedHdrBrightness = clampHdrBrightness(config.settings.hdrBrightness);
+      syncHdrCaptureSettings(loadedHdrMode, loadedHdrBrightness).catch((err) => {
+        loggers.app.warn('同步 HDR 采集设置失败:', err);
+      });
     },
 
     // MaaFramework 状态
@@ -2028,6 +2052,24 @@ export const useAppStore = create<AppState>()(
       }
     },
 
+    // Windows HDR 画面兼容设置（亮度与 auto<->force 热更新，无需重连）
+    hdrCaptureMode: 'auto',
+    hdrBrightness: 100,
+    setHdrCaptureMode: (mode) => {
+      const normalized = normalizeHdrCaptureMode(mode);
+      set({ hdrCaptureMode: normalized });
+      syncHdrCaptureSettings(normalized, get().hdrBrightness).catch((err) => {
+        loggers.app.warn('更新 HDR 采集模式失败:', err);
+      });
+    },
+    setHdrBrightness: (brightness) => {
+      const clamped = clampHdrBrightness(brightness);
+      set({ hdrBrightness: clamped });
+      syncHdrCaptureSettings(get().hdrCaptureMode, clamped).catch((err) => {
+        loggers.app.warn('更新 HDR 亮度补偿失败:', err);
+      });
+    },
+
     // 新用户引导
     onboardingCompleted: false,
     setOnboardingCompleted: (completed) => set({ onboardingCompleted: completed }),
@@ -2469,6 +2511,8 @@ function generateConfig(): MxuConfig {
           autoRunOnLaunch: state.autoRunOnLaunch,
           autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
           minimizeToTray: state.minimizeToTray,
+          hdrCaptureMode: state.hdrCaptureMode,
+          hdrBrightness: state.hdrBrightness,
           onboardingCompleted: state.onboardingCompleted,
           setupVersion: state.setupVersion,
           preflightAcks: state.preflightAcks,
@@ -2556,6 +2600,8 @@ useAppStore.subscribe(
     autoRunOnLaunch: state.autoRunOnLaunch,
     autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
     minimizeToTray: state.minimizeToTray,
+    hdrCaptureMode: state.hdrCaptureMode,
+    hdrBrightness: state.hdrBrightness,
     onboardingCompleted: state.onboardingCompleted,
     setupVersion: state.setupVersion,
     preflightAcks: state.preflightAcks,

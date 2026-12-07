@@ -742,9 +742,11 @@ export function ConnectionPanel() {
         deviceName = selectedAdbDevice.name || selectedAdbDevice.address;
         targetType = 'device';
       } else if (isDesktopWindowController && selectedWindow) {
+        const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
         const desktopConfig = buildDesktopWindowControllerConfig(
           currentController,
           selectedWindow.handle,
+          { mode: hdrCaptureMode, brightness: hdrBrightness },
         );
         if (!desktopConfig) {
           throw new Error(t('controller.selectWindow'));
@@ -1062,7 +1064,11 @@ export function ConnectionPanel() {
 
       await maaService.createInstance(instanceId).catch(() => {});
 
-      const config = buildDesktopWindowControllerConfig(currentController, win.handle);
+      const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
+      const config = buildDesktopWindowControllerConfig(currentController, win.handle, {
+        mode: hdrCaptureMode,
+        brightness: hdrBrightness,
+      });
       if (!config) {
         throw new Error(t('controller.selectWindow'));
       }

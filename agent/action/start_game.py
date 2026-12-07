@@ -59,9 +59,11 @@ def _is_hwnd_alive(runtime: Runtime) -> bool:
         info = runtime.controller.info
     except Exception:
         return True
-    hwnd = info.get("hwnd") if isinstance(info, dict) else None
-    if not isinstance(info, dict) or info.get("type") != "win32" or type(hwnd) is not int or hwnd <= 0:
+    from navigation.controller import is_win32_controller_info
+
+    if not is_win32_controller_info(info):
         return True
+    hwnd = info["hwnd"]
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.IsWindow.argtypes = [wintypes.HWND]
     user32.IsWindow.restype = wintypes.BOOL

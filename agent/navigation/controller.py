@@ -62,6 +62,18 @@ def send_mouse(user32, flags, *, dx=0, dy=0, data=0):
     return user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) == 1
 
 
+def is_win32_controller_info(info: object) -> bool:
+    """Return True if `controller.info` points to a valid Win32 window (native or HDR CustomController proxy)."""
+    if not isinstance(info, dict):
+        return False
+    hwnd = info.get("hwnd")
+    if type(hwnd) is not int or not 0 < hwnd < 2 ** (ctypes.sizeof(ctypes.c_void_p) * 8):
+        return False
+    # MaaFramework `MaaControllerGetInfo` forces `type="custom"` on CustomController proxies even
+    # when `get_info()` forwards a real Win32 `hwnd` (e.g. Rust HDR WGC tonemap proxy).
+    return info.get("type") in ("win32", "custom")
+
+
 class ForegroundInput:
     """Bounded Maa key pulses. Stop/focus loss always releases held keys."""
     def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
@@ -82,11 +94,9 @@ class ForegroundInput:
             info = controller.info
         except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as error:
             raise NavigationError("无法读取当前连接的游戏窗口，请重新连接后再试。") from error
-        hwnd = info.get("hwnd") if isinstance(info, dict) else None
-        if (not isinstance(info, dict) or info.get("type") != "win32" or type(hwnd) is not int
-                or not 0 < hwnd < 2**(ctypes.sizeof(ctypes.c_void_p)*8)):
+        if not is_win32_controller_info(info):
             raise NavigationError("当前连接没有有效的 Windows 游戏窗口，导航已停止。")
-        self.hwnd = hwnd
+        self.hwnd = info["hwnd"]
         from maa.define import MaaWin32ScreencapMethodEnum
         capture_method = info.get("screencap_method", 0)
         screen_methods = int(MaaWin32ScreencapMethodEnum.Foreground

@@ -1465,7 +1465,7 @@ class BazaarBridgeFishingAction(CustomAction):
         localizer = BazaarBridgeLocalizer()
         detector = DialogueDetector()
         food_vision = FoodVision()
-        sampler = CoastalSampleCollector(mode="bazaar")
+        sampler = CoastalSampleCollector(mode="bazaar", controller=runtime.controller)
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)

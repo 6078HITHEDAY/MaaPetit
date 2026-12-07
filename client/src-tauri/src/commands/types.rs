@@ -10,10 +10,8 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use maa_framework::agent_client::AgentClient;
-use maa_framework::controller::Controller;
+use crate::hdr::{BoundAgentClient, BoundTasker, ManagedController};
 use maa_framework::resource::Resource;
-use maa_framework::tasker::Tasker;
 
 // ============================================================================
 // 数据类型定义
@@ -90,6 +88,15 @@ pub enum ControllerConfig {
         keyboard_method: u64,
         #[serde(default)]
         display_short_side: Option<i32>,
+        /// 前端可选透传的 HDR 模式（入池前会同步至全局原子配置并归约为 `hdr_proxy`）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hdr_mode: Option<String>,
+        /// 前端可选透传的 HDR 亮度补偿 50..=150（不参与池键区分，拖动滑块不重建控制器）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hdr_brightness: Option<u16>,
+        /// 标准化后的池键标志：仅区分 `Off` (`false`) 与 `Auto|Force` (`true`)。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hdr_proxy: Option<bool>,
     },
     MacOS {
         handle: u64,
@@ -210,11 +217,11 @@ pub struct AllInstanceStates {
 #[derive(Default)]
 pub struct InstanceRuntime {
     pub resource: Option<Resource>,
-    pub controller: Option<Controller>,
+    pub controller: Option<ManagedController>,
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,
-    pub tasker: Option<Tasker>,
-    pub agent_clients: Vec<AgentClient>,
+    pub tasker: Option<BoundTasker>,
+    pub agent_clients: Vec<BoundAgentClient>,
     pub agent_children: Vec<Child>,
     /// 当前运行的任务 ID 列表（用于刷新后恢复状态）
     pub task_ids: Vec<i64>,
@@ -324,7 +331,7 @@ pub struct MaaState {
     /// 前置程序停止请求（用于中断等待退出）
     pub pre_action_stop_requests: Mutex<HashSet<String>>,
     /// Controller 连接池：相同配置的 Controller 复用同一个 MaaControllerHandle
-    pub controller_pool: Mutex<HashMap<ControllerConfig, Controller>>,
+    pub controller_pool: Mutex<HashMap<ControllerConfig, ManagedController>>,
     /// 缓存的 ADB 设备列表（全局共享，避免重复搜索）
     pub cached_adb_devices: Mutex<Vec<AdbDevice>>,
     /// 缓存的 Win32 窗口列表（全局共享）

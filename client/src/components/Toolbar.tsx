@@ -886,7 +886,11 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
                   t('taskList.autoConnect.windowNotFound', { name: savedDevice.windowName }),
                 );
               }
-              config = buildDesktopWindowControllerConfig(controller, matchedWindow.handle);
+              const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
+              config = buildDesktopWindowControllerConfig(controller, matchedWindow.handle, {
+                mode: hdrCaptureMode,
+                brightness: hdrBrightness,
+              });
               deviceName = matchedWindow.window_name || matchedWindow.class_name;
               targetType = 'window';
             } else if (controllerType === 'WlRoots' && savedDevice.wlrSocketPath) {
@@ -968,7 +972,11 @@ export function Toolbar({ showAddPanel, onToggleAddPanel, className }: ToolbarPr
                   name: firstWindow.window_name || firstWindow.class_name,
                 }),
               });
-              config = buildDesktopWindowControllerConfig(controller, firstWindow.handle);
+              const { hdrCaptureMode, hdrBrightness } = useAppStore.getState();
+              config = buildDesktopWindowControllerConfig(controller, firstWindow.handle, {
+                mode: hdrCaptureMode,
+                brightness: hdrBrightness,
+              });
               deviceName = firstWindow.window_name || firstWindow.class_name;
               targetType = 'window';
             } else if (controllerType === 'WlRoots') {

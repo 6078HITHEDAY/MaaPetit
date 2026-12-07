@@ -1305,8 +1305,33 @@ def retract_cast_and_wait(
     return False
 
 
-def _detect_windows_hdr_active() -> bool:
-    """Best-effort check for active Windows HDR display (used to enable anti-snap heartbeat)."""
+def is_hdr_tonemap_active(controller) -> bool:
+    """Return True when the client CustomController is actively applying FP16 -> SDR HDR tonemapping."""
+    if controller is None:
+        return False
+    try:
+        info = controller.info
+    except Exception:
+        return False
+    return isinstance(info, dict) and info.get("hdr_tonemap") is True
+
+
+def _detect_windows_hdr_active(controller=None) -> bool:
+    """Best-effort check for active Windows HDR display (exempt when client GPU tonemap is active)."""
+    # 1. Rust 侧已将 WGC FP16 帧色调映射为 SDR 时豁免防断线心跳，恢复正常 SDR 级红线检测。
+    if is_hdr_tonemap_active(controller):
+        return False
+    # 2. 代理上报了目标窗口所在单屏的精确 HDR 状态（已排除副屏 HDR 与 Win11 ACM）时直接采信。
+    if controller is not None:
+        try:
+            info = controller.info
+        except Exception:
+            info = None
+        if isinstance(info, dict):
+            mon_hdr = info.get("hdr_monitor_active")
+            if isinstance(mon_hdr, bool):
+                return mon_hdr
+    # 3. 原生控制器或缺少单屏字段时，回退旧版全局 DisplayConfig 查询。
     try:
         from coastal_samples import _is_windows_hdr_enabled
 
@@ -1367,7 +1392,11 @@ def run_reel_loop(
             else max(0.035, float(red_tap_interval) - eff_red_hold)
         ),
     )
-    use_hdr_heartbeat = _detect_windows_hdr_active() if hdr_guard is None else bool(hdr_guard)
+    use_hdr_heartbeat = (
+        _detect_windows_hdr_active(getattr(adapter, "controller", None))
+        if hdr_guard is None
+        else bool(hdr_guard)
+    )
     eff_hb_hold = max(0.15, float(heartbeat_hold_s))
     eff_hb_release = max(0.035, float(heartbeat_release_s))
     hud_checkable = bool(getattr(vision, "tool_tab_ready", False) or getattr(vision, "rod_action_ready", False))

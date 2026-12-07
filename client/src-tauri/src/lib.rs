@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod hdr;
 pub mod mouse_guard;
 mod mxu_actions;
 pub mod screenshot_service;
@@ -265,6 +266,7 @@ pub fn run() {
             commands::maa_core::maa_get_cached_image,
             commands::maa_core::maa_screenshot_subscribe,
             commands::maa_core::maa_screenshot_unsubscribe,
+            commands::maa_core::set_hdr_capture_settings,
             // Agent 命令
             commands::maa_agent::maa_start_tasks,
             commands::maa_agent::maa_stop_agent,

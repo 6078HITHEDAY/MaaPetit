@@ -46,6 +46,8 @@ export interface Win32ControllerConfig {
   mouse_method: number;
   keyboard_method: number;
   display_short_side?: number;
+  hdr_mode?: 'auto' | 'force' | 'off';
+  hdr_brightness?: number;
 }
 
 /** macOS 原生窗口控制器配置 */

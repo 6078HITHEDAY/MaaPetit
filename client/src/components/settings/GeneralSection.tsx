@@ -14,6 +14,7 @@ import {
   Power,
   Rocket,
   Settings2,
+  Sun,
 } from 'lucide-react';
 
 import { useAppStore } from '@/stores/appStore';
@@ -32,6 +33,10 @@ export function GeneralSection() {
     setConfirmBeforeDelete,
     minimizeToTray,
     setMinimizeToTray,
+    hdrCaptureMode,
+    hdrBrightness,
+    setHdrCaptureMode,
+    setHdrBrightness,
     setRightPanelWidth,
     setRightPanelCollapsed,
     setAddTaskPanelHeight,
@@ -447,6 +452,86 @@ export function GeneralSection() {
             placeholder="https://"
             className="mt-2 ml-8 w-[calc(100%-2rem)] rounded-lg border border-border bg-bg-primary px-3 py-2 text-sm text-text-primary outline-none focus:border-accent"
           />
+        </div>
+      )}
+
+      {/* HDR 画面兼容（Windows WGC FP16 + GPU 色调映射，Issue #50） */}
+      {isTauri() && (
+        <div className="bg-bg-secondary rounded-xl p-4 border border-border space-y-3">
+          <div className="flex items-start gap-3">
+            <Sun className="w-5 h-5 text-accent mt-0.5 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <span className="font-medium text-text-primary">{t('settings.hdrCapture')}</span>
+              <p className="text-xs text-text-muted mt-0.5 leading-5">
+                {t('settings.hdrCaptureHint')}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 ml-8">
+            {(
+              [
+                { value: 'auto', label: t('settings.hdrModeAuto') },
+                { value: 'force', label: t('settings.hdrModeForce') },
+                { value: 'off', label: t('settings.hdrModeOff') },
+              ] as const
+            ).map((opt) => {
+              const active = hdrCaptureMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setHdrCaptureMode(opt.value)}
+                  className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors text-left ${
+                    active
+                      ? 'bg-accent/15 border-accent text-accent'
+                      : 'bg-bg-primary border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className={`ml-8 pt-2 border-t border-border ${hdrCaptureMode === 'off' ? 'opacity-50' : ''}`}>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="hdr-brightness-slider" className="text-xs font-medium text-text-primary">
+                {t('settings.hdrBrightness')}
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono text-text-secondary w-11 text-right">
+                  {hdrBrightness}%
+                </span>
+                <button
+                  type="button"
+                  disabled={hdrCaptureMode === 'off' || hdrBrightness === 100}
+                  onClick={() => setHdrBrightness(100)}
+                  className="px-2 py-0.5 text-[11px] rounded bg-bg-tertiary hover:bg-bg-hover text-text-secondary disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  {t('common.reset')}
+                </button>
+              </div>
+            </div>
+            <input
+              id="hdr-brightness-slider"
+              type="range"
+              min={50}
+              max={150}
+              step={5}
+              value={hdrBrightness}
+              disabled={hdrCaptureMode === 'off'}
+              onChange={(e) => setHdrBrightness(Number(e.target.value))}
+              className="mt-2 w-full accent-accent cursor-pointer disabled:cursor-not-allowed"
+            />
+            <p className="text-[11px] text-text-muted mt-1 leading-4">
+              {t('settings.hdrBrightnessHint')}
+            </p>
+          </div>
+
+          <p className="text-[11px] text-text-muted ml-8 leading-4">
+            {t('settings.hdrModeReconnectHint')}
+          </p>
         </div>
       )}
 
