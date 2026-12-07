@@ -508,6 +508,47 @@
         }
       ]
     },
+    "CoastalPatrolTest_Profile": {
+      "type": "select",
+      "label": "$option.CoastalPatrolTest_Profile.label",
+      "description": "$option.CoastalPatrolTest_Profile.description",
+      "default_case": "current",
+      "cases": [
+        {
+          "name": "current",
+          "label": "$option.CoastalPatrolTest_Profile.case.current",
+          "pipeline_override": {
+            "MaaPetit_CoastalPatrolTest": {
+              "custom_action_param": {
+                "patrol_profile": "current"
+              }
+            }
+          }
+        },
+        {
+          "name": "no_sprint",
+          "label": "$option.CoastalPatrolTest_Profile.case.no_sprint",
+          "pipeline_override": {
+            "MaaPetit_CoastalPatrolTest": {
+              "custom_action_param": {
+                "patrol_profile": "no_sprint"
+              }
+            }
+          }
+        },
+        {
+          "name": "v0117",
+          "label": "$option.CoastalPatrolTest_Profile.case.v0117",
+          "pipeline_override": {
+            "MaaPetit_CoastalPatrolTest": {
+              "custom_action_param": {
+                "patrol_profile": "v0117"
+              }
+            }
+          }
+        }
+      ]
+    },
     "Inspect_Tag": {
       "type": "input",
       "label": "$option.Inspect_Tag.label",
@@ -601,7 +642,9 @@
       "controller": [
         "petit_windows"
       ],
-      "option": []
+      "option": [
+        "CoastalPatrolTest_Profile"
+      ]
     },
     {
       "name": "inspect_daily_ui",

@@ -196,6 +196,14 @@ def _safe_is_sprinting(frame: np.ndarray | None) -> bool:
     return bool(_is_sprinting(frame))
 
 
+_VALID_PATROL_PROFILES = ("current", "no_sprint", "v0117")
+
+
+def _normalize_patrol_profile(value: object) -> str:
+    raw = str(value or "current").strip().lower()
+    return raw if raw in _VALID_PATROL_PROFILES else "current"
+
+
 def _should_patrol_sprint(
     *,
     walking: bool,
@@ -2245,6 +2253,59 @@ class CoastalFishingAction(CustomAction):
 
         return _abort_and_recover("stalled")
 
+    def _try_inland_edge_nudge_v0117(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        ocean_side: str,
+        *,
+        tracker: CoastalAdaptiveTracker | None = None,
+    ) -> bool:
+        """v0.1.17 原版单步内陆轻绕：后退半步 → 内陆横移 → 轻转 55px → 沿新线前走 0.85s，任一步丢海/受阻即退回掉头。"""
+        adapter.release()
+        inland_key = "right" if ocean_side == "left" else "left"
+        inland_yaw = 55 if ocean_side == "left" else -55
+
+        res = self._walk_guarded(
+            runtime,
+            adapter,
+            ("backward", inland_key),
+            0.30,
+            ocean_side=ocean_side,
+            tracker=tracker,
+            stop_if_ocean_lost=True,
+        )
+        if runtime.stopped or res != "done":
+            return False
+
+        res = self._walk_guarded(
+            runtime,
+            adapter,
+            (inland_key,),
+            0.35,
+            ocean_side=ocean_side,
+            tracker=tracker,
+            stop_if_ocean_lost=True,
+        )
+        if runtime.stopped or res != "done":
+            return False
+
+        relative_camera(runtime.controller, inland_yaw, 0)
+        runtime.sleep(0.06)
+        if runtime.stopped:
+            return False
+
+        res = self._walk_guarded(
+            runtime,
+            adapter,
+            ("forward",),
+            0.85,
+            ocean_side=ocean_side,
+            tracker=tracker,
+            stop_if_ocean_lost=True,
+        )
+        return (not runtime.stopped) and res == "done"
+
     def run(self, context, argv):
         runtime = Runtime(context)
         fishing_vision = FishingVision(fullscreen=runtime.display_profile == DisplayProfile.FULLSCREEN)
@@ -2257,6 +2318,9 @@ class CoastalFishingAction(CustomAction):
 
         params = parse_custom_param(argv.custom_action_param)
         patrol_only = bool(params.get("patrol_only", False))
+        patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "current"))
+        legacy_v0117 = patrol_profile == "v0117"
+        enable_sprint = patrol_profile == "current"
         max_catches = 0 if patrol_only else max(0, min(500, int(params.get("max_catches", 0))))
         bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 18.0))))
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
@@ -2264,7 +2328,7 @@ class CoastalFishingAction(CustomAction):
         record_harvest = False if patrol_only else bool(params.get("record_harvest", True))
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
-        allow_start_map_return = bool(params.get("allow_start_map_return", False))
+        allow_start_map_return = False if legacy_v0117 else bool(params.get("allow_start_map_return", False))
 
         if not patrol_only:
             if not fishing_vision.bite_ready:
@@ -2275,7 +2339,12 @@ class CoastalFishingAction(CustomAction):
                 return False
 
         if patrol_only:
-            runtime.log("开始海岸巡逻跑图测试（仅绕海跑图、不钓鱼：最俯视循海岸线 + 绕障 + 平滑掉头 + 偏航返海）……")
+            profile_label = {
+                "current": "当前规则（含自动奔跑）",
+                "no_sprint": "当前规则（关闭自动奔跑，纯步行）",
+                "v0117": "完全 v0.1.17 原版巡逻与绕行规则（纯步行）",
+            }[patrol_profile]
+            runtime.log(f"开始海岸巡逻跑图测试（仅绕海跑图、不钓鱼；规则：{profile_label}）……")
         else:
             target_note = "无限巡逻" if max_catches == 0 else f"目标 {max_catches} 条"
             quality_note = (
@@ -2346,9 +2415,13 @@ class CoastalFishingAction(CustomAction):
         rejected_verify_count = 0
 
         def _sync_sprint(cur_frame, cur_now: float, *, want: bool) -> None:
+            if not enable_sprint:
+                return
             sprint_sync.sync(cur_frame, cur_now, want=want)
 
         def _brake_live_sprint() -> None:
+            if not enable_sprint:
+                return
             if not runtime.stopped:
                 try:
                     sprint_sync.brake_live(task_time.monotonic())
@@ -2957,7 +3030,7 @@ class CoastalFishingAction(CustomAction):
                             ocean_side,
                             desired_offset_px=desired_offset_px,
                             tracker=adaptive_tracker,
-                            allow_map_return=ever_saw_coast,
+                            allow_map_return=(not legacy_v0117) and ever_saw_coast,
                         )
                         if rec_ok and rec_side is not None:
                             ocean_side = rec_side
@@ -2984,6 +3057,8 @@ class CoastalFishingAction(CustomAction):
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
                     nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, place_warned, prev_motion_frame
                     nonlocal stall_grace_until, last_turnaround_walk, quick_stall_streak
+                    if legacy_v0117:
+                        return _do_turnaround(sample_frame=sample_frame)
                     _brake_live_sprint()
                     if walking:
                         adapter._up(fwd_b)
@@ -3096,7 +3171,7 @@ class CoastalFishingAction(CustomAction):
                     # Wide-beach horizon return: if patrol-band ocean disappeared while clear ocean
                     # still sits directly ahead at the top of the screen, walk straight toward it
                     # first instead of yawing ~80 deg away and losing sight of the waterline.
-                    if lost_coast_ticks == 1 and _ahead_horizon_ocean_ratio(steer_ocean) >= 0.08:
+                    if (not legacy_v0117) and lost_coast_ticks == 1 and _ahead_horizon_ocean_ratio(steer_ocean) >= 0.08:
                         horizon_res = self._walk_guarded(
                             runtime,
                             adapter,
@@ -3158,7 +3233,7 @@ class CoastalFishingAction(CustomAction):
                             ocean_side,
                             desired_offset_px=desired_offset_px,
                             tracker=adaptive_tracker,
-                            allow_map_return=ever_saw_coast,
+                            allow_map_return=(not legacy_v0117) and ever_saw_coast,
                         )
                         if runtime.stopped:
                             return False
@@ -3192,16 +3267,35 @@ class CoastalFishingAction(CustomAction):
                 ever_saw_coast = True
 
                 ahead_corridor_ratio = _ahead_corridor_water_ratio(steer_ocean)
-                err_x = _apply_concave_bay_steering(
-                    ocean_side,
-                    coast.steer_err_x,
-                    front_ocean_ratio=coast.front_ocean_ratio,
-                    ahead_x=getattr(coast, "ahead_x", None),
-                    side_x=getattr(coast, "side_x", None),
-                    ahead_corridor_ratio=ahead_corridor_ratio,
-                )
-
-                need_pivot, turning_seaward, steer_dx = _patrol_steer_step(ocean_side, err_x, last_err_x)
+                if legacy_v0117:
+                    err_x = coast.steer_err_x
+                    if coast.front_ocean_ratio >= 0.68:
+                        inland_sign = 1.0 if ocean_side == "left" else -1.0
+                        if err_x * inland_sign < 145.0:
+                            err_x = inland_sign * max(abs(err_x), 165.0)
+                    need_pivot = abs(err_x) > 215.0
+                    turning_seaward = (
+                        (ocean_side == "left" and err_x < -215.0)
+                        or (ocean_side == "right" and err_x > 215.0)
+                    )
+                    if need_pivot:
+                        steer_dx = int(max(-260, min(260, round(err_x * 0.50))))
+                    elif abs(err_x) > 38.0:
+                        gain = 0.20 if (last_err_x * err_x < 0 and abs(last_err_x) < 180.0) else 0.28
+                        dx_cand = int(max(-145, min(145, round(err_x * gain))))
+                        steer_dx = dx_cand if abs(dx_cand) >= 12 else 0
+                    else:
+                        steer_dx = 0
+                else:
+                    err_x = _apply_concave_bay_steering(
+                        ocean_side,
+                        coast.steer_err_x,
+                        front_ocean_ratio=coast.front_ocean_ratio,
+                        ahead_x=getattr(coast, "ahead_x", None),
+                        side_x=getattr(coast, "side_x", None),
+                        ahead_corridor_ratio=ahead_corridor_ratio,
+                    )
+                    need_pivot, turning_seaward, steer_dx = _patrol_steer_step(ocean_side, err_x, last_err_x)
                 if need_pivot:
                     _sync_sprint(frame, now, want=False)
                     straight_patrol_ticks = 0
@@ -3242,7 +3336,8 @@ class CoastalFishingAction(CustomAction):
                             # Turned seaward into an unwalkable concave water cove or shore rock:
                             # unwind back to the pre-turn coastline heading and try inland contour bypass.
                             if (
-                                quick_stall_streak == 0
+                                (not legacy_v0117)
+                                and quick_stall_streak == 0
                                 and coast.ocean_ratio >= 0.08
                                 and (walk_time - last_inland_nudge_walk) >= 6.0
                             ):
@@ -3350,7 +3445,7 @@ class CoastalFishingAction(CustomAction):
                             if dt_w < 1.8:
                                 continue
                             matched, n_in, dy_px, dx_px, angle_deg = match_shore_progress(old_feat, curr_feat)
-                            fwd_px = _curved_forward_progress_px(dy_px, dx_px, angle_deg)
+                            fwd_px = dy_px if legacy_v0117 else _curved_forward_progress_px(dy_px, dx_px, angle_deg)
                             if matched and (fwd_px / dt_w) <= 20.0:
                                 stagnant_match = (dt_w, n_in, dy_px, dx_px)
                                 break
@@ -3402,13 +3497,25 @@ class CoastalFishingAction(CustomAction):
                             adapter._up(fwd_b)
                             walking = False
                         last_inland_nudge_walk = walk_time
-                        bypass_stage = self._try_inland_edge_nudge(
-                            runtime,
-                            adapter,
-                            ocean_side,
-                            desired_offset_px=desired_offset_px,
-                            tracker=adaptive_tracker,
-                        )
+                        if legacy_v0117:
+                            bypass_stage = (
+                                1
+                                if self._try_inland_edge_nudge_v0117(
+                                    runtime,
+                                    adapter,
+                                    ocean_side,
+                                    tracker=adaptive_tracker,
+                                )
+                                else 0
+                            )
+                        else:
+                            bypass_stage = self._try_inland_edge_nudge(
+                                runtime,
+                                adapter,
+                                ocean_side,
+                                desired_offset_px=desired_offset_px,
+                                tracker=adaptive_tracker,
+                            )
                         if runtime.stopped:
                             return False
                         if bypass_stage:

@@ -3113,6 +3113,96 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertEqual(side, "left")
         self.assertEqual(walk_calls, [("forward",)])
 
+    def test_coastal_patrol_profile_v0117_and_no_sprint_disable_sprint_and_use_legacy_steering(self) -> None:
+        self.assertEqual(cf_mod._normalize_patrol_profile("current"), "current")
+        self.assertEqual(cf_mod._normalize_patrol_profile("no_sprint"), "no_sprint")
+        self.assertEqual(cf_mod._normalize_patrol_profile("v0117"), "v0117")
+        self.assertEqual(cf_mod._normalize_patrol_profile("unknown"), "current")
+
+        for profile, expected_tag in (("no_sprint", "关闭自动奔跑"), ("v0117", "v0.1.17 原版")):
+            action = cf_mod.CoastalFishingAction()
+            frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            ocean = np.zeros((720, 1280), dtype=np.uint8)
+            ocean[:, :400] = 255
+            empty = np.zeros((720, 1280), dtype=np.uint8)
+            logs: list[str] = []
+            downs: list[object] = []
+
+            class _FakeAdapter:
+                bindings = {"forward": "W", "left": "A", "right": "D", "backward": "S"}
+
+                def check(self) -> None:
+                    pass
+
+                def foreground(self) -> bool:
+                    return True
+
+                def _down(self, b: object) -> None:
+                    downs.append(b)
+
+                def _up(self, _b: object) -> None:
+                    pass
+
+                def release(self) -> None:
+                    pass
+
+            rt = SimpleNamespace(
+                stopped=False,
+                controller=object(),
+                display_profile=cf_mod.DisplayProfile.WINDOWED,
+                capture=lambda: frame,
+                sleep=lambda _s: None,
+                find_text=lambda *a, **kw: None,
+                log=lambda msg, **kw: logs.append(msg),
+                _foreground_input=lambda: _FakeAdapter(),
+            )
+            ticks = {"n": 0}
+
+            def _fake_analyze(_f, _side, **_kw):
+                ticks["n"] += 1
+                if ticks["n"] >= 4:
+                    rt.stopped = True
+                return SimpleNamespace(
+                    ocean_ratio=0.30,
+                    front_ocean_ratio=0.05,
+                    steer_err_x=10.0,
+                    has_ahead_coast=True,
+                    inland_ocean_ratio=0.0,
+                )
+
+            argv = SimpleNamespace(
+                node_name="MaaPetit_CoastalPatrolTest",
+                custom_action_param=f'{{"patrol_only": true, "patrol_profile": "{profile}", "coast_offset_px": 140}}',
+            )
+            with (
+                patch.object(cf_mod, "Runtime", return_value=rt),
+                patch.object(
+                    cf_mod,
+                    "FishingVision",
+                    return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False, rod_action_ready=False),
+                ),
+                patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=False)),
+                patch.object(cf_mod, "DialogueDetector", return_value=SimpleNamespace(detect=lambda _f: None)),
+                patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+                patch.object(
+                    cf_mod,
+                    "CoastalSampleCollector",
+                    return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda _f: None),
+                ),
+                patch.object(cf_mod, "_ensure_patrol_sprint", side_effect=AssertionError("sprint must stay disabled")),
+                patch.object(cf_mod, "segment_open_ocean", return_value=ocean),
+                patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean, empty)),
+                patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+                patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+                patch.object(cf_mod, "analyze_coastline", side_effect=_fake_analyze),
+                patch.object(cf_mod, "relative_camera"),
+                patch.object(action, "_pitch_to_top_down"),
+            ):
+                ok = action.run(object(), argv)
+            self.assertTrue(ok)
+            self.assertGreaterEqual(len(downs), 1)
+            self.assertTrue(any(expected_tag in m for m in logs), f"missing {expected_tag} in {logs}")
+
 
 if __name__ == "__main__":
     unittest.main()
