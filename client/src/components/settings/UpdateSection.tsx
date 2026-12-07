@@ -518,6 +518,11 @@ export function UpdateSection() {
             addDebugLog('无可用下载链接');
           }
           setShowUpdateDialog(true);
+        } else if (
+          result.githubError?.code === 'rate_limited' ||
+          result.githubError?.code === 'unauthorized'
+        ) {
+          addDebugLog(`GitHub 更新检查失败: ${result.githubError.code}`);
         } else {
           addDebugLog(`当前已是最新版本: ${result.versionName}`);
         }
@@ -901,7 +906,7 @@ export function UpdateSection() {
               )}
 
               {/* 更新状态显示 */}
-              {!updateCheckLoading && updateInfo && !updateInfo.hasUpdate && !updateInfo.errorCode && !updateInfo.githubError && (
+              {!updateCheckLoading && updateInfo && !updateInfo.hasUpdate && !updateInfo.errorCode && !githubErrorText && (
                 <p className="text-xs text-center text-text-muted">
                   {t('mirrorChyan.upToDate', { version: updateInfo.versionName })}
                 </p>

@@ -131,6 +131,10 @@ fn collect_sanitized_config(
     let source_entries = collect_files_recursively(dir, archive_prefix)?;
     let mut entries = Vec::with_capacity(source_entries.len());
     for entry in source_entries {
+        // 仅导出可脱敏的 JSON 配置文件，静默跳过 store.lock 等锁文件或非 JSON 产物。
+        if !has_extension(&entry.source_path, &["json"]) {
+            continue;
+        }
         let bytes = match std::fs::read(&entry.source_path) {
             Ok(bytes) => bytes,
             Err(e) => {

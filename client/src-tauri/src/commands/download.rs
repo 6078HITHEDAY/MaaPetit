@@ -663,6 +663,9 @@ async fn fetch_releases(
                 reset_at: Some(unix_now() + seconds.max(0)),
             });
         }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(GitHubFetchError::RateLimited { reset_at });
+        }
         let body = response.text().await.unwrap_or_default();
         return Err(GitHubFetchError::Forbidden {
             status: status.as_u16(),

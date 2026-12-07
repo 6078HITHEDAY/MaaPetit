@@ -958,6 +958,10 @@ function parseGitHubError(error: unknown): GitHubFetchError | undefined {
   return undefined;
 }
 
+function isActionableGitHubError(error?: GitHubFetchError): boolean {
+  return error?.code === 'rate_limited' || error?.code === 'unauthorized';
+}
+
 /**
  * 检查更新并获取下载信息
  * 已接入 Mirror酱时用其查询版本；未接入时直接查询 GitHub。
@@ -972,7 +976,21 @@ export async function checkAndPrepareDownload(
   }
 
   if (!options.resourceId) {
-    return checkGitHubUpdate(options);
+    try {
+      return await checkGitHubUpdate(options);
+    } catch (error) {
+      const githubError = parseGitHubError(error);
+      log.warn('GitHub 更新检查失败:', error);
+      if (isActionableGitHubError(githubError)) {
+        return {
+          hasUpdate: false,
+          versionName: `v${options.currentVersion.replace(/^v/i, '')}`,
+          releaseNote: '',
+          githubError,
+        };
+      }
+      return null;
+    }
   }
 
   const updateInfo = await checkUpdate(options);
@@ -1015,14 +1033,16 @@ export async function checkAndPrepareDownload(
     if (updateInfo) {
       return { ...updateInfo, githubError };
     }
-    // Mirror酱没有返回可用结果时，仍然把 GitHub 的结构化错误交给 UI，
-    // 否则限流/Token 无效会被静默当成“检查结束”。
-    return {
-      hasUpdate: false,
-      versionName: `v${options.currentVersion.replace(/^v/i, '')}`,
-      releaseNote: '',
-      githubError,
-    };
+    // Mirror酱没有返回可用结果时，仅把限流/Token 无效等可操作原因交给 UI；
+    // 普通网络失败保持返回 null，让界面继续显示常规「检查更新失败」。
+    if (isActionableGitHubError(githubError)) {
+      return {
+        hasUpdate: false,
+        versionName: `v${options.currentVersion.replace(/^v/i, '')}`,
+        releaseNote: '',
+        githubError,
+      };
+    }
   }
   return updateInfo;
 }
