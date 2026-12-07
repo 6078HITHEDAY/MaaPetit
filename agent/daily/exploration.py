@@ -55,7 +55,7 @@ ARROW_CC_THRESHOLD = 0.72
 DOTS_SQ_THRESHOLD = 0.91
 DOTS_CC_THRESHOLD = 0.75
 
-# Calibrated 1280x720 ROIs for `[F] 拾取` / `[F] 采集` interact prompt column.
+# Calibrated 1280x720 ROIs for `[F]` interact prompt column (actual game labels from TagButtonInfoData).
 INTERACT_F_ROI = (830, 340, 50, 180)
 PICKUP_PILL_X = 865
 PICKUP_PILL_W = 220
@@ -63,19 +63,10 @@ INTERACT_F_CC_THRESHOLD = 0.84
 INTERACT_F_SQ_THRESHOLD = 0.86
 PICKUP_TEXT_CC_THRESHOLD = 0.86
 PICKUP_TEXT_SQ_THRESHOLD = 0.88
-SAFE_PICKUP_LABELS = frozenset({
-    "拾取",
-    "采集",
-    "收获",
-    "摘取",
-    "捡取",
-    "拾起",
-    "挖取",
-    "收取",
-    "拔草",
-    "收集",
-})
-DEFAULT_PICKUP_BLACKLIST: tuple[str, ...] = ("拾取雪球",)
+PICKUP_LABEL_PICK = "拾取"
+PICKUP_LABEL_HARVEST = "采摘"
+PICKUP_LABEL_SNOWBALL = "拾取雪球"
+DEFAULT_PICKUP_EXACT_LABELS: tuple[str, ...] = (PICKUP_LABEL_PICK,)
 DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
     # 友邻（邻居）日常互动菜单
     "聊一聊",
@@ -219,33 +210,45 @@ class PickupHit:
 
 
 class PickupDetector:
-    """Fast (<0.5ms) detector for 《星布谷地》 `[F] 拾取` and safe pickup prompts."""
+    """Fast (<0.5ms) detector for 《星布谷地》 `[F]` interact prompts with sub-toggle & keyword filtering."""
 
     def __init__(
         self,
         image_root: Path = RESOURCE / "image" / "exploration",
         *,
-        blacklist: Iterable[str] = DEFAULT_PICKUP_BLACKLIST,
+        exact_labels: Iterable[str] = DEFAULT_PICKUP_EXACT_LABELS,
+        blacklist: Iterable[str] = (),
         extra_whitelist: Iterable[str] = (),
     ):
         self._image_root = image_root
         self._f_tpl = self._load_bgr("interact_f.png")
         self._pickup_tpl = self._load_bgr("pickup_text.png")
+        self._exact_labels: tuple[str, ...] = ()
         self._blacklist: tuple[str, ...] = ()
         self._extra_whitelist: tuple[str, ...] = ()
         self._last_rejected_sig: np.ndarray | None = None
         self._last_rejected_at: float = 0.0
-        self.configure_filter(blacklist=blacklist, extra_whitelist=extra_whitelist)
+        self.configure_filter(
+            exact_labels=exact_labels,
+            blacklist=blacklist,
+            extra_whitelist=extra_whitelist,
+        )
 
     def configure_filter(
         self,
         *,
-        blacklist: Iterable[str] = DEFAULT_PICKUP_BLACKLIST,
+        exact_labels: Iterable[str] = DEFAULT_PICKUP_EXACT_LABELS,
+        blacklist: Iterable[str] = (),
         extra_whitelist: Iterable[str] = (),
     ) -> None:
+        self._exact_labels = parse_pickup_keywords(exact_labels)
         self._blacklist = parse_pickup_keywords(blacklist)
         self._extra_whitelist = parse_pickup_keywords(extra_whitelist)
         self.reset_cache()
+
+    @property
+    def exact_labels(self) -> tuple[str, ...]:
+        return self._exact_labels
 
     @property
     def blacklist(self) -> tuple[str, ...]:
@@ -263,9 +266,7 @@ class PickupDetector:
         norm = _normalize_pickup_text(label)
         if not norm or self.is_blacklisted(norm):
             return False
-        if norm in SAFE_PICKUP_LABELS:
-            return True
-        if len(norm) <= 12 and any(norm.startswith(prefix) for prefix in SAFE_PICKUP_LABELS):
+        if norm in self._exact_labels:
             return True
         return any(kw in norm for kw in self._extra_whitelist)
 
@@ -339,8 +340,27 @@ class PickupDetector:
         self._last_rejected_sig = None
         self._last_rejected_at = 0.0
 
+    @staticmethod
+    def _pill_row_hits(row_hits: list) -> list:
+        """Keep the leftmost contiguous OCR cluster belonging to the `[F]` interact pill."""
+        if len(row_hits) <= 1:
+            return row_hits
+        pill_hits = [row_hits[0]]
+        prev_box = getattr(row_hits[0], "box", None)
+        for hit in row_hits[1:]:
+            box = getattr(hit, "box", None)
+            if prev_box and len(prev_box) >= 4 and box and len(box) >= 4:
+                gap = box[0] - (prev_box[0] + prev_box[2])
+                if gap > 24:
+                    break
+            pill_hits.append(hit)
+            prev_box = box
+        return pill_hits
+
     def detect(self, frame: np.ndarray | None, runtime: Runtime | None = None) -> PickupHit | None:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return None
+        if not self._exact_labels and not self._extra_whitelist:
             return None
 
         fy = 445
@@ -354,25 +374,27 @@ class PickupDetector:
             fy = fy0 + ly + self._f_tpl.shape[0] // 2
             f_matched = True
 
-        # Fast template path (<0.4ms) for bare `[F] 拾取` when not blocked by blacklist rules.
-        if self._pickup_tpl is not None and not self.is_blacklisted("拾取"):
+        # Fast template path (<0.4ms) for bare `[F] 拾取` only; extended labels like `[F] 拾取雪球`
+        # carry trailing cream ink inside the pill and must fall through to exact OCR evaluation.
+        if self._pickup_tpl is not None and self.is_whitelisted(PICKUP_LABEL_PICK):
             ry = max(0, fy - 26)
             rh = min(52, 720 - ry)
             crop = frame[ry : ry + rh, PICKUP_PILL_X : PICKUP_PILL_X + PICKUP_PILL_W]
             sq_p, cc_p, lx_p, ly_p = self._match_bgr(crop, self._pickup_tpl)
-            if cc_p >= PICKUP_TEXT_CC_THRESHOLD and sq_p >= PICKUP_TEXT_SQ_THRESHOLD:
-                if not self._blacklist or not self._has_trailing_pill_text(
-                    crop, lx_p, ly_p, self._pickup_tpl.shape[0]
-                ):
-                    self.reset_cache()
-                    return PickupHit(
-                        "template",
-                        "拾取",
-                        fy,
-                        cc_score=cc_p,
-                        sq_score=sq_p,
-                        box=(PICKUP_PILL_X, ry, PICKUP_PILL_W, rh),
-                    )
+            if (
+                cc_p >= PICKUP_TEXT_CC_THRESHOLD
+                and sq_p >= PICKUP_TEXT_SQ_THRESHOLD
+                and not self._has_trailing_pill_text(crop, lx_p, ly_p, self._pickup_tpl.shape[0])
+            ):
+                self.reset_cache()
+                return PickupHit(
+                    "template",
+                    PICKUP_LABEL_PICK,
+                    fy,
+                    cc_score=cc_p,
+                    sq_score=sq_p,
+                    box=(PICKUP_PILL_X, ry, PICKUP_PILL_W, rh),
+                )
 
         # Safe OCR fallback ONLY when `[F]` badge is confirmed and pill changed since last rejected prompt.
         if f_matched and runtime is not None:
@@ -400,22 +422,18 @@ class PickupDetector:
             row_hits.sort(
                 key=lambda h: h.box[0] if getattr(h, "box", None) and len(h.box) >= 4 else 0
             )
-            combined_label = _normalize_pickup_text("".join(h.text for h in row_hits))
+            pill_hits = self._pill_row_hits(row_hits)
+            combined_label = _normalize_pickup_text("".join(h.text for h in pill_hits))
             if combined_label and (
                 self.is_blacklisted(combined_label)
-                or any(self.is_blacklisted(h.text) for h in row_hits)
+                or any(self.is_blacklisted(h.text) for h in pill_hits)
             ):
                 self._last_rejected_sig = sig
                 self._last_rejected_at = now
                 return None
             if combined_label and self.is_whitelisted(combined_label):
                 self.reset_cache()
-                return PickupHit("ocr", combined_label, fy, box=row_hits[0].box if row_hits else None)
-            for hit in row_hits:
-                label = _normalize_pickup_text(hit.text)
-                if self.is_whitelisted(label):
-                    self.reset_cache()
-                    return PickupHit("ocr", label, fy, box=hit.box)
+                return PickupHit("ocr", combined_label, fy, box=pill_hits[0].box if pill_hits else None)
             self._last_rejected_sig = sig
             self._last_rejected_at = now
         return None
@@ -1023,16 +1041,25 @@ class Exploration(Runtime):
             allow_background=not adapter.capture_requires_foreground,
         )
 
-    def _pickup_filter_config(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    def _pickup_filter_config(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
         params = node_action_params(self.context, "MaaPetit_Assist_PickupFilter")
-        skip_snowball = bool(params.get("skip_snowball", True))
-        custom_blacklist = parse_pickup_keywords(params.get("blacklist", ""))
-        custom_whitelist = parse_pickup_keywords(params.get("whitelist", ""))
-        blacklist = parse_pickup_keywords((
-            *(DEFAULT_PICKUP_BLACKLIST if skip_snowball else ()),
-            *custom_blacklist,
-        ))
-        return (blacklist, custom_whitelist)
+        allow_pick = bool(params.get("allow_pick", True))
+        allow_harvest = bool(params.get("allow_harvest", False))
+        if "allow_snowball" in params:
+            allow_snowball = bool(params.get("allow_snowball", False))
+        else:
+            # Backward compatibility for configs saved with legacy skip_snowball.
+            allow_snowball = not bool(params.get("skip_snowball", True))
+        exact_labels: list[str] = []
+        if allow_pick:
+            exact_labels.append(PICKUP_LABEL_PICK)
+        if allow_harvest:
+            exact_labels.append(PICKUP_LABEL_HARVEST)
+        if allow_snowball:
+            exact_labels.append(PICKUP_LABEL_SNOWBALL)
+        blacklist = parse_pickup_keywords(params.get("blacklist", ""))
+        extra_whitelist = parse_pickup_keywords(params.get("whitelist", ""))
+        return (tuple(exact_labels), blacklist, extra_whitelist)
 
     def run_assist(self) -> bool:
         dialogue_on = self._feature_enabled("MaaPetit_Assist_Dialogue", True)
@@ -1069,8 +1096,15 @@ class Exploration(Runtime):
                 self.log("缺少自动拾取识别模板（resource/image/exploration/），自动拾取将跳过。")
                 pickup_on = False
             else:
-                blacklist, extra_whitelist = self._pickup_filter_config()
-                self._pickup.configure_filter(blacklist=blacklist, extra_whitelist=extra_whitelist)
+                exact_labels, blacklist, extra_whitelist = self._pickup_filter_config()
+                self._pickup.configure_filter(
+                    exact_labels=exact_labels,
+                    blacklist=blacklist,
+                    extra_whitelist=extra_whitelist,
+                )
+                if not exact_labels and not extra_whitelist:
+                    self.log("自动拾取未启用任何子开关或自定义白名单，将跳过。")
+                    pickup_on = False
         if fishing_on:
             from fishing_vision import FishingVision
             self._fishing_vision = FishingVision(fullscreen=self.display_profile == DisplayProfile.FULLSCREEN)
@@ -1182,7 +1216,11 @@ class Exploration(Runtime):
                     choice_notes.append(f"自定义排除：{preview}")
             enabled_desc.append(f"自动对话（推进键 {key_hint}，{'，'.join(choice_notes)}）")
         if pickup_on:
-            filter_notes: list[str] = ["[F] 拾取/采集/收获"]
+            filter_notes: list[str] = []
+            if self._pickup.exact_labels:
+                filter_notes.append(f"[F] {'/'.join(self._pickup.exact_labels)}")
+            else:
+                filter_notes.append("仅自定义白名单")
             if self._pickup.blacklist:
                 preview = "/".join(self._pickup.blacklist[:3])
                 if len(self._pickup.blacklist) > 3:

@@ -30,7 +30,9 @@
     "action": "Custom",
     "custom_action": "maapetit.feature_settings",
     "custom_action_param": {
-      "skip_snowball": true,
+      "allow_pick": true,
+      "allow_harvest": false,
+      "allow_snowball": false,
       "blacklist": "",
       "whitelist": ""
     }
