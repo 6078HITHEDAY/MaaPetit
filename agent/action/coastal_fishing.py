@@ -155,6 +155,22 @@ def _ahead_corridor_water_ratio(ocean_mask: np.ndarray | None) -> float:
     return float(np.mean(ocean_mask[y0:y1, x0:x1] > 0))
 
 
+def _ahead_horizon_ocean_ratio(ocean_mask: np.ndarray | None) -> float:
+    """计算画面顶部远海带（`y=0..30%, x=12%..88%`）内海面占比。
+
+    在宽沙滩上若角色面朝大海站在干沙后方，巡逻中段可能完全看不到深海，但画面顶部仍清晰
+    可见一条海面；据此可直接前迈贴回水线，而非先横向大角度乱转把海转出视野。
+    """
+    if ocean_mask is None or getattr(ocean_mask, "ndim", 0) < 2 or ocean_mask.size == 0:
+        return 0.0
+    h, w = ocean_mask.shape[:2]
+    y1 = int(round(h * 0.30))
+    x0, x1 = int(round(w * 0.12)), int(round(w * 0.88))
+    if y1 <= 0 or x1 <= x0:
+        return 0.0
+    return float(np.mean(ocean_mask[:y1, x0:x1] > 0))
+
+
 def _safe_is_sprinting(frame: np.ndarray | None) -> bool:
     """复用 `beacon_nav._is_sprinting`，补齐空帧/小图尺寸边界保护。"""
     if frame is None or getattr(frame, "ndim", 0) != 3 or getattr(frame, "size", 0) == 0:
@@ -2011,7 +2027,7 @@ class CoastalFishingAction(CustomAction):
         inland_walked_s += 0.30
 
         stage_specs = (
-            (0.50, 0.90),
+            (0.35, 0.90),
             (0.65, 1.40),
             (0.75, 1.70),
         )
@@ -2091,20 +2107,52 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped or res_fwd == "ocean_lost":
                 return _abort_and_recover("ocean_lost")
             if res_fwd == "done":
-                if stage_idx >= 1:
-                    # Deep cove/boulder cleared: unwind the extra Stage-2 yaw and glide diagonally
-                    # back toward the shoreline so normal patrol never turns back into the cove.
-                    relative_camera(runtime.controller, -inland_yaw, 0)
-                    runtime.sleep(0.06)
+                # Always restore accumulated inland yaw after clearing the obstacle so normal
+                # patrol resumes parallel to the shore instead of drifting diagonally inland.
+                if applied_yaw != 0:
+                    self._unwind_yaw(runtime, applied_yaw)
+                    applied_yaw = 0
                     if runtime.stopped:
                         return 0
-                    self._return_seaward_after_bypass(
-                        runtime,
-                        adapter,
-                        ocean_side,
-                        desired_offset_px=desired_offset_px,
-                        tracker=tracker,
-                    )
+                need_seaward_return = stage_idx >= 1
+                if not need_seaward_return:
+                    capture_fn = getattr(runtime, "capture", None)
+                    chk_f = capture_fn() if callable(capture_fn) else None
+                    if chk_f is not None and getattr(chk_f, "ndim", 0) == 3 and getattr(chk_f, "size", 0) > 0:
+                        oc_chk, pr_chk = segment_coastal_scene(chk_f, tracker=tracker)
+                        steer_chk = extend_ocean_with_surf(chk_f, oc_chk, pier_mask=pr_chk)
+                        coast_chk = analyze_coastline(
+                            chk_f,
+                            ocean_side,
+                            desired_offset_px=desired_offset_px,
+                            ocean_mask=steer_chk,
+                        )
+                        off_lane_inland = (
+                            coast_chk.ocean_ratio < 0.14
+                            or coast_chk.steer_err_x is None
+                            or (ocean_side == "left" and coast_chk.steer_err_x < -85.0)
+                            or (ocean_side == "right" and coast_chk.steer_err_x > 85.0)
+                        )
+                        if off_lane_inland:
+                            need_seaward_return = True
+                if need_seaward_return:
+                    if stage_idx >= 1:
+                        self._return_seaward_after_bypass(
+                            runtime,
+                            adapter,
+                            ocean_side,
+                            desired_offset_px=desired_offset_px,
+                            tracker=tracker,
+                        )
+                    else:
+                        self._return_seaward_after_bypass(
+                            runtime,
+                            adapter,
+                            ocean_side,
+                            desired_offset_px=desired_offset_px,
+                            tracker=tracker,
+                            max_duration_s=1.2,
+                        )
                     if runtime.stopped:
                         return 0
                 return stage_idx + 1
@@ -2960,6 +3008,33 @@ class CoastalFishingAction(CustomAction):
                         turn_in_place_yaw_accum = 0
                     else:
                         lost_coast_ticks += 1
+                    # Wide-beach horizon return: if patrol-band ocean disappeared while clear ocean
+                    # still sits directly ahead at the top of the screen, walk straight toward it
+                    # first instead of yawing ~80 deg away and losing sight of the waterline.
+                    if lost_coast_ticks == 1 and _ahead_horizon_ocean_ratio(steer_ocean) >= 0.08:
+                        horizon_res = self._walk_guarded(
+                            runtime,
+                            adapter,
+                            ("forward",),
+                            2.2,
+                            ocean_side=ocean_side,
+                            tracker=adaptive_tracker,
+                            stop_on_ocean=True,
+                            stop_on_front_ocean=True,
+                        )
+                        if runtime.stopped:
+                            return False
+                        if horizon_res == "ocean":
+                            lost_coast_ticks = 0
+                            turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
+                            prev_motion_frame = None
+                            stall_grace_until = task_time.monotonic() + 1.4
+                            align_inland_dx = 320 if ocean_side == "left" else -320
+                            relative_camera(runtime.controller, align_inland_dx, 0)
+                            runtime.sleep(0.08)
+                            runtime.log("检测到前方远处海面，已直行贴回海岸线继续巡逻。", detail=True)
+                            continue
                     # Rotate up to ~80-85 deg (4 ticks x 165px; 90 deg ~= 720px) toward the
                     # expected ocean side BEFORE walking forward so 90-deg outward corners swing
                     # the coastline right back into view without walking diagonally into shallow

@@ -2492,11 +2492,12 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 calls,
                 [
                     (("backward", inland_key), 0.30, True),
-                    ((inland_key,), 0.50, True),
+                    ((inland_key,), 0.35, True),
                     (("forward",), 0.90, True),
                 ],
             )
-            self.assertEqual(yaws, [(expected_yaw, 0)])
+            # Stage 1 applies inland yaw to clear the bump, then unwinds it so patrol stays shore-parallel.
+            self.assertEqual(yaws, [(expected_yaw, 0), (-expected_yaw, 0)])
 
     def test_inland_edge_nudge_aborts_immediately_on_inland_block_or_ocean_lost(self) -> None:
         action = cf_mod.CoastalFishingAction()
@@ -2614,8 +2615,8 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
 
         self.assertEqual(stage, 3)
         self.assertEqual(seaward_returns, [("right", 45.0)])
-        # Two inland nudges (-55, -55) during escalation + unwind (+55) before seaward return.
-        self.assertEqual(yaws, [(-55, 0), (-55, 0), (55, 0)])
+        # Two inland nudges (-55, -55) during escalation + full unwind (+110) before seaward return.
+        self.assertEqual(yaws, [(-55, 0), (-55, 0), (110, 0)])
         self.assertEqual(calls[-1], (("forward",), 1.70))
 
     def test_inland_edge_nudge_threads_corridor_when_deep_inland_boulder_blocks_further_strafe(self) -> None:
@@ -2920,6 +2921,90 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
 
         self.assertEqual(calls["n"], 3)
         self.assertIn({"D"}, held_seq)
+
+    def test_stage1_inland_edge_nudge_returns_seaward_when_off_lane_inland(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        empty = np.zeros((100, 200), dtype=np.uint8)
+        for ocean_ratio, steer_err_x, expect_ret in (
+            (0.08, -140.0, True),   # off-lane inland -> brief seaward return (1.2s)
+            (0.28, -20.0, False),   # already on shore lane -> skip return
+        ):
+            ret_calls: list[float] = []
+            runtime = SimpleNamespace(
+                stopped=False,
+                controller=object(),
+                capture=lambda: frame,
+                sleep=lambda _s: True,
+            )
+            adapter = SimpleNamespace(release=lambda: None)
+            with (
+                patch.object(action, "_walk_guarded", return_value="done"),
+                patch.object(cf_mod, "relative_camera"),
+                patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, empty)),
+                patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+                patch.object(
+                    cf_mod,
+                    "analyze_coastline",
+                    return_value=SimpleNamespace(ocean_ratio=ocean_ratio, steer_err_x=steer_err_x),
+                ),
+                patch.object(
+                    action,
+                    "_return_seaward_after_bypass",
+                    side_effect=lambda *_a, max_duration_s=2.8, **_kw: ret_calls.append(max_duration_s),
+                ),
+            ):
+                stage = action._try_inland_edge_nudge(runtime, adapter, "left", desired_offset_px=45.0)
+            self.assertEqual(stage, 1)
+            if expect_ret:
+                self.assertEqual(ret_calls, [1.2])
+            else:
+                self.assertEqual(ret_calls, [])
+
+    def test_ahead_horizon_ocean_ratio_detects_top_band_ocean_on_wide_beach(self) -> None:
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        self.assertEqual(cf_mod._ahead_horizon_ocean_ratio(empty), 0.0)
+        self.assertEqual(cf_mod._ahead_horizon_ocean_ratio(None), 0.0)
+        top_ocean = np.zeros((720, 1280), dtype=np.uint8)
+        top_ocean[:140, 200:1080] = 255
+        self.assertGreater(cf_mod._ahead_horizon_ocean_ratio(top_ocean), 0.50)
+
+    def test_red_reticle_detects_wide_aspect_and_sunset_warm_sand_via_tophat(self) -> None:
+        import cv2 as _cv2
+
+        cv_vis = cv_mod.CoastalVision()
+        fake_ai = SimpleNamespace(
+            classify=lambda *_a, **_kw: SimpleNamespace(label="red", confidence=0.95)
+        )
+
+        # Case 1: Slightly wider elliptical red reticle (~1.57 aspect) on cool dark ground.
+        img_wide = np.full((720, 1280, 3), (75, 110, 45), dtype=np.uint8)
+        _cv2.ellipse(img_wide, (640, 320), (35, 22), 0, 0, 360, (25, 30, 235), 2)
+        _cv2.circle(img_wide, (640, 320), 5, (25, 30, 235), -1)
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=fake_ai):
+            res_wide = cv_vis.detect_cast_reticle(img_wide)
+        self.assertIsNotNone(res_wide)
+        assert res_wide is not None
+        self.assertEqual(res_wide.state, "red")
+        self.assertLess(abs(res_wide.cx - 640), 6)
+        self.assertLess(abs(res_wide.cy - 320), 6)
+
+        # Case 2: Warm orange-red sunset beach (triggers global HSV red mask across the entire sand)
+        # with a thin bright crimson reticle ring -> isolated via local red-prominence top-hat.
+        sunset_sand = np.full((720, 1280, 3), (62, 92, 192), dtype=np.uint8)
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=fake_ai):
+            self.assertIsNone(cv_vis.detect_cast_reticle(sunset_sand))
+
+        sunset_with_ret = sunset_sand.copy()
+        _cv2.ellipse(sunset_with_ret, (610, 290), (32, 22), 0, 0, 360, (20, 22, 245), 2)
+        _cv2.circle(sunset_with_ret, (610, 290), 5, (20, 22, 245), -1)
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=fake_ai):
+            res_sun = cv_vis.detect_cast_reticle(sunset_with_ret)
+        self.assertIsNotNone(res_sun)
+        assert res_sun is not None
+        self.assertEqual(res_sun.state, "red")
+        self.assertLess(abs(res_sun.cx - 610), 6)
+        self.assertLess(abs(res_sun.cy - 290), 6)
 
 
 if __name__ == "__main__":

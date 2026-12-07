@@ -2793,76 +2793,128 @@ class CoastalVision:
         ret_ai = get_reticle_classifier()
         min_red_px = (90 if ret_ai is not None else 120) * vertical_scale
         min_red_fill = 0.032 if ret_ai is not None else 0.042
+        max_red_aspect = 1.68 if ret_ai is not None else 1.55
+
+        def _scan_red_mask(red_mask: np.ndarray, *, require_ai: bool = False) -> tuple[CastReticle | None, bool]:
+            if int(cv2.countNonZero(red_mask)) < min_red_px:
+                return (None, False)
+            dil_r = cv2.dilate(red_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+            num_r, _, stats_r, _ = cv2.connectedComponentsWithStats(dil_r)
+            had_oversized = False
+            for lbl in range(1, num_r):
+                x, y, bw, bh, _ = stats_r[lbl]
+                if bw > 130 or bh / vertical_scale > 115:
+                    had_oversized = True
+                    continue
+                if not (42 <= bw <= 130 and 32 <= bh / vertical_scale <= 115):
+                    continue
+                aspect = bw * vertical_scale / max(1, bh)
+                if not (0.85 <= aspect <= max_red_aspect):
+                    continue
+                sub = red_mask[y : y + bh, x : x + bw]
+                px = int(cv2.countNonZero(sub))
+                if px > 2200 * vertical_scale:
+                    had_oversized = True
+                    continue
+                fill_ratio = px / float(bw * bh)
+                if not (min_red_px <= px <= 2200 * vertical_scale and min_red_fill <= fill_ratio <= 0.34):
+                    continue
+                rcx = x + bw / 2.0
+                rcy = y + bh / 2.0
+                rx_e = bw * 0.40
+                ry_e = bh * 0.40
+                ring_hits = 0
+                mid_hits = 0
+                for c_th, s_th in zip(_RED_COS, _RED_SIN):
+                    px1 = int(round(rcx + rx_e * float(c_th)))
+                    py1 = int(round(rcy + ry_e * float(s_th)))
+                    if (
+                        0 <= px1 < w
+                        and 0 <= py1 < h
+                        and np.any(red_mask[max(0, py1 - 2) : py1 + 3, max(0, px1 - 2) : px1 + 3] > 0)
+                    ):
+                        ring_hits += 1
+                    px2 = int(round(rcx + rx_e * 0.52 * float(c_th)))
+                    py2 = int(round(rcy + ry_e * 0.52 * float(s_th)))
+                    if 0 <= px2 < w and 0 <= py2 < h and red_mask[py2, px2] > 0:
+                        mid_hits += 1
+                cx_i = int(round(rcx))
+                cy_i = int(round(rcy))
+                cy_pad = max(6, int(round(10 * vertical_scale)))
+                center_px = int(
+                    cv2.countNonZero(
+                        red_mask[
+                            max(0, cy_i - cy_pad) : min(h, cy_i + cy_pad + 1),
+                            max(0, cx_i - 12) : min(w, cx_i + 13),
+                        ]
+                    )
+                )
+                if ret_ai is not None:
+                    if ring_hits >= 11 and mid_hits <= 9 and center_px >= 6 * vertical_scale:
+                        cls = ret_ai.classify(bgr, cx_i, cy_i, vertical_scale=vertical_scale)
+                        if cls is not None:
+                            if cls.label == "red" and cls.confidence >= 0.70:
+                                return (
+                                    CastReticle(
+                                        state="red",
+                                        cx=cx_i,
+                                        cy=cy_i,
+                                        score=cls.confidence,
+                                        coverage=ring_hits / 36.0,
+                                        transitions=mid_hits,
+                                        inner_bright=px,
+                                    ),
+                                    had_oversized,
+                                )
+                            continue
+                if (not require_ai) and ring_hits >= 16 and mid_hits <= 6 and center_px >= 12 * vertical_scale:
+                    return (
+                        CastReticle(
+                            state="red",
+                            cx=cx_i,
+                            cy=cy_i,
+                            score=fill_ratio,
+                            coverage=ring_hits / 36.0,
+                            transitions=mid_hits,
+                            inner_bright=px,
+                        ),
+                        had_oversized,
+                    )
+            return (None, had_oversized)
+
         red = (
             ((hsv[:, :, 0] <= 8) | (hsv[:, :, 0] >= 172))
             & (hsv[:, :, 1] >= 120)
             & (hsv[:, :, 2] >= 150)
         ).astype(np.uint8) * 255
         red[hud > 0] = 0
-        if int(cv2.countNonZero(red)) < min_red_px:
-            return None
-        dil_r = cv2.dilate(red, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
-        num_r, _, stats_r, _ = cv2.connectedComponentsWithStats(dil_r)
-        for lbl in range(1, num_r):
-            x, y, bw, bh, _ = stats_r[lbl]
-            if not (42 <= bw <= 130 and 32 <= bh / vertical_scale <= 115):
-                continue
-            aspect = bw * vertical_scale / max(1, bh)
-            if not (0.85 <= aspect <= 1.55):
-                continue
-            sub = red[y : y + bh, x : x + bw]
-            px = int(cv2.countNonZero(sub))
-            fill_ratio = px / float(bw * bh)
-            if not (min_red_px <= px <= 2200 * vertical_scale and min_red_fill <= fill_ratio <= 0.34):
-                continue
-            rcx = x + bw / 2.0
-            rcy = y + bh / 2.0
-            rx_e = bw * 0.40
-            ry_e = bh * 0.40
-            ring_hits = 0
-            mid_hits = 0
-            for c_th, s_th in zip(_RED_COS, _RED_SIN):
-                px1 = int(round(rcx + rx_e * float(c_th)))
-                py1 = int(round(rcy + ry_e * float(s_th)))
-                if 0 <= px1 < w and 0 <= py1 < h and np.any(red[max(0, py1 - 2) : py1 + 3, max(0, px1 - 2) : px1 + 3] > 0):
-                    ring_hits += 1
-                px2 = int(round(rcx + rx_e * 0.52 * float(c_th)))
-                py2 = int(round(rcy + ry_e * 0.52 * float(s_th)))
-                if 0 <= px2 < w and 0 <= py2 < h and red[py2, px2] > 0:
-                    mid_hits += 1
-            cx_i = int(round(rcx))
-            cy_i = int(round(rcy))
-            cy_pad = max(6, int(round(10 * vertical_scale)))
-            center_px = int(
-                cv2.countNonZero(
-                    red[max(0, cy_i - cy_pad) : min(h, cy_i + cy_pad + 1), max(0, cx_i - 12) : min(w, cx_i + 13)]
-                )
+        red_hit, had_oversized = _scan_red_mask(red, require_ai=False)
+        if red_hit is not None:
+            return red_hit
+
+        # Sunset/warm-sand fallback: when large warm orange-red sand merges with the thin crimson
+        # reticle into an oversized connected component, isolate locally prominent thin red strokes
+        # via morphological top-hat and require AI confirmation to prevent false positives.
+        if had_oversized and ret_ai is not None:
+            b_ch = bgr[:, :, 0].astype(np.int16)
+            g_ch = bgr[:, :, 1].astype(np.int16)
+            r_ch = bgr[:, :, 2].astype(np.int16)
+            red_prom = np.clip(r_ch - np.maximum(g_ch, b_ch), 0, 255).astype(np.uint8)
+            red_th = cv2.morphologyEx(
+                red_prom,
+                cv2.MORPH_TOPHAT,
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)),
             )
-            if ret_ai is not None:
-                if ring_hits >= 11 and mid_hits <= 9 and center_px >= 6 * vertical_scale:
-                    cls = ret_ai.classify(bgr, cx_i, cy_i, vertical_scale=vertical_scale)
-                    if cls is not None:
-                        if cls.label == "red" and cls.confidence >= 0.70:
-                            return CastReticle(
-                                state="red",
-                                cx=cx_i,
-                                cy=cy_i,
-                                score=cls.confidence,
-                                coverage=ring_hits / 36.0,
-                                transitions=mid_hits,
-                                inner_bright=px,
-                            )
-                        continue
-            if ring_hits >= 16 and mid_hits <= 6 and center_px >= 12 * vertical_scale:
-                return CastReticle(
-                    state="red",
-                    cx=cx_i,
-                    cy=cy_i,
-                    score=fill_ratio,
-                    coverage=ring_hits / 36.0,
-                    transitions=mid_hits,
-                    inner_bright=px,
-                )
+            red_local = (
+                (red_th >= 22)
+                & ((hsv[:, :, 0] <= 10) | (hsv[:, :, 0] >= 170))
+                & (hsv[:, :, 1] >= 100)
+                & (hsv[:, :, 2] >= 130)
+            ).astype(np.uint8) * 255
+            red_local[hud > 0] = 0
+            red_hit_local, _ = _scan_red_mask(red_local, require_ai=True)
+            if red_hit_local is not None:
+                return red_hit_local
         return None
 
 

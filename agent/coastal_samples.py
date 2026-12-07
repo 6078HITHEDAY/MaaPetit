@@ -773,7 +773,7 @@ def submit_aim_samples(
                 pre_aim_frame,
                 "reticle_hit",
                 meta={**meta, "frame_kind": "pre_aim"},
-                priority=bool(meta.get("gold_mismatch")),
+                priority=True if meta.get("gold_mismatch") else None,
             )
         if aim_res.aim_frame is not None and aim_res.drop_xy is not None:
             ret_info: dict = {

@@ -537,11 +537,11 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(r_green, "green")
         self.assertEqual(r_norm, "normal")
 
-        calls: list[tuple[str, dict, bool]] = []
+        calls: list[tuple[str, dict, bool | None]] = []
 
         class _Recorder:
-            def submit(self, frame, event, meta=None, *, priority=False):
-                calls.append((event, dict(meta or {}), bool(priority)))
+            def submit(self, frame, event, meta=None, *, priority=None):
+                calls.append((event, dict(meta or {}), priority))
                 return True
 
         f_pre = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -591,7 +591,7 @@ class TestStructuredTelemetry(unittest.TestCase):
         pre_ok = [c for c in calls if c[1].get("frame_kind") == "pre_aim"][0]
         self.assertIs(pre_ok[1]["catch_is_rare"], True)
         self.assertNotIn("gold_mismatch", pre_ok[1])
-        self.assertFalse(pre_ok[2])
+        self.assertIsNone(pre_ok[2])
 
 
 if __name__ == "__main__":
