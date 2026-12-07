@@ -29,6 +29,11 @@ from registration import agent_action
 from task_control import task_time
 
 VK_ESCAPE = 27
+# Neutral empty-floor point on the 1280x720 cooking screen (between recipe grid x<=421 and
+# quantity slider x>=650, below dish card y<=468, and below HQ modal buttons y<=613).
+# Advances Stage 2 showcase & Stage 3 `点击屏幕继续` without ever risking closing the
+# cooking menu the way a stray Esc press during fade-back does.
+SAFE_CONTINUE_CLICK = (590, 660)
 
 POST_RETURN_SETTLE_SEC = 0.35
 DOUBLE_CHECK_INTERVAL_SEC = 0.14
@@ -106,6 +111,7 @@ def run_auto_cook_loop(
     start_deadline = task_time.monotonic() + max(0.2, start_wait_sec)
     preflight_ctrl = CookingSkipController(
         vision,
+        require_menu_gate=False,
         skip_cooldown=SKIP_COOLDOWN_SEC,
         stage2_cooldown=STAGE2_COOLDOWN_SEC,
         reward_cooldown=REWARD_COOLDOWN_SEC,
@@ -135,8 +141,11 @@ def run_auto_cook_loop(
         )
         if decision.action == "esc":
             if now >= next_esc_at:
-                post_delay = 0.02 if decision.kind == "stage2" else 0.08
-                runtime.press_key(VK_ESCAPE, post_delay=post_delay)
+                if decision.kind == "skip":
+                    runtime.press_key(VK_ESCAPE, post_delay=0.08)
+                else:
+                    post_delay = 0.02 if decision.kind == "stage2" else 0.08
+                    runtime.click(SAFE_CONTINUE_CLICK[0], SAFE_CONTINUE_CLICK[1], post_delay=post_delay)
                 esc_presses += 1
                 now_done = task_time.monotonic()
                 preflight_ctrl.on_acted(decision, now_done)
@@ -171,6 +180,21 @@ def run_auto_cook_loop(
             break
 
         btn1 = vision.detect_cook_button(frame1)
+        if btn1 is None:
+            # Brief single retry in case the cooking menu is still finishing a redraw.
+            if double_check_sec > 0:
+                runtime.sleep(double_check_sec)
+                if runtime.stopped:
+                    break
+            frame1 = runtime.capture()
+            hq1_retry = vision.detect_high_quality_warning(frame1, allow_structural_fallback=False)
+            if hq1_retry is not None:
+                hq_cancels += 1
+                runtime.log("检测到高品质食材确认弹窗，正在点击「取消」并安全停机。")
+                _dismiss_hq_warning(runtime, vision, hq1_retry.cancel_point)
+                stop_reason = "hq_warning_modal"
+                break
+            btn1 = vision.detect_cook_button(frame1)
         if btn1 is None:
             stop_reason = "cooking_ui_closed"
             runtime.log(f"烹饪界面已关闭或离开（已完成 {rounds} 轮），自动做菜安全停止。")
@@ -232,10 +256,12 @@ def run_auto_cook_loop(
         seen_cook_overlay = False
         skip_ctrl = CookingSkipController(
             vision,
+            require_menu_gate=True,
             skip_cooldown=SKIP_COOLDOWN_SEC,
             stage2_cooldown=STAGE2_COOLDOWN_SEC,
             reward_cooldown=REWARD_COOLDOWN_SEC,
         )
+        skip_ctrl.arm_from_cook_menu(click_started)
         next_esc_at = 0.0
         round_finished = False
         aborted = False
@@ -281,8 +307,15 @@ def run_auto_cook_loop(
                 if decision.action == "esc":
                     seen_cook_overlay = True
                     if now >= next_esc_at:
-                        post_delay = 0.02 if decision.kind == "stage2" else 0.08
-                        runtime.press_key(VK_ESCAPE, post_delay=post_delay)
+                        if decision.kind == "skip":
+                            runtime.press_key(VK_ESCAPE, post_delay=0.08)
+                        else:
+                            post_delay = 0.02 if decision.kind == "stage2" else 0.08
+                            runtime.click(
+                                SAFE_CONTINUE_CLICK[0],
+                                SAFE_CONTINUE_CLICK[1],
+                                post_delay=post_delay,
+                            )
                         esc_presses += 1
                         now_done = task_time.monotonic()
                         skip_ctrl.on_acted(decision, now_done)

@@ -659,11 +659,13 @@ class Exploration(Runtime):
     RHYTHM_INTERVAL = 0.10
     RHYTHM_COOLDOWN = 2.0
     COOKING_INTERVAL = 0.20
+    COOKING_MENU_INTERVAL = 0.10
     COOKING_ARMED_INTERVAL = 0.05
     COOKING_COOLDOWN = 0.40
     COOKING_SKIP_COOLDOWN = 0.18
     COOKING_STAGE2_COOLDOWN = 0.06
     COOKING_STAGE2_BG_COOLDOWN = 0.25
+    COOKING_MENU_ARM_WINDOW = 8.0
     COOKING_POST_SKIP_WINDOW = 10.0
     FOOTPRINTS_INTERVAL = 0.60
     FOOTPRINTS_COOLDOWN = 1.60
@@ -1121,6 +1123,8 @@ class Exploration(Runtime):
             else:
                 cook_ctrl = CookingSkipController(
                     self._cooking_vision,
+                    require_menu_gate=True,
+                    cook_menu_arm_window=self.COOKING_MENU_ARM_WINDOW,
                     post_skip_window=self.COOKING_POST_SKIP_WINDOW,
                     skip_cooldown=self.COOKING_SKIP_COOLDOWN,
                     stage2_cooldown=self.COOKING_STAGE2_COOLDOWN,
@@ -1353,11 +1357,12 @@ class Exploration(Runtime):
                         self.RHYTHM_INTERVAL if foreground else (0.40 if can_bg_capture else 1.00)
                     )
                 if cooking_on:
-                    cook_fg_interval = (
-                        self.COOKING_ARMED_INTERVAL
-                        if (cook_ctrl is not None and cook_ctrl.active)
-                        else self.COOKING_INTERVAL
-                    )
+                    if cook_ctrl is not None and cook_ctrl.active:
+                        cook_fg_interval = self.COOKING_ARMED_INTERVAL
+                    elif cook_ctrl is not None and cook_ctrl.is_menu_armed(now):
+                        cook_fg_interval = self.COOKING_MENU_INTERVAL
+                    else:
+                        cook_fg_interval = self.COOKING_INTERVAL
                     schedule.intervals["cooking"] = (
                         cook_fg_interval if foreground else (0.50 if can_bg_capture else 1.00)
                     )

@@ -248,17 +248,20 @@ class CookingVision:
         return self._showcase_gray is not None
 
     @property
+    def menu_ready(self) -> bool:
+        return self._start_btn_gray is not None
+
+    @property
     def auto_cook_ready(self) -> bool:
         return (
             self.ready
-            and self._start_btn_gray is not None
             and self._hq_title_gray is not None
             and self._hq_cancel_gray is not None
         )
 
     @property
     def ready(self) -> bool:
-        return self.skip_ready and self.reward_ready
+        return self.skip_ready and self.reward_ready and self.menu_ready
 
     @staticmethod
     def _safe_match_max(
@@ -683,20 +686,24 @@ class CookingVision:
 
 
 class CookingSkipController:
-    """Shared 3-stage post-skip cooking accelerator (Stage 1 skip -> Stage 2 rapid Esc -> Stage 3 reward close).
+    """Shared 3-stage cooking accelerator gated strictly on the cooking recipe screen.
 
-    After Stage 1 (`[Esc] 跳过 ⏭`) triggers, Stage 2 can display multiple variants (normal dish &
-    proficiency showcase, great success, cooking failure, level-up) whose translucent overlays vary
-    by scene and lighting. Instead of template-matching Stage 2 visuals, this controller spams Esc
-    unconditionally after Stage 1 while checking safety exit guards (`Tab` 3D HUD, `开始烹饪` menu
-    button, high-quality modal, dialogue) and transitions to single-press `reward_closing` as soon as
-    Stage 3 (`获得物品`) appears so it never presses Esc back inside the cooking menu.
+    Stage 1 (`[Esc] 跳过 ⏭`) is ONLY allowed to trigger after the cooking main screen (`开始烹饪`)
+    has been observed (or explicitly armed by `AutoCookAction`), and the gate clears immediately
+    whenever the 3D world `Tab` HUD reappears or the arming window expires. This prevents unrelated
+    story/event cutscenes with `[Esc] 跳过` from ever triggering Esc or Stage 2 rapid Esc.
+
+    Once Stage 1 fires from a verified cooking screen, Stage 2 spams Esc unconditionally across all
+    outcome variants (normal proficiency, great success, cooking failure, level-up) until Stage 3
+    (`获得物品`) appears for single-press dismissal, returning cleanly to the cooking menu.
     """
 
     def __init__(
         self,
         vision: CookingVision,
         *,
+        require_menu_gate: bool = True,
+        cook_menu_arm_window: float = 8.0,
         post_skip_window: float = 10.0,
         reward_close_window: float = 4.0,
         reward_fade_hold: float = 0.70,
@@ -707,6 +714,8 @@ class CookingSkipController:
         max_reward_presses: int = 5,
     ):
         self._vision = vision
+        self.require_menu_gate = bool(require_menu_gate)
+        self.cook_menu_arm_window = float(cook_menu_arm_window)
         self.post_skip_window = float(post_skip_window)
         self.reward_close_window = float(reward_close_window)
         self.reward_fade_hold = float(reward_fade_hold)
@@ -716,6 +725,7 @@ class CookingSkipController:
         self.reward_cooldown = float(reward_cooldown)
         self.max_reward_presses = int(max_reward_presses)
         self.phase: str = "idle"  # "idle" | "stage2" | "reward_closing"
+        self._cook_menu_armed_until: float = 0.0
         self._armed_until: float = 0.0
         self._reward_miss: int = 0
         self._reward_presses: int = 0
@@ -725,12 +735,22 @@ class CookingSkipController:
     def active(self) -> bool:
         return self.phase != "idle"
 
-    def reset(self) -> None:
+    def arm_from_cook_menu(self, now: float) -> None:
+        self._cook_menu_armed_until = now + self.cook_menu_arm_window
+
+    def is_menu_armed(self, now: float) -> bool:
+        return (not self.require_menu_gate) or (now <= self._cook_menu_armed_until)
+
+    def _disarm_sequence(self) -> None:
         self.phase = "idle"
         self._armed_until = 0.0
         self._reward_miss = 0
         self._reward_presses = 0
         self._reward_fade_since = None
+
+    def reset(self) -> None:
+        self._disarm_sequence()
+        self._cook_menu_armed_until = 0.0
 
     def step(
         self,
@@ -748,7 +768,7 @@ class CookingSkipController:
 
         if dialogue_active:
             if self.phase != "idle" and now > self._armed_until:
-                self.reset()
+                self._disarm_sequence()
             return CookingStepDecision("none", self.phase)
 
         if tab_visible:
@@ -756,27 +776,39 @@ class CookingSkipController:
             self.reset()
             return CookingStepDecision("none", "done" if was_active else "idle")
 
-        if self.phase != "idle" and check_menu_guards:
-            if (
-                self._vision.detect_cook_button(frame) is not None
-                or self._vision.detect_high_quality_warning(frame) is not None
-            ):
-                self.reset()
-                return CookingStepDecision("none", "done")
+        if self._cook_menu_armed_until > 0.0 and now > self._cook_menu_armed_until:
+            self._cook_menu_armed_until = 0.0
 
-        # Stage 1: cutscene `[Esc] 跳过 ⏭` always starts/re-arms the sequence.
-        skip_hit = self._vision.detect_skip(frame)
-        if skip_hit is not None:
-            return CookingStepDecision(
-                "esc",
-                "skip",
-                cooldown=self.skip_cooldown,
-                primary_score=skip_hit.primary_score,
-                secondary_score=skip_hit.secondary_score,
-            )
+        # Detect cooking recipe screen (`开始烹饪`) to BOTH arm Stage 1 entry AND immediately
+        # disarm any active Stage 2/3 state when returning to the stove menu.
+        if check_menu_guards:
+            if self._vision.detect_cook_button(frame) is not None:
+                was_active = self.phase != "idle"
+                self._disarm_sequence()
+                self.arm_from_cook_menu(now)
+                return CookingStepDecision("none", "done" if was_active else "cook_menu")
+            if (self.phase != "idle" or self._cook_menu_armed_until > 0.0) and (
+                self._vision.detect_high_quality_warning(frame) is not None
+            ):
+                was_active = self.phase != "idle"
+                self._disarm_sequence()
+                self.arm_from_cook_menu(now)
+                return CookingStepDecision("none", "done" if was_active else "cook_menu")
+
+        # Stage 1: `[Esc] 跳过 ⏭` is strictly gated on prior cooking-menu detection (or active sequence).
+        if self.phase != "idle" or self.is_menu_armed(now):
+            skip_hit = self._vision.detect_skip(frame)
+            if skip_hit is not None:
+                return CookingStepDecision(
+                    "esc",
+                    "skip",
+                    cooldown=self.skip_cooldown,
+                    primary_score=skip_hit.primary_score,
+                    secondary_score=skip_hit.secondary_score,
+                )
 
         if self.phase == "idle":
-            if allow_standalone_reward:
+            if allow_standalone_reward and self.is_menu_armed(now):
                 rew_hit = self._vision.detect_reward(frame)
                 if rew_hit is not None:
                     return CookingStepDecision(
@@ -789,14 +821,14 @@ class CookingSkipController:
             return CookingStepDecision("none", "idle")
 
         if now > self._armed_until:
-            self.reset()
+            self._disarm_sequence()
             return CookingStepDecision("none", "done")
 
         # Stage 3: full `获得物品` + `点击屏幕继续` screen.
         rew_hit = self._vision.detect_reward(frame)
         if rew_hit is not None:
             if self.phase == "reward_closing" and self._reward_presses >= self.max_reward_presses:
-                self.reset()
+                self._disarm_sequence()
                 return CookingStepDecision("none", "done")
             return CookingStepDecision(
                 "esc",
@@ -810,7 +842,7 @@ class CookingSkipController:
         if self.phase == "reward_closing":
             self._reward_miss += 1
             if self._reward_miss >= 2:
-                self.reset()
+                self._disarm_sequence()
                 return CookingStepDecision("none", "done")
             return CookingStepDecision("none", "reward_closing")
 
@@ -859,6 +891,12 @@ class CookingSkipController:
                 self._reward_presses += 1
             self._reward_miss = 0
             self._reward_fade_since = None
+            # Keep the cooking-menu gate warm briefly for fast back-to-back dishes
+            # (still cleared immediately if the user exits to the 3D world).
+            self._cook_menu_armed_until = max(
+                self._cook_menu_armed_until,
+                now + self.cook_menu_arm_window,
+            )
         elif decision.kind == "stage2":
             self.phase = "stage2"
             self._reward_fade_since = None

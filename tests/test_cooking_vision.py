@@ -332,7 +332,10 @@ class TestCookingVision(unittest.TestCase):
         self.assertTrue(res.succeeded)
         self.assertEqual(res.rounds, 1)
         self.assertEqual(res.stop_reason, "purple_slot")
-        self.assertEqual(len(rt.clicks), 1)
+        # 1 click on `开始烹饪` (+ optional safe-continue clicks on reward), Esc ONLY on explicit Stage 1 skip.
+        self.assertGreaterEqual(len(rt.clicks), 1)
+        self.assertGreater(rt.clicks[0][0], 1050)
+        self.assertEqual(rt.keys, [27])
         self.assertGreaterEqual(res.esc_presses, 1)
 
     def test_auto_cook_loop_cancels_hq_warning_modal_and_stops(self) -> None:
@@ -400,6 +403,8 @@ class TestCookingVision(unittest.TestCase):
 
     def test_skip_controller_spams_any_stage2_and_stops_cleanly_at_reward(self) -> None:
         ctrl = CookingSkipController(self.vision)
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        f_menu = self._make_main_screen([normal_bgr, normal_bgr], enabled=True)
         f_skip = self._make_skip_screen()
         f_stage2_unknown = np.full((720, 1280, 3), (88, 145, 92), dtype=np.uint8)
         f_reward_fade = np.full((720, 1280, 3), (55, 78, 84), dtype=np.uint8)
@@ -407,12 +412,19 @@ class TestCookingVision(unittest.TestCase):
         f_reward_fade[158 : 158 + th, 615 : 615 + tw] = self.title_bgr
         f_reward = self._make_reward_screen()
 
-        # Idle must ignore non-skip frames and standalone reward popups.
+        # Without seeing the cooking menu first, even a `[Esc] 跳过` cutscene must be ignored!
         self.assertEqual(ctrl.step(f_stage2_unknown, 1.0).action, "none")
+        self.assertEqual(ctrl.step(f_skip, 1.05).action, "none")
         self.assertEqual(ctrl.step(f_reward, 1.1).action, "none")
         self.assertFalse(ctrl.active)
+        self.assertFalse(ctrl.is_menu_armed(1.1))
 
-        # Stage 1 skip arms Stage 2.
+        # Seeing the cooking recipe screen (`开始烹饪`) arms Stage 1 entry without pressing Esc.
+        d_menu = ctrl.step(f_menu, 1.5)
+        self.assertEqual((d_menu.action, d_menu.kind), ("none", "cook_menu"))
+        self.assertTrue(ctrl.is_menu_armed(1.5))
+
+        # Stage 1 skip now triggers and arms Stage 2.
         d_skip = ctrl.step(f_skip, 2.0)
         self.assertEqual((d_skip.action, d_skip.kind), ("esc", "skip"))
         ctrl.on_acted(d_skip, 2.05)
@@ -445,6 +457,41 @@ class TestCookingVision(unittest.TestCase):
         d_after2 = ctrl.step(f_stage2_unknown, 3.6)
         self.assertEqual((d_after2.action, d_after2.kind), ("none", "done"))
         self.assertFalse(ctrl.active)
+        # Back-to-back dish right after reward still has the menu gate warm (until 3D HUD clears it).
+        self.assertTrue(ctrl.is_menu_armed(3.7))
+        d_skip2 = ctrl.step(f_skip, 3.8)
+        self.assertEqual((d_skip2.action, d_skip2.kind), ("esc", "skip"))
+
+    def test_skip_controller_menu_gate_blocks_non_cooking_cutscenes(self) -> None:
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        f_menu = self._make_main_screen([normal_bgr, normal_bgr], enabled=True)
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        f_skip = self._make_skip_screen()
+        f_world = np.full((720, 1280, 3), (90, 120, 80), dtype=np.uint8)
+
+        # 1. Leaving the cooking menu to 3D HUD (`tab_visible=True`) immediately clears the gate.
+        ctrl = CookingSkipController(self.vision, cook_menu_arm_window=8.0)
+        ctrl.step(f_menu, 10.0)
+        self.assertTrue(ctrl.is_menu_armed(10.5))
+        ctrl.step(f_world, 11.0, tab_visible=True)
+        self.assertFalse(ctrl.is_menu_armed(11.1))
+        self.assertEqual(ctrl.step(f_skip, 11.2).action, "none")
+
+        # 2. Menu gate expires cleanly after `cook_menu_arm_window` even without Tab HUD.
+        ctrl = CookingSkipController(self.vision, cook_menu_arm_window=3.0)
+        ctrl.step(f_menu, 20.0)
+        self.assertTrue(ctrl.is_menu_armed(22.9))
+        self.assertEqual(ctrl.step(f_skip, 23.1).action, "none")
+        self.assertFalse(ctrl.is_menu_armed(23.1))
+
+        # 3. Manual player pausing on the HQ confirm modal keeps the menu gate warm without pressing Esc.
+        ctrl = CookingSkipController(self.vision, cook_menu_arm_window=3.0)
+        ctrl.step(f_menu, 30.0)
+        d_hq = ctrl.step(f_modal, 32.0)
+        self.assertEqual((d_hq.action, d_hq.kind), ("none", "cook_menu"))
+        d_skip = ctrl.step(f_skip, 34.0)
+        self.assertEqual((d_skip.action, d_skip.kind), ("esc", "skip"))
 
     def test_skip_controller_safety_guards_disarm_stage2_without_esc(self) -> None:
         f_skip = self._make_skip_screen()
@@ -455,24 +502,30 @@ class TestCookingVision(unittest.TestCase):
         f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
         _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
 
-        # 1. Cooking recipe menu (enabled or disabled) disarms immediately without pressing Esc.
+        # 1. Cooking recipe menu (enabled or disabled) disarms Stage 2 without pressing Esc,
+        #    while keeping the cooking-menu gate armed for the next dish.
         for menu_frame in (f_menu_enabled, f_menu_disabled):
             ctrl = CookingSkipController(self.vision)
+            ctrl.arm_from_cook_menu(0.9)
             d = ctrl.step(f_skip, 1.0)
             ctrl.on_acted(d, 1.05)
             d_menu = ctrl.step(menu_frame, 1.3)
             self.assertEqual((d_menu.action, d_menu.kind), ("none", "done"))
             self.assertFalse(ctrl.active)
+            self.assertTrue(ctrl.is_menu_armed(1.4))
 
-        # 2. Returning to 3D HUD (Tab visible) disarms immediately.
+        # 2. Returning to 3D HUD (Tab visible) disarms BOTH Stage 2 and menu gate.
         ctrl = CookingSkipController(self.vision)
+        ctrl.arm_from_cook_menu(0.9)
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
         d_tab = ctrl.step(f_stage2, 1.3, tab_visible=True)
         self.assertEqual((d_tab.action, d_tab.kind), ("none", "done"))
         self.assertFalse(ctrl.active)
+        self.assertFalse(ctrl.is_menu_armed(1.4))
 
-        # 3. HQ warning modal disarms immediately.
+        # 3. HQ warning modal disarms Stage 2 immediately.
         ctrl = CookingSkipController(self.vision)
+        ctrl.arm_from_cook_menu(0.9)
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
         d_hq = ctrl.step(f_modal, 1.3)
         self.assertEqual((d_hq.action, d_hq.kind), ("none", "done"))
@@ -480,12 +533,14 @@ class TestCookingVision(unittest.TestCase):
 
         # 4. Active dialogue suppresses Esc.
         ctrl = CookingSkipController(self.vision)
+        ctrl.arm_from_cook_menu(0.9)
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
         d_dlg = ctrl.step(f_stage2, 1.3, dialogue_active=True)
         self.assertEqual(d_dlg.action, "none")
 
         # 5. Stage 2 blind Esc does not extend the post-skip timeout window.
         ctrl = CookingSkipController(self.vision, post_skip_window=2.0)
+        ctrl.arm_from_cook_menu(9.9)
         ctrl.on_acted(ctrl.step(f_skip, 10.0), 10.0)
         d_mid = ctrl.step(f_stage2, 11.5)
         self.assertEqual((d_mid.action, d_mid.kind), ("esc", "stage2"))
@@ -496,6 +551,7 @@ class TestCookingVision(unittest.TestCase):
 
         # 6. Reward retry cap stops cleanly instead of looping forever.
         ctrl = CookingSkipController(self.vision, max_reward_presses=2)
+        ctrl.arm_from_cook_menu(0.9)
         f_reward = self._make_reward_screen()
         ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.0)
         for t in (1.5, 2.0):
@@ -541,8 +597,13 @@ class TestCookingVision(unittest.TestCase):
         self.assertTrue(res.succeeded)
         self.assertEqual(res.rounds, 1)
         self.assertEqual(res.stop_reason, "purple_slot")
-        # 1 skip + 2 stage2 + 1 reward = 4 Esc presses!
+        # 1 Esc on explicit Stage 1 skip; Stage 2 (2x) + Stage 3 reward (1x) use safe neutral clicks, never blind Esc!
         self.assertEqual(res.esc_presses, 4)
+        self.assertEqual(rt.keys, [27])
+        self.assertEqual(len(rt.clicks), 4)
+        self.assertGreater(rt.clicks[0][0], 1050)
+        for pt in rt.clicks[1:]:
+            self.assertEqual(pt, (590, 660))
 
 
 if __name__ == "__main__":
