@@ -1,9 +1,10 @@
-"""Shared OpenCV cooking-assist vision helpers for 《星布谷地》(Petit Planet).
+"""Shared OpenCV cooking vision helpers for 《星布谷地》(Petit Planet).
 
-Kept in a registration-free module so resident assist (`daily/exploration.py`)
-and offline unit tests can import it cleanly without re-running `@agent_action`.
+Kept in a registration-free module so resident assist (`daily/exploration.py`),
+standalone auto-cooking (`action/cooking.py`), and offline unit tests can
+import it cleanly without re-running `@agent_action`.
 
-Detects the three post-confirm cooking overlays on normalized 1280x720 frames:
+Detects:
 1. Cooking cutscene skip prompt (`[Esc] 跳过 ⏭`) in the top-right corner:
    matches both the opaque `[Esc]` keycap badge and the `⏭` skip icon at
    consistent horizontal alignment, remaining invariant to sky/wall lighting.
@@ -14,6 +15,12 @@ Detects the three post-confirm cooking overlays on normalized 1280x720 frames:
 3. Dish showcase & proficiency animation (`菜品名 / 熟练度 / Lv.`):
    matches the static bottom-left decorative leaf vignette that persists across
    both animation phases regardless of dish name, proficiency cap, or level.
+4. Cooking main-screen controls & fail-closed safety guards for auto-cooking:
+   - Bottom-right `开始烹饪` button presence and active yellow state.
+   - Dynamic right-column circular ingredient slot discovery & outer-ring
+     rarity classification (`normal` grey vs `purple` vs `gold`, fail-closed).
+   - High-quality ingredient confirmation modal (`本次烹饪会使用高品质的食材，是否确认？`)
+     with exact `取消` button localization as the final safety net.
 """
 from __future__ import annotations
 
@@ -31,6 +38,47 @@ SKIP_ROI = (1080, 10, 195, 75)
 REWARD_TITLE_ROI = (545, 130, 195, 85)
 REWARD_CONTINUE_ROI = (530, 620, 220, 80)
 SHOWCASE_LEAVES_ROI = (0, 666, 225, 54)
+
+# Auto-cooking main screen & high-quality warning modal ROIs (1280x720).
+COOK_START_BTN_ROI = (1030, 632, 230, 72)
+HQ_TITLE_ROI = (410, 118, 460, 62)
+HQ_CANCEL_ROI = (400, 548, 260, 78)
+HQ_CANCEL_FALLBACK = (531, 588)
+
+# Right-column ingredient slot scan bounds & solid UI rarity swatches (BGR).
+SLOT_CENTER_X_CANDIDATES = (1206, 1204, 1208)
+SLOT_SCAN_Y_MIN = 170
+SLOT_SCAN_Y_MAX = 560
+SLOT_PATCH_RADIUS = 36
+SLOT_NMS_MIN_DY = 70
+SLOT_RIM_MIN_RATIO = 0.62
+SLOT_RIM_MIN_CONTRAST = 24.0
+
+SLOT_SWATCH_NORMAL_BGR = np.array((198.0, 203.0, 203.0), dtype=np.float32)
+SLOT_SWATCH_PURPLE_BGR = np.array((165.0, 133.0, 159.0), dtype=np.float32)
+SLOT_SWATCH_GOLD_BGR = np.array((60.0, 166.0, 207.0), dtype=np.float32)
+
+SLOT_NORMAL_MIN_RATIO = 0.45
+SLOT_RARE_BLOCK_RATIO = 0.20
+SLOT_RARE_CONTAMINATION_MAX = 0.08
+
+COOK_START_CC_THRESHOLD = 0.72
+COOK_START_YELLOW_MIN_RATIO = 0.45
+HQ_TITLE_CC_THRESHOLD = 0.72
+HQ_CANCEL_CC_THRESHOLD = 0.72
+HQ_STRUCTURAL_TITLE_CC = 0.58
+HQ_STRUCTURAL_CANCEL_CC = 0.65
+
+# Precomputed left-arc annulus masks (excluding top-right swap icon and bottom-right count badge).
+_SLOT_GRID_Y, _SLOT_GRID_X = np.ogrid[
+    -SLOT_PATCH_RADIUS : SLOT_PATCH_RADIUS + 1,
+    -SLOT_PATCH_RADIUS : SLOT_PATCH_RADIUS + 1,
+]
+_SLOT_DIST = np.hypot(_SLOT_GRID_X, _SLOT_GRID_Y)
+_SLOT_ANG = np.degrees(np.arctan2(_SLOT_GRID_Y, _SLOT_GRID_X))
+_SLOT_LEFT_ARC = (_SLOT_ANG >= 100.0) | (_SLOT_ANG <= -90.0)
+_SLOT_RIM_MASK = (_SLOT_DIST >= 32.0) & (_SLOT_DIST <= 35.0) & _SLOT_LEFT_ARC
+_SLOT_BG_MASK = (_SLOT_DIST >= 24.0) & (_SLOT_DIST <= 29.0) & _SLOT_LEFT_ARC
 
 # Thresholds calibrated with >0.32 separation margin against 1,300+ historical non-cooking frames.
 SKIP_ESC_CC_THRESHOLD = 0.78
@@ -59,8 +107,42 @@ class CookingHit:
     box: tuple[int, int, int, int]
 
 
+@dataclass(frozen=True)
+class CookStartButton:
+    click_point: tuple[int, int]
+    box: tuple[int, int, int, int]
+    score: float
+    yellow_ratio: float
+    enabled: bool
+
+
+@dataclass(frozen=True)
+class IngredientSlotInspection:
+    center: tuple[int, int]
+    rim_score: float
+    rarity: str  # "normal" | "purple" | "gold" | "unknown"
+    normal_ratio: float
+    purple_ratio: float
+    gold_ratio: float
+
+
+@dataclass(frozen=True)
+class SlotSafetyReport:
+    slots: tuple[IngredientSlotInspection, ...]
+    safe_normal_only: bool
+    blocked_reason: str  # "" | "no_slots" | "purple_slot" | "gold_slot" | "unknown_slot"
+
+
+@dataclass(frozen=True)
+class HighQualityWarningHit:
+    cancel_point: tuple[int, int]
+    title_score: float
+    cancel_score: float
+    structural_match: bool
+
+
 class CookingVision:
-    """Fast (<0.5ms) background-invariant detector for cooking cutscene & reward screens."""
+    """Fast (<1ms) background-invariant detector for cooking screens & safety guards."""
 
     def __init__(self, image_root: Path = RESOURCE / "image" / "exploration"):
         self._image_root = image_root
@@ -74,6 +156,9 @@ class CookingVision:
         self._title_char_slices: list[tuple[int, np.ndarray]] = []
         self._continue_gray: np.ndarray | None = None
         self._showcase_gray: np.ndarray | None = None
+        self._start_btn_gray: np.ndarray | None = None
+        self._hq_title_gray: np.ndarray | None = None
+        self._hq_cancel_gray: np.ndarray | None = None
         self._load_templates()
 
     def _load_image(self, filename: str, flags: int) -> np.ndarray | None:
@@ -124,6 +209,18 @@ class CookingVision:
         if showcase_raw is not None and showcase_raw.ndim == 3:
             self._showcase_gray = np.ascontiguousarray(cv2.cvtColor(showcase_raw, cv2.COLOR_BGR2GRAY))
 
+        start_raw = self._load_image("cook_start_btn.png", cv2.IMREAD_COLOR)
+        if start_raw is not None and start_raw.ndim == 3:
+            self._start_btn_gray = np.ascontiguousarray(cv2.cvtColor(start_raw, cv2.COLOR_BGR2GRAY))
+
+        hq_title_raw = self._load_image("cook_hq_title.png", cv2.IMREAD_COLOR)
+        if hq_title_raw is not None and hq_title_raw.ndim == 3:
+            self._hq_title_gray = np.ascontiguousarray(cv2.cvtColor(hq_title_raw, cv2.COLOR_BGR2GRAY))
+
+        hq_cancel_raw = self._load_image("cook_hq_cancel.png", cv2.IMREAD_COLOR)
+        if hq_cancel_raw is not None and hq_cancel_raw.ndim == 3:
+            self._hq_cancel_gray = np.ascontiguousarray(cv2.cvtColor(hq_cancel_raw, cv2.COLOR_BGR2GRAY))
+
     @property
     def skip_ready(self) -> bool:
         return (
@@ -140,6 +237,15 @@ class CookingVision:
     @property
     def showcase_ready(self) -> bool:
         return self._showcase_gray is not None
+
+    @property
+    def auto_cook_ready(self) -> bool:
+        return (
+            self.ready
+            and self._start_btn_gray is not None
+            and self._hq_title_gray is not None
+            and self._hq_cancel_gray is not None
+        )
 
     @property
     def ready(self) -> bool:
@@ -338,3 +444,220 @@ class CookingVision:
         if allow_showcase:
             return self.detect_showcase(frame)
         return None
+
+    def detect_cook_button(self, frame: np.ndarray | None) -> CookStartButton | None:
+        """Detect bottom-right `开始烹饪` button and whether its yellow fill is active."""
+        if self._start_btn_gray is None or frame is None or frame.ndim != 3:
+            return None
+        rx, ry, rw, rh = COOK_START_BTN_ROI
+        if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
+            return None
+
+        crop_bgr = frame[ry : ry + rh, rx : rx + rw]
+        crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+        cc, lx, ly = self._safe_match_max(crop_gray, self._start_btn_gray)
+        if cc < COOK_START_CC_THRESHOLD:
+            return None
+
+        th, tw = self._start_btn_gray.shape[:2]
+        patch_bgr = crop_bgr[ly : ly + th, lx : lx + tw]
+        hsv = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
+        yellow = (
+            (hsv[:, :, 0] >= 15)
+            & (hsv[:, :, 0] <= 32)
+            & (hsv[:, :, 1] >= 100)
+            & (hsv[:, :, 2] >= 190)
+        )
+        yellow_ratio = float(yellow.mean())
+        abs_x = rx + lx
+        abs_y = ry + ly
+        return CookStartButton(
+            click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
+            box=(abs_x, abs_y, tw, th),
+            score=cc,
+            yellow_ratio=yellow_ratio,
+            enabled=yellow_ratio >= COOK_START_YELLOW_MIN_RATIO,
+        )
+
+    @staticmethod
+    def _classify_slot_bg_pixels(pts_bgr: np.ndarray) -> tuple[str, float, float, float]:
+        """Classify opaque circular slot background pixels fail-closed into normal/purple/gold/unknown."""
+        if pts_bgr.size == 0:
+            return ("unknown", 0.0, 0.0, 0.0)
+        b = pts_bgr[:, 0]
+        g = pts_bgr[:, 1]
+        r = pts_bgr[:, 2]
+        max_c = np.maximum(np.maximum(b, g), r)
+        min_c = np.minimum(np.minimum(b, g), r)
+
+        d_purple = np.linalg.norm(pts_bgr - SLOT_SWATCH_PURPLE_BGR, axis=1)
+        d_gold = np.linalg.norm(pts_bgr - SLOT_SWATCH_GOLD_BGR, axis=1)
+        d_normal = np.linalg.norm(pts_bgr - SLOT_SWATCH_NORMAL_BGR, axis=1)
+
+        is_purple = (d_purple <= 24.0) | (
+            (b - g >= 16.0) & (r - g >= 14.0) & (max_c >= 100.0) & (max_c <= 215.0)
+        )
+        is_gold = (d_gold <= 28.0) | (
+            (r - b >= 90.0) & (g - b >= 65.0) & (r >= 155.0) & (g >= 120.0) & (b <= 115.0)
+        )
+        is_normal = (
+            (~is_purple)
+            & (~is_gold)
+            & (
+                (d_normal <= 22.0)
+                | ((max_c - min_c <= 18.0) & (max_c >= 172.0) & (max_c <= 228.0))
+            )
+        )
+
+        purple_ratio = float(is_purple.mean())
+        gold_ratio = float(is_gold.mean())
+        normal_ratio = float(is_normal.mean())
+
+        if purple_ratio >= SLOT_RARE_BLOCK_RATIO:
+            rarity = "purple"
+        elif gold_ratio >= SLOT_RARE_BLOCK_RATIO:
+            rarity = "gold"
+        elif (
+            normal_ratio >= SLOT_NORMAL_MIN_RATIO
+            and purple_ratio < SLOT_RARE_CONTAMINATION_MAX
+            and gold_ratio < SLOT_RARE_CONTAMINATION_MAX
+        ):
+            rarity = "normal"
+        else:
+            rarity = "unknown"
+        return (rarity, normal_ratio, purple_ratio, gold_ratio)
+
+    def inspect_slots(self, frame: np.ndarray | None) -> SlotSafetyReport:
+        """Locate all right-column circular ingredient slots and verify all are normal rarity."""
+        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return SlotSafetyReport(slots=(), safe_normal_only=False, blocked_reason="no_slots")
+
+        f = frame.astype(np.float32)
+        rad = SLOT_PATCH_RADIUS
+        candidates: list[tuple[float, int, int]] = []
+        for cy in range(SLOT_SCAN_Y_MIN, SLOT_SCAN_Y_MAX + 1, 2):
+            if cy - rad < 0 or cy + rad >= frame.shape[0]:
+                continue
+            best_score = 0.0
+            best_cx = SLOT_CENTER_X_CANDIDATES[0]
+            for cx in SLOT_CENTER_X_CANDIDATES:
+                b0, g0, r0 = f[cy, cx - 34]
+                if not (b0 > 195.0 and g0 > 215.0 and r0 > 220.0):
+                    continue
+                patch = f[cy - rad : cy + rad + 1, cx - rad : cx + rad + 1]
+                rim_pts = patch[_SLOT_RIM_MASK]
+                rim_ok = float(((rim_pts[:, 0] > 200.0) & (rim_pts[:, 1] > 220.0) & (rim_pts[:, 2] > 225.0)).mean())
+                if rim_ok < SLOT_RIM_MIN_RATIO:
+                    continue
+                inn_pts = patch[_SLOT_BG_MASK]
+                contrast = float(np.linalg.norm(rim_pts.mean(axis=0) - inn_pts.mean(axis=0)))
+                if contrast < SLOT_RIM_MIN_CONTRAST:
+                    continue
+                if rim_ok > best_score:
+                    best_score = rim_ok
+                    best_cx = cx
+            if best_score >= SLOT_RIM_MIN_RATIO:
+                candidates.append((best_score, best_cx, cy))
+
+        # Non-maximum suppression vertically (slots are ~93px apart).
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        picked: list[tuple[float, int, int]] = []
+        for score, cx, cy in candidates:
+            if all(abs(cy - py) >= SLOT_NMS_MIN_DY for _, _, py in picked):
+                picked.append((score, cx, cy))
+        picked.sort(key=lambda item: item[2])
+
+        inspected: list[IngredientSlotInspection] = []
+        for score, cx, cy in picked:
+            patch = f[cy - rad : cy + rad + 1, cx - rad : cx + rad + 1]
+            rarity, n_ratio, p_ratio, g_ratio = self._classify_slot_bg_pixels(patch[_SLOT_BG_MASK])
+            inspected.append(
+                IngredientSlotInspection(
+                    center=(int(cx), int(cy)),
+                    rim_score=score,
+                    rarity=rarity,
+                    normal_ratio=n_ratio,
+                    purple_ratio=p_ratio,
+                    gold_ratio=g_ratio,
+                )
+            )
+
+        if not inspected:
+            return SlotSafetyReport(slots=(), safe_normal_only=False, blocked_reason="no_slots")
+        if any(s.rarity == "gold" for s in inspected):
+            return SlotSafetyReport(slots=tuple(inspected), safe_normal_only=False, blocked_reason="gold_slot")
+        if any(s.rarity == "purple" for s in inspected):
+            return SlotSafetyReport(slots=tuple(inspected), safe_normal_only=False, blocked_reason="purple_slot")
+        if any(s.rarity != "normal" for s in inspected):
+            return SlotSafetyReport(slots=tuple(inspected), safe_normal_only=False, blocked_reason="unknown_slot")
+        return SlotSafetyReport(slots=tuple(inspected), safe_normal_only=True, blocked_reason="")
+
+    @staticmethod
+    def _match_hq_modal_structure(frame: np.ndarray) -> bool:
+        """Language-independent structural check for the centered high-quality confirm modal."""
+        f = frame.astype(np.float32)
+        # 1. Dark brown-grey header bar on left/right sides away from centered title text.
+        hdr_l = f[138:172, 245:370]
+        hdr_r = f[138:172, 910:1035]
+        hdr_ref = np.array((61.0, 65.0, 67.0), dtype=np.float32)
+        hdr_l_ok = float((np.linalg.norm(hdr_l - hdr_ref, axis=2) <= 28.0).mean())
+        hdr_r_ok = float((np.linalg.norm(hdr_r - hdr_ref, axis=2) <= 28.0).mean())
+        if hdr_l_ok < 0.70 or hdr_r_ok < 0.70:
+            return False
+
+        # 2. Opaque cream modal body below the ingredient rows.
+        body = f[430:535, 260:1020]
+        cream_ref = np.array((212.0, 234.0, 236.0), dtype=np.float32)
+        cream_ok = float((np.linalg.norm(body - cream_ref, axis=2) <= 28.0).mean())
+        if cream_ok < 0.70:
+            return False
+
+        # 3. Dual dark pill buttons at the bottom of the modal (`取消` left, `开始烹饪` right).
+        btn_ref = np.array((42.0, 46.0, 53.0), dtype=np.float32)
+        left_btn = f[570:605, 435:620]
+        right_btn = f[570:605, 660:845]
+        left_ok = float((np.linalg.norm(left_btn - btn_ref, axis=2) <= 30.0).mean())
+        right_ok = float((np.linalg.norm(right_btn - btn_ref, axis=2) <= 30.0).mean())
+        return left_ok >= 0.55 and right_ok >= 0.55
+
+    def detect_high_quality_warning(
+        self,
+        frame: np.ndarray | None,
+        *,
+        allow_structural_fallback: bool = False,
+    ) -> HighQualityWarningHit | None:
+        """Detect `本次烹饪会使用高品质的食材，是否确认？` modal and locate its `取消` button."""
+        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return None
+
+        title_cc = 0.0
+        if self._hq_title_gray is not None:
+            tx, ty, tw, th = HQ_TITLE_ROI
+            t_gray = cv2.cvtColor(frame[ty : ty + th, tx : tx + tw], cv2.COLOR_BGR2GRAY)
+            title_cc, _, _ = self._safe_match_max(t_gray, self._hq_title_gray)
+
+        cancel_cc = 0.0
+        cancel_point = HQ_CANCEL_FALLBACK
+        if self._hq_cancel_gray is not None:
+            cx, cy, cw, ch = HQ_CANCEL_ROI
+            c_gray = cv2.cvtColor(frame[cy : cy + ch, cx : cx + cw], cv2.COLOR_BGR2GRAY)
+            cancel_cc, lx, ly = self._safe_match_max(c_gray, self._hq_cancel_gray)
+            if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
+                cth, ctw = self._hq_cancel_gray.shape[:2]
+                cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
+
+        structural = self._match_hq_modal_structure(frame)
+        matched = (
+            (title_cc >= HQ_TITLE_CC_THRESHOLD and cancel_cc >= HQ_CANCEL_CC_THRESHOLD)
+            or (structural and (title_cc >= HQ_STRUCTURAL_TITLE_CC or cancel_cc >= HQ_STRUCTURAL_CANCEL_CC))
+            or (allow_structural_fallback and structural)
+        )
+        if not matched:
+            return None
+
+        return HighQualityWarningHit(
+            cancel_point=cancel_point,
+            title_score=title_cc,
+            cancel_score=cancel_cc,
+            structural_match=structural,
+        )

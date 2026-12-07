@@ -238,6 +238,15 @@
     },
     "timeout": 7200000
   },
+  "MaaPetit_AutoCook": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.auto_cook",
+    "custom_action_param": {
+      "max_rounds": 0
+    },
+    "timeout": 3600000
+  },
   "MaaPetit_CloseGame": {
     "recognition": "DirectHit",
     "action": "Custom",

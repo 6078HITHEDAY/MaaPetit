@@ -24,6 +24,7 @@ import agent.action.bazaar_bridge_fishing
 import agent.action.claim_tasks
 import agent.action.close_game
 import agent.action.coastal_fishing
+import agent.action.cooking
 import agent.action.daily_config
 import agent.action.daily_tasks
 import agent.action.exploration

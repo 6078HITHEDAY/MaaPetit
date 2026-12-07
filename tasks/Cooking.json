@@ -1,0 +1,85 @@
+{
+  "option": {
+    "AutoCook_MaxRounds": {
+      "type": "select",
+      "label": "$option.AutoCook_MaxRounds.label",
+      "description": "$option.AutoCook_MaxRounds.description",
+      "default_case": "unlimited",
+      "cases": [
+        {
+          "name": "unlimited",
+          "label": "$option.AutoCook_MaxRounds.case.unlimited",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "max_rounds": 0
+              }
+            }
+          }
+        },
+        {
+          "name": "5",
+          "label": "$option.AutoCook_MaxRounds.case.5",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "max_rounds": 5
+              }
+            }
+          }
+        },
+        {
+          "name": "10",
+          "label": "$option.AutoCook_MaxRounds.case.10",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "max_rounds": 10
+              }
+            }
+          }
+        },
+        {
+          "name": "20",
+          "label": "$option.AutoCook_MaxRounds.case.20",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "max_rounds": 20
+              }
+            }
+          }
+        },
+        {
+          "name": "50",
+          "label": "$option.AutoCook_MaxRounds.case.50",
+          "pipeline_override": {
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "max_rounds": 50
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "task": [
+    {
+      "name": "auto_cook",
+      "label": "$task.auto_cook.label",
+      "description": "$task.auto_cook.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_AutoCook",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "AutoCook_MaxRounds"
+      ]
+    }
+  ]
+}
