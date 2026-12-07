@@ -2842,33 +2842,51 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertTrue(any("跑图测试" in m for m in logs))
 
     def test_concave_bay_steering_and_sprint_brake_pivot_in_place_around_90deg_cove(self) -> None:
-        # Straight coast: untouched steering, sprint allowed.
+        # 1. Straight coast: untouched steering, sprint allowed.
         self.assertAlmostEqual(
-            cf_mod._apply_concave_bay_steering("left", 32.0, front_ocean_ratio=0.04, ahead_x=532.0, side_x=530.0),
+            cf_mod._apply_concave_bay_steering(
+                "left", 32.0, front_ocean_ratio=0.04, ahead_x=532.0, side_x=530.0, ahead_corridor_ratio=0.0
+            ),
             32.0,
         )
         self.assertTrue(
-            cf_mod._should_patrol_sprint(walking=True, err_x=32.0, ocean_ratio=0.30, front_ocean_ratio=0.04)
+            cf_mod._should_patrol_sprint(
+                walking=True, err_x=32.0, ocean_ratio=0.30, front_ocean_ratio=0.04, ahead_corridor_ratio=0.0
+            )
         )
-        # 90-deg concave bay on left (diluted err_x=+38px, fr=0.64, bend=+188px):
-        # brakes sprint and overrides err_x > +215px so patrol pivots inland in place instead of ramming water.
+        # 2. Normal angled shore-hugging (distant top-band fr=0.67, feet-ahead corridor clear cor=0.10):
+        #    MUST leave raw steer_err_x untouched and NOT force an inland arc or sprint flicker!
+        self.assertAlmostEqual(
+            cf_mod._apply_concave_bay_steering(
+                "right", -8.0, front_ocean_ratio=0.67, ahead_x=400.0, side_x=817.0, ahead_corridor_ratio=0.10
+            ),
+            -8.0,
+        )
+        self.assertTrue(
+            cf_mod._should_patrol_sprint(
+                walking=True, err_x=-8.0, ocean_ratio=0.35, front_ocean_ratio=0.55, ahead_corridor_ratio=0.10
+            )
+        )
+        # 3. Distant horizon fr>=0.68 with clear feet corridor (cor=0.12): gentle walking bias (165px < 215px), no full-stop pivot.
+        gentle = cf_mod._apply_concave_bay_steering(
+            "left", 20.0, front_ocean_ratio=0.72, ahead_x=580.0, side_x=450.0, ahead_corridor_ratio=0.12
+        )
+        self.assertAlmostEqual(gentle, 165.0)
+        # 4. Real 90-deg dead-end concave bay blocking feet-ahead corridor (cor=0.43..0.52, fr>=0.58):
+        #    brakes sprint and overrides err_x to +/-230px so patrol pivots inland in place.
         self.assertFalse(
-            cf_mod._should_patrol_sprint(walking=True, err_x=38.0, ocean_ratio=0.38, front_ocean_ratio=0.64)
+            cf_mod._should_patrol_sprint(
+                walking=True, err_x=38.0, ocean_ratio=0.38, front_ocean_ratio=0.64, ahead_corridor_ratio=0.43
+            )
         )
         piv_left = cf_mod._apply_concave_bay_steering(
-            "left", 38.4, front_ocean_ratio=0.643, ahead_x=591.0, side_x=403.0
+            "left", 38.4, front_ocean_ratio=0.66, ahead_x=705.0, side_x=403.0, ahead_corridor_ratio=0.52
         )
         self.assertGreaterEqual(piv_left, 230.0)
-        # 90-deg concave bay on right (fr=0.59, bend=+294px, err_x=-82px): pivots left (inland) <= -230px.
         piv_right = cf_mod._apply_concave_bay_steering(
-            "right", -81.7, front_ocean_ratio=0.592, ahead_x=616.0, side_x=910.0
+            "right", -81.7, front_ocean_ratio=0.592, ahead_x=616.0, side_x=910.0, ahead_corridor_ratio=0.36
         )
         self.assertLessEqual(piv_right, -230.0)
-        # Sharp inward bend starting at fr=0.50 with bend >= 150px also triggers early in-place pivot.
-        piv_early = cf_mod._apply_concave_bay_steering(
-            "right", -70.0, front_ocean_ratio=0.50, ahead_x=630.0, side_x=860.0
-        )
-        self.assertLessEqual(piv_early, -230.0)
 
     def test_return_seaward_after_bypass_does_not_abort_inland_when_ocean_briefly_out_of_view(self) -> None:
         action = cf_mod.CoastalFishingAction()

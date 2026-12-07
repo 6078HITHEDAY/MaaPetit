@@ -202,6 +202,7 @@ def _should_patrol_sprint(
     err_x: float | None,
     ocean_ratio: float,
     front_ocean_ratio: float = 0.0,
+    ahead_corridor_ratio: float | None = None,
     has_fish_candidate: bool = False,
     fish_confirm_streak: int = 0,
     pier_seen_ticks: int = 0,
@@ -210,7 +211,7 @@ def _should_patrol_sprint(
     currently_sprinting: bool = False,
     straight_patrol_ticks: int = 3,
 ) -> bool:
-    """判定海钓巡逻当前帧是否应开启无体力奔跑（直道收紧 `95 / 125 px` + 连续直道确认，弯道提前降速防冲出海边）。"""
+    """判定海钓巡逻当前帧是否应开启无体力奔跑（直道收紧 `95 / 125 px` + 连续直道确认，弯道/正前方脚前深水提前降速）。"""
     if (
         (not walking)
         or has_fish_candidate
@@ -221,9 +222,16 @@ def _should_patrol_sprint(
     ):
         return False
     min_ocean = 0.14 if currently_sprinting else 0.18
-    max_front = 0.35 if currently_sprinting else 0.25
-    if float(ocean_ratio) < min_ocean or float(front_ocean_ratio) >= max_front:
+    if float(ocean_ratio) < min_ocean:
         return False
+    if ahead_corridor_ratio is not None:
+        max_corridor = 0.28 if currently_sprinting else 0.18
+        if float(ahead_corridor_ratio) >= max_corridor:
+            return False
+    else:
+        max_front = 0.35 if currently_sprinting else 0.25
+        if float(front_ocean_ratio) >= max_front:
+            return False
     if (not currently_sprinting) and int(straight_patrol_ticks) < 3:
         return False
     if err_x is None:
@@ -271,19 +279,26 @@ def _apply_concave_bay_steering(
     front_ocean_ratio: float,
     ahead_x: float | None = None,
     side_x: float | None = None,
+    ahead_corridor_ratio: float | None = None,
 ) -> float:
-    """当正前方出现 90° 内凹海湾或深水挡路时，绕过脚边旧岸线稀释，输出向内陆侧原地过弯误差。"""
+    """仅当脚前直行走廊真正被 90° 内凹深水挡死时原地向内陆过弯；常规斜对海面贴边保持流畅步行蹭边。"""
     inland_sign = 1.0 if ocean_side == "left" else -1.0
     inward_bend = 0.0
     if ahead_x is not None and side_x is not None:
         inward_bend = (float(ahead_x) - float(side_x)) * inland_sign
     fr = float(front_ocean_ratio)
-    if fr >= 0.58 or (fr >= 0.48 and inward_bend >= 150.0):
+    if ahead_corridor_ratio is not None:
+        cor = float(ahead_corridor_ratio)
+        if (cor >= 0.45 and fr >= 0.58) or (cor >= 0.35 and fr >= 0.58 and inward_bend >= 240.0):
+            if err_x * inland_sign < 230.0:
+                return inland_sign * max(abs(err_x), 230.0)
+    elif fr >= 0.58 and inward_bend >= 240.0:
         if err_x * inland_sign < 230.0:
             return inland_sign * max(abs(err_x), 230.0)
-    elif fr >= 0.48:
-        if err_x * inland_sign < 175.0:
-            return inland_sign * max(abs(err_x), 175.0)
+    if fr >= 0.68 and err_x * inland_sign < 145.0:
+        # 与 v0.1.17 一致：远海铺满视野顶端时仅柔和向内陆轻偏（165px < 215px，保持步行不中断），
+        # 允许角色维持约 15-18° 斜角紧贴水线蹭边过弯。
+        return inland_sign * max(abs(err_x), 165.0)
     return err_x
 
 
@@ -3176,12 +3191,14 @@ class CoastalFishingAction(CustomAction):
                 lost_coast_ticks = 0
                 ever_saw_coast = True
 
+                ahead_corridor_ratio = _ahead_corridor_water_ratio(steer_ocean)
                 err_x = _apply_concave_bay_steering(
                     ocean_side,
                     coast.steer_err_x,
                     front_ocean_ratio=coast.front_ocean_ratio,
                     ahead_x=getattr(coast, "ahead_x", None),
                     side_x=getattr(coast, "side_x", None),
+                    ahead_corridor_ratio=ahead_corridor_ratio,
                 )
 
                 need_pivot, turning_seaward, steer_dx = _patrol_steer_step(ocean_side, err_x, last_err_x)
@@ -3285,7 +3302,7 @@ class CoastalFishingAction(CustomAction):
                 if (
                     abs(err_x) <= 95.0
                     and coast.ocean_ratio >= 0.18
-                    and coast.front_ocean_ratio < 0.25
+                    and ahead_corridor_ratio < 0.18
                     and pier_seen_ticks == 0
                     and stall_ticks == 0
                     and not castable
@@ -3299,6 +3316,7 @@ class CoastalFishingAction(CustomAction):
                     err_x=err_x,
                     ocean_ratio=coast.ocean_ratio,
                     front_ocean_ratio=coast.front_ocean_ratio,
+                    ahead_corridor_ratio=ahead_corridor_ratio,
                     has_fish_candidate=bool(castable),
                     fish_confirm_streak=fish_confirm_streak,
                     pier_seen_ticks=pier_seen_ticks,
