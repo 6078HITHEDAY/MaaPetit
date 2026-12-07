@@ -62,9 +62,9 @@ def _slot_block_message(reason: str) -> str:
         "purple_slot": "检测到紫色（特优）食材已进入右侧槽位，为防误消耗已安全停机。",
         "gold_slot": "检测到金色（顶级）食材已进入右侧槽位，为防误消耗已安全停机。",
         "no_slots": "未检测到右侧食材槽位，为防误消耗已安全停机。",
-        "unknown_slot": "右侧食材槽位底色未能确认为普通品质（可能材料不足、槽位遮挡或高阶品质），为防误消耗已安全停机。",
+        "unknown_slot": "右侧食材槽位底色未能确认为普通或蓝色品质（可能材料不足、槽位遮挡或高阶品质），为防误消耗已安全停机。",
     }
-    return messages.get(reason, "右侧食材槽位未通过普通品质校验，已安全停机。")
+    return messages.get(reason, "右侧食材槽位未通过普通/蓝色品质校验，已安全停机。")
 
 
 def _dismiss_hq_warning(
@@ -105,7 +105,7 @@ def run_auto_cook_loop(
     esc_presses = 0
     stop_reason = ""
     limit_desc = f"上限 {max_rounds} 轮" if max_rounds > 0 else "不限轮数"
-    runtime.log(f"自动做菜已启动（{limit_desc}；仅普通底色放行，高品质弹窗自动取消并安全停机）。")
+    runtime.log(f"自动做菜已启动（{limit_desc}；仅普通/蓝色底色放行，高品质弹窗自动取消并安全停机）。")
 
     # Wait briefly for the cooking screen (or clear a leftover cutscene/reward if started mid-cook).
     start_deadline = task_time.monotonic() + max(0.2, start_wait_sec)

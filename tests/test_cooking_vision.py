@@ -18,6 +18,7 @@ from action.cooking import run_auto_cook_loop
 from cooking_vision import (
     CookingSkipController,
     CookingVision,
+    SLOT_SWATCH_BLUE_BGR,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
     SLOT_SWATCH_PURPLE_BGR,
@@ -265,6 +266,7 @@ class TestCookingVision(unittest.TestCase):
 
     def test_slot_rarity_inspection_fail_closed_for_2_and_3_slots(self) -> None:
         normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        blue_bgr = tuple(int(c) for c in SLOT_SWATCH_BLUE_BGR)
         purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
         gold_bgr = tuple(int(c) for c in SLOT_SWATCH_GOLD_BGR)
 
@@ -272,18 +274,31 @@ class TestCookingVision(unittest.TestCase):
         self.assertTrue(rep_2n.safe_normal_only)
         self.assertEqual([s.rarity for s in rep_2n.slots], ["normal", "normal"])
 
+        rep_2b = self.vision.inspect_slots(self._make_main_screen([blue_bgr, blue_bgr]))
+        self.assertTrue(rep_2b.safe_normal_only)
+        self.assertEqual([s.rarity for s in rep_2b.slots], ["blue", "blue"])
+
+        rep_nb = self.vision.inspect_slots(self._make_main_screen([normal_bgr, blue_bgr]))
+        self.assertTrue(rep_nb.safe_normal_only)
+        self.assertEqual([s.rarity for s in rep_nb.slots], ["normal", "blue"])
+
         rep_3n = self.vision.inspect_slots(
-            self._make_main_screen([normal_bgr, normal_bgr, normal_bgr], y_positions=[276, 369, 462])
+            self._make_main_screen([normal_bgr, blue_bgr, normal_bgr], y_positions=[276, 369, 462])
         )
         self.assertTrue(rep_3n.safe_normal_only)
-        self.assertEqual([s.rarity for s in rep_3n.slots], ["normal", "normal", "normal"])
+        self.assertEqual([s.rarity for s in rep_3n.slots], ["normal", "blue", "normal"])
 
         rep_np = self.vision.inspect_slots(self._make_main_screen([normal_bgr, purple_bgr]))
         self.assertFalse(rep_np.safe_normal_only)
         self.assertEqual(rep_np.blocked_reason, "purple_slot")
         self.assertEqual([s.rarity for s in rep_np.slots], ["normal", "purple"])
 
-        rep_ng = self.vision.inspect_slots(self._make_main_screen([gold_bgr, normal_bgr]))
+        rep_bp = self.vision.inspect_slots(self._make_main_screen([blue_bgr, purple_bgr]))
+        self.assertFalse(rep_bp.safe_normal_only)
+        self.assertEqual(rep_bp.blocked_reason, "purple_slot")
+        self.assertEqual([s.rarity for s in rep_bp.slots], ["blue", "purple"])
+
+        rep_ng = self.vision.inspect_slots(self._make_main_screen([gold_bgr, blue_bgr]))
         self.assertFalse(rep_ng.safe_normal_only)
         self.assertEqual(rep_ng.blocked_reason, "gold_slot")
 
