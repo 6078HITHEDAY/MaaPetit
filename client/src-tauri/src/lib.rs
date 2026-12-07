@@ -202,6 +202,18 @@ pub fn run() {
 
             app.manage(maa_state);
 
+            // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
+            if let Ok(data_dir) = commands::utils::get_app_data_dir() {
+                let stats = commands::storage_cleanup::run_pre_window_cleanup(&data_dir);
+                if stats.deleted_files > 0 {
+                    log::info!(
+                        "Pre-window WebView2 cache cleanup: {} files deleted, {} bytes freed",
+                        stats.deleted_files,
+                        stats.freed_bytes
+                    );
+                }
+            }
+
             // 显式创建主窗口并指定便携数据目录，避免 Tauri 在 Windows 下回退创建
             // %LOCALAPPDATA%\org.maapetit.desktop 而受外部目录权限或系统隔离策略影响。
             if let Some(main_cfg) = app
@@ -294,6 +306,9 @@ pub fn run() {
             commands::file_ops::get_data_dir,
             commands::file_ops::clear_log_files,
             commands::file_ops::cleanup_expired_logs,
+            commands::storage_cleanup::get_storage_usage,
+            commands::storage_cleanup::cleanup_cache_artifacts,
+            commands::storage_cleanup::clear_unused_webview2_runtime,
             commands::file_ops::get_cwd,
             commands::file_ops::check_exe_path,
             commands::file_ops::set_executable,

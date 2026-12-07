@@ -1,18 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Bug, RefreshCw, FolderOpen, ScrollText, Network, Archive, Eraser } from 'lucide-react';
+import {
+  Bug,
+  RefreshCw,
+  FolderOpen,
+  ScrollText,
+  Network,
+  Archive,
+  Eraser,
+  HardDrive,
+  Trash2,
+} from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
 import { useAppStore } from '@/stores/appStore';
 import { maaService } from '@/services/maaService';
 import { getCurrentLogFileName, loggers } from '@/utils/logger';
+import {
+  formatStorageBytes,
+  type StorageUsageReport,
+  type CacheCleanupResult,
+  type CleanupStats,
+} from '@/utils/logRetention';
 import { useExplorationStore } from '@/services/explorationService';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri, getDebugDir, getConfigDir, openDirectory } from '@/utils/paths';
 import { useExportLogs } from '@/utils/useExportLogs';
 import { SwitchButton } from '@/components/FormControls';
 import { ExportLogsModal } from './ExportLogsModal';
+
+const RETENTION_DAY_OPTIONS = [7, 14, 30, 90] as const;
 
 export function DebugSection() {
   const { t } = useTranslation();
@@ -30,12 +48,42 @@ export function DebugSection() {
     instances,
     logRetentionDays,
     setLogRetentionDays,
+    downloadStatus,
+    installStatus,
+    downloadSavePath,
   } = useAppStore();
   const explorationEnabled = useExplorationStore((state) => state.enabled);
   const [confirmClearLogs, setConfirmClearLogs] = useState(false);
   const [clearingLogs, setClearingLogs] = useState(false);
+  const [confirmClearCache, setConfirmClearCache] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [confirmClearRuntime, setConfirmClearRuntime] = useState(false);
+  const [clearingRuntime, setClearingRuntime] = useState(false);
   const [pendingRetentionDays, setPendingRetentionDays] = useState<number | null>(null);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageReport | null>(null);
+  const [loadingStorage, setLoadingStorage] = useState(false);
+
   const logsInUse = instances.some((instance) => instance.isRunning) || explorationEnabled;
+  const cacheInUse = downloadStatus === 'downloading' || installStatus === 'installing';
+
+  const refreshStorageUsage = useCallback(async () => {
+    if (!isTauri()) return;
+    setLoadingStorage(true);
+    try {
+      const report = await invoke<StorageUsageReport>('get_storage_usage', {
+        pendingUpdatePath: downloadSavePath || null,
+      });
+      setStorageUsage(report);
+    } catch (error) {
+      loggers.ui.warn('查询本地存储占用失败:', error);
+    } finally {
+      setLoadingStorage(false);
+    }
+  }, [downloadSavePath]);
+
+  useEffect(() => {
+    void refreshStorageUsage();
+  }, [refreshStorageUsage]);
 
   const handleClearLogFiles = async () => {
     if (clearingLogs || logsInUse) return;
@@ -43,14 +91,64 @@ export function DebugSection() {
     setClearingLogs(true);
     try {
       await invoke<number>('clear_log_files', {
-        excludeFileName: getCurrentLogFileName(), confirmed: true,
+        excludeFileName: getCurrentLogFileName(),
+        confirmed: true,
       });
       toast.success(t('debug.clearLogFilesDone'));
+      void refreshStorageUsage();
     } catch (error) {
       loggers.ui.error('清理日志文件失败:', error);
       toast.error(t('debug.clearLogFilesFailed'));
     } finally {
       setClearingLogs(false);
+    }
+  };
+
+  const handleClearCache = async () => {
+    if (clearingCache || cacheInUse) return;
+    setConfirmClearCache(false);
+    setClearingCache(true);
+    try {
+      const result = await invoke<CacheCleanupResult>('cleanup_cache_artifacts', {
+        pendingUpdatePath: downloadSavePath || null,
+        forceManual: true,
+      });
+      const freedText = formatStorageBytes(result.freedBytes);
+      if (result.freedBytes > 0 && result.webviewCleanupScheduled) {
+        toast.success(t('debug.clearCacheDoneScheduled', { size: freedText }));
+      } else if (result.freedBytes > 0) {
+        toast.success(t('debug.clearCacheDone', { size: freedText }));
+      } else if (result.webviewCleanupScheduled) {
+        toast.success(t('debug.clearCacheDoneScheduledOnly'));
+      } else {
+        toast.info(t('debug.clearCacheNothing'));
+      }
+      void refreshStorageUsage();
+    } catch (error) {
+      loggers.ui.error('清理本地缓存失败:', error);
+      toast.error(t('debug.clearCacheFailed'));
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
+  const handleClearUnusedRuntime = async () => {
+    if (clearingRuntime) return;
+    setConfirmClearRuntime(false);
+    setClearingRuntime(true);
+    try {
+      const stats = await invoke<CleanupStats>('clear_unused_webview2_runtime', {
+        confirmed: true,
+      });
+      toast.success(
+        t('debug.clearWebviewRuntimeDone', { size: formatStorageBytes(stats.freedBytes) }),
+      );
+      void refreshStorageUsage();
+    } catch (error) {
+      loggers.ui.error('删除未使用的 WebView2 运行时失败:', error);
+      toast.error(t('debug.clearWebviewRuntimeFailed'));
+    } finally {
+      setClearingRuntime(false);
     }
   };
 
@@ -250,6 +348,87 @@ export function DebugSection() {
           </div>
         )}
 
+        {/* 本地存储与缓存占用（仅 Tauri 环境显示） */}
+        {isTauri() && (
+          <div className="pt-4 border-t border-border space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium text-text-primary flex items-center gap-2">
+                <HardDrive className="w-4 h-4 text-accent" />
+                {t('debug.storageUsageTitle')}
+              </p>
+              <button
+                onClick={() => void refreshStorageUsage()}
+                disabled={loadingStorage}
+                className="flex items-center gap-1.5 px-2.5 py-1 text-xs bg-bg-tertiary hover:bg-bg-hover text-text-secondary rounded-md transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingStorage ? 'animate-spin' : ''}`} />
+                {t('debug.storageUsageRefresh')}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="bg-bg-tertiary/60 rounded-lg px-3 py-2 space-y-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-text-secondary">{t('debug.storageLogs')}</span>
+                  <span className="font-mono font-medium text-text-primary">
+                    {storageUsage ? formatStorageBytes(storageUsage.logsBytes) : '-'}
+                  </span>
+                </div>
+                {storageUsage && (storageUsage.visionBytes > 0 || storageUsage.onErrorBytes > 0) && (
+                  <p className="text-[11px] text-text-muted">
+                    {t('debug.storageLogsBreakdown', {
+                      vision: formatStorageBytes(storageUsage.visionBytes),
+                      onError: formatStorageBytes(storageUsage.onErrorBytes),
+                    })}
+                  </p>
+                )}
+              </div>
+
+              <div className="bg-bg-tertiary/60 rounded-lg px-3 py-2 space-y-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-text-secondary">{t('debug.storageCache')}</span>
+                  <span className="font-mono font-medium text-text-primary">
+                    {storageUsage ? formatStorageBytes(storageUsage.cacheBytes) : '-'}
+                  </span>
+                </div>
+                {storageUsage?.webviewCleanupScheduled && (
+                  <p className="text-[11px] text-accent">{t('debug.storageCacheScheduled')}</p>
+                )}
+              </div>
+
+              {storageUsage && storageUsage.webviewRuntimeBytes > 0 && (
+                <div className="sm:col-span-2 bg-bg-tertiary/60 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-text-secondary">
+                        {t('debug.storageWebviewRuntime')}
+                      </span>
+                      <span className="font-mono font-medium text-text-primary">
+                        {formatStorageBytes(storageUsage.webviewRuntimeBytes)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-text-muted">
+                      {storageUsage.webviewRuntimeInUse
+                        ? t('debug.storageWebviewRuntimeInUse')
+                        : t('debug.storageWebviewRuntimeUnused')}
+                    </p>
+                  </div>
+                  {!storageUsage.webviewRuntimeInUse && (
+                    <button
+                      onClick={() => setConfirmClearRuntime(true)}
+                      disabled={clearingRuntime}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-bg-secondary hover:bg-bg-hover border border-border rounded-md transition-colors disabled:opacity-50 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {t('debug.clearWebviewRuntime')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* 操作按钮 */}
         <div className="flex flex-wrap gap-2">
           <button
@@ -276,15 +455,26 @@ export function DebugSection() {
             {t('debug.exportLogs')}
           </button>
           {isTauri() && (
-            <button
-              onClick={() => setConfirmClearLogs(true)}
-              disabled={clearingLogs || logsInUse}
-              title={logsInUse ? t('debug.clearLogFilesBusy') : t('debug.clearLogFiles')}
-              className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Eraser className="w-4 h-4" />
-              {t('debug.clearLogFiles')}
-            </button>
+            <>
+              <button
+                onClick={() => setConfirmClearLogs(true)}
+                disabled={clearingLogs || logsInUse}
+                title={logsInUse ? t('debug.clearLogFilesBusy') : t('debug.clearLogFiles')}
+                className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Eraser className="w-4 h-4" />
+                {t('debug.clearLogFiles')}
+              </button>
+              <button
+                onClick={() => setConfirmClearCache(true)}
+                disabled={clearingCache || cacheInUse}
+                title={cacheInUse ? t('debug.clearCacheBusy') : t('debug.clearCache')}
+                className="flex items-center gap-2 px-3 py-2 text-sm bg-bg-tertiary hover:bg-bg-hover rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-4 h-4" />
+                {t('debug.clearCache')}
+              </button>
+            </>
           )}
         </div>
 
@@ -304,8 +494,10 @@ export function DebugSection() {
               className="px-3 py-2 text-sm bg-bg-tertiary rounded-lg border border-border"
             >
               <option value={0}>{t('debug.keepAllLogs')}</option>
-              {[7, 30, 90].map((days) => (
-                <option key={days} value={days}>{t('debug.keepLogDays', { days })}</option>
+              {RETENTION_DAY_OPTIONS.map((days) => (
+                <option key={days} value={days}>
+                  {t('debug.keepLogDays', { days })}
+                </option>
               ))}
             </select>
           </div>
@@ -371,6 +563,28 @@ export function DebugSection() {
         confirmDisabled={clearingLogs || logsInUse}
         onConfirm={handleClearLogFiles}
         onCancel={() => setConfirmClearLogs(false)}
+      />
+      <ConfirmDialog
+        open={confirmClearCache}
+        title={t('debug.clearCache')}
+        message={t('debug.clearCacheConfirm')}
+        confirmText={t('common.confirm')}
+        cancelText={t('common.cancel')}
+        destructive
+        confirmDisabled={clearingCache || cacheInUse}
+        onConfirm={handleClearCache}
+        onCancel={() => setConfirmClearCache(false)}
+      />
+      <ConfirmDialog
+        open={confirmClearRuntime}
+        title={t('debug.clearWebviewRuntime')}
+        message={t('debug.clearWebviewRuntimeConfirm')}
+        confirmText={t('common.confirm')}
+        cancelText={t('common.cancel')}
+        destructive
+        confirmDisabled={clearingRuntime}
+        onConfirm={handleClearUnusedRuntime}
+        onCancel={() => setConfirmClearRuntime(false)}
       />
       {/* 导出日志 Modal */}
       <ExportLogsModal

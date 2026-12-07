@@ -58,7 +58,7 @@ Open **Settings -> Update** to check for releases on the `Stable` or `Beta` chan
 
 ## Logs, Privacy & Optional Diagnostics
 
-- **Export & Cleanup** (`Settings -> Debug`): Click **Export Logs** to pack recent runtime logs and failure screenshots into a single `.zip` archive (capped at `24.5 MB`) ready to attach to a bug report. You can also set weekly **Log File Retention** or click **Clear Log Files**.
+- **Export, Storage & Cache Cleanup** (`Settings -> Debug`): Click **Export Logs** to pack recent runtime logs and failure screenshots into a single `.zip` archive (capped at `24.5 MB`) ready to attach to a bug report. MaaPetit enables 7-day log retention, per-directory storage caps, and automatic startup cleanup of rebuildable WebView cache and orphaned update packages by default; you can inspect per-directory disk usage, adjust retention days, or clear logs and local caches with one click.
 - **Telemetry & Privacy Boundaries** (`Settings -> General -> Help Improve the Software`):
   - Telemetry is automatically blocked in debug and development builds, configures Sentry with `send_default_pii(false)` and an anonymous hashed machine ID, and summarizes free-text inputs (such as launcher paths or webhook URLs) strictly as `'filled'` or `'empty'`.
   - When **Error & Runtime Diagnostics** or **Coastal & Weather Visual Sampling** (capped at 5 coastal frames per device per day) uploads a diagnostic frame, MaaPetit masks the bottom-right in-game UID block black before encoding the JPEG.

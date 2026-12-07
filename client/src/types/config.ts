@@ -170,7 +170,10 @@ export interface AppSettings {
   maxLogsPerInstance?: number;
   autoClearLogsOnLaunch?: boolean;
   logRetentionDays?: number;
+  /** 区分旧版默认 0 与用户主动选择的保留策略，用于一次性迁移到默认 7 天 */
+  logRetentionConfigured?: boolean;
   lastLogCleanupAt?: number;
+  lastCacheCleanupAt?: number;
   windowSize?: WindowSize;
   windowPosition?: WindowPosition; // 窗口位置
   mirrorChyan?: MirrorChyanSettings;
@@ -286,8 +289,10 @@ export const defaultConfig: MxuConfig = {
     confirmBeforeDelete: false,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
-    logRetentionDays: 0,
+    logRetentionDays: 7,
+    logRetentionConfigured: false,
     lastLogCleanupAt: 0,
+    lastCacheCleanupAt: 0,
     windowSize: defaultWindowSize,
     mirrorChyan: defaultMirrorChyanSettings,
     helpImproveSoftware: true,

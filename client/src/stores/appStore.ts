@@ -94,6 +94,11 @@ import {
   sanitizeOptionValues,
 } from './helpers';
 import { persistRuntimeLogs } from '@/utils/runtimeLogPersistence';
+import {
+  DEFAULT_LOG_RETENTION_DAYS,
+  VALID_LOG_RETENTION_DAYS,
+  resolveLogRetentionPolicy,
+} from '@/utils/storagePolicy';
 
 function normalizeHdrCaptureMode(raw: unknown): HdrCaptureMode {
   return raw === 'force' || raw === 'off' ? raw : 'auto';
@@ -388,8 +393,10 @@ export const useAppStore = create<AppState>()(
     confirmBeforeDelete: false,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
-    logRetentionDays: 0,
+    logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
+    logRetentionConfigured: false,
     lastLogCleanupAt: 0,
+    lastCacheCleanupAt: 0,
     helpImproveSoftware: true,
     helpImproveRouteTelemetry: true,
     helpImproveCoastalSamples: true,
@@ -443,9 +450,12 @@ export const useAppStore = create<AppState>()(
       set({ autoClearLogsOnLaunch: enabled });
     },
     setLogRetentionDays: (days) => {
-      if ([0, 7, 30, 90].includes(days)) set({ logRetentionDays: days, lastLogCleanupAt: 0 });
+      if ((VALID_LOG_RETENTION_DAYS as readonly number[]).includes(days)) {
+        set({ logRetentionDays: days, logRetentionConfigured: true, lastLogCleanupAt: 0 });
+      }
     },
     setLastLogCleanupAt: (timestamp) => set({ lastLogCleanupAt: timestamp }),
+    setLastCacheCleanupAt: (timestamp) => set({ lastCacheCleanupAt: timestamp }),
     setHelpImproveSoftware: (enabled) => {
       // 调试 / 开发版本强制关闭，忽略开启请求
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
@@ -1511,9 +1521,12 @@ export const useAppStore = create<AppState>()(
         confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
         maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
         autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
-        logRetentionDays: [7, 30, 90].includes(config.settings.logRetentionDays ?? 0)
-          ? config.settings.logRetentionDays! : 0,
+        ...resolveLogRetentionPolicy(
+          config.settings.logRetentionDays,
+          config.settings.logRetentionConfigured,
+        ),
         lastLogCleanupAt: config.settings.lastLogCleanupAt ?? 0,
+        lastCacheCleanupAt: config.settings.lastCacheCleanupAt ?? 0,
         // 默认开启；调试 / 开发版本强制关闭
         helpImproveSoftware: isTelemetryBlockedByBuild(get().projectInterface)
           ? false
@@ -2598,7 +2611,9 @@ function generateConfig(): MxuConfig {
           maxLogsPerInstance: state.maxLogsPerInstance,
           autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
           logRetentionDays: state.logRetentionDays,
+          logRetentionConfigured: state.logRetentionConfigured,
           lastLogCleanupAt: state.lastLogCleanupAt,
+          lastCacheCleanupAt: state.lastCacheCleanupAt,
           helpImproveSoftware: state.helpImproveSoftware,
           helpImproveRouteTelemetry: state.helpImproveRouteTelemetry,
           helpImproveCoastalSamples: state.helpImproveCoastalSamples,
@@ -2699,7 +2714,9 @@ useAppStore.subscribe(
     maxLogsPerInstance: state.maxLogsPerInstance,
     autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
     logRetentionDays: state.logRetentionDays,
+    logRetentionConfigured: state.logRetentionConfigured,
     lastLogCleanupAt: state.lastLogCleanupAt,
+    lastCacheCleanupAt: state.lastCacheCleanupAt,
     helpImproveSoftware: state.helpImproveSoftware,
     helpImproveRouteTelemetry: state.helpImproveRouteTelemetry,
     helpImproveCoastalSamples: state.helpImproveCoastalSamples,

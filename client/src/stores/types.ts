@@ -143,7 +143,9 @@ export interface AppState {
   maxLogsPerInstance: number;
   autoClearLogsOnLaunch: boolean;
   logRetentionDays: number;
+  logRetentionConfigured: boolean;
   lastLogCleanupAt: number;
+  lastCacheCleanupAt: number;
   /** 是否开启错误与运行诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveSoftware: boolean;
   /** 是否开启路线与坐标调优数据上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
@@ -163,6 +165,7 @@ export interface AppState {
   setAutoClearLogsOnLaunch: (enabled: boolean) => void;
   setLogRetentionDays: (days: number) => void;
   setLastLogCleanupAt: (timestamp: number) => void;
+  setLastCacheCleanupAt: (timestamp: number) => void;
   setHelpImproveSoftware: (enabled: boolean) => void;
   setHelpImproveRouteTelemetry: (enabled: boolean) => void;
   setHelpImproveCoastalSamples: (enabled: boolean) => void;

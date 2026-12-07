@@ -28,8 +28,8 @@ const ZIP_EOCD_BYTES: u64 = 22;
 const ZIP_CENTRAL_DIR_FIXED_BYTES: u64 = 46;
 /// 保留最近 N 次导出（含本次），多余的会在每次导出完成后清理。
 const MAX_EXPORTS_TO_KEEP: usize = 10;
-/// 需要随日志一起清空的调试产物子目录（内容由 MaaFW 的 save_on_error / save_draw 写入）。
-const DEBUG_ARTIFACT_DIRS: [&str; 2] = ["on_error", "vision"];
+/// 需要随日志一起清空的调试产物子目录（含 MaaFW 与客户端写入的现场/调试/校准/遥测产物）。
+const DEBUG_ARTIFACT_DIRS: [&str; 4] = ["on_error", "vision", "calibration", "route_telemetry"];
 /// 日志目录名（位于应用数据目录下）。
 const DEBUG_DIR: &str = "debug";
 /// 日志导出产物目录名，与 `debug/` 同级，避免下次导出把上次的产物扫进去。
@@ -751,7 +751,10 @@ fn remove_log_files_recursively(dir: &Path, exclude_file_name: Option<&str>) -> 
             continue;
         };
 
-        if !name.ends_with(".log") || exclude_file_name == Some(name) {
+        let lower = name.to_ascii_lowercase();
+        if (!lower.ends_with(".log") && !lower.ends_with(".dmp"))
+            || exclude_file_name == Some(name)
+        {
             continue;
         }
 
@@ -780,11 +783,15 @@ fn clear_log_dirs(debug_dir: &Path, exports_dir: &Path, exclude_file_name: Optio
         deleted = deleted.saturating_add(clear_dir_contents(exports_dir));
     }
 
+    super::storage_cleanup::remove_empty_subdirs(debug_dir);
+    super::storage_cleanup::remove_empty_subdirs(exports_dir);
+
     deleted
 }
 
-/// 递归删除 debug 目录（含所有子目录）中的 .log 文件，清空 on_error/、vision/ 内的调试产物
-/// 以及 logs/ 任务记录与 debug_exports/ 日志导出产物（保留目录本身）。
+/// 递归删除 debug 目录（含所有子目录）中的 .log/.dmp 文件，清空 on_error/、vision/、
+/// calibration/、route_telemetry/ 内的调试产物，以及 logs/ 任务记录与 debug_exports/
+/// 日志导出产物（保留目录本身）。
 /// 可选择排除一个当前正在使用的日志文件。返回删除的文件与产物总数。
 #[tauri::command]
 pub fn clear_log_files(exclude_file_name: Option<String>, confirmed: bool) -> Result<u64, String> {
@@ -801,67 +808,30 @@ pub fn clear_log_files(exclude_file_name: Option<String>, confirmed: bool) -> Re
     let task_logs = data_dir.join("logs");
     if task_logs.is_dir() && !task_logs.is_symlink() {
         deleted = deleted.saturating_add(clear_dir_contents(&task_logs));
+        super::storage_cleanup::remove_empty_subdirs(&task_logs);
     }
     Ok(deleted)
 }
 
-fn remove_expired_logs(dir: &Path, cutoff: std::time::SystemTime, exclude: Option<&str>) -> u64 {
-    if dir.is_symlink() {
-        return 0;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut deleted = 0;
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        if kind.is_dir() {
-            deleted += remove_expired_logs(&path, cutoff, exclude);
-        } else if kind.is_file() && exclude != path.file_name().and_then(|name| name.to_str()) {
-            let expired = entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .is_ok_and(|modified| modified < cutoff);
-            if expired {
-                match std::fs::remove_file(&path) {
-                    Ok(()) => deleted += 1,
-                    Err(error) => log::debug!(
-                        "Failed to remove expired log [{}]: {}",
-                        path.display(),
-                        error
-                    ),
-                }
-            }
-        }
-    }
-    deleted
-}
-
 /// Retention applies to individual files; directory timestamps do not expire newer reports.
+/// `retention_days == 0` skips age-based expiry while still enforcing per-directory size budgets.
 #[tauri::command]
 pub async fn cleanup_expired_logs(
     retention_days: u32,
     exclude_file_name: Option<String>,
 ) -> Result<u64, String> {
-    if ![7, 30, 90].contains(&retention_days) {
-        return Err("日志保留时间应为 7、30 或 90 天".to_string());
+    if ![0, 7, 14, 30, 90].contains(&retention_days) {
+        return Err("日志保留时间应为 0、7、14、30 或 90 天".to_string());
     }
     let data_dir = get_app_data_dir()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let cutoff = std::time::SystemTime::now()
-            - std::time::Duration::from_secs(u64::from(retention_days) * 86400);
-        [DEBUG_DIR, "logs", DEBUG_EXPORTS_DIR]
-            .iter()
-            .map(|name| {
-                remove_expired_logs(&data_dir.join(name), cutoff, exclude_file_name.as_deref())
-            })
-            .sum()
+        super::storage_cleanup::cleanup_logs_with_policy_at(
+            &data_dir,
+            retention_days,
+            exclude_file_name.as_deref(),
+            std::time::SystemTime::now(),
+        )
+        .deleted_files
     })
     .await
     .map_err(|error| error.to_string())
