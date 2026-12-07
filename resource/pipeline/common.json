@@ -231,7 +231,7 @@
     "custom_action": "maapetit.coastal_fishing",
     "custom_action_param": {
       "patrol_only": true,
-      "patrol_profile": "current",
+      "patrol_profile": "contour_2d",
       "auto_eat": false,
       "record_harvest": false,
       "coast_offset_px": 45

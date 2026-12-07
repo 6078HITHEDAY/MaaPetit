@@ -41,6 +41,7 @@ from coastal_vision import (
     COAST_RED_LINE_ROI,
     CoastalAdaptiveTracker,
     CoastalVision,
+    Contour2DPlan,
     FishShadow,
     ShoreFeatures,
     aim_and_cast_reticle,
@@ -55,6 +56,7 @@ from coastal_vision import (
     extract_shore_features,
     match_shore_progress,
     normalize_fish_target_quality,
+    plan_coastal_contour_2d,
     segment_coastal_scene,
     segment_open_ocean,
     select_fish_shadows,
@@ -196,7 +198,7 @@ def _safe_is_sprinting(frame: np.ndarray | None) -> bool:
     return bool(_is_sprinting(frame))
 
 
-_VALID_PATROL_PROFILES = ("current", "no_sprint", "v0118", "v0117")
+_VALID_PATROL_PROFILES = ("contour_2d", "contour_2d_walk", "current", "no_sprint", "v0118", "v0117")
 
 
 def _normalize_patrol_profile(value: object) -> str:
@@ -278,6 +280,76 @@ def _patrol_steer_step(
         cap = 145
     dx = int(max(-cap, min(cap, round(err * gain))))
     return (False, False, dx if abs(dx) >= 12 else 0)
+
+
+def _contour_2d_steer_step(
+    ocean_side: str,
+    bearing_deg: float,
+    last_bearing_deg: float,
+) -> tuple[bool, bool, int]:
+    """2D 等高线纯追踪转向律：返回 `(need_pivot, turning_seaward, dx)`。
+
+    - 航向偏角 `|bearing| > 55°`（90° 内凹湾、急转尖峰或刚贴岸大角度回正）时原地平滑转向；
+    - 常规及中急弯道（`<= 55°`）保持步行按真实几何夹角比例转向，持续同向过弯自动提升增益收紧贴岸半径。
+    """
+    b = float(bearing_deg)
+    prev = float(last_bearing_deg)
+    turning_seaward = (ocean_side == "left" and b < -55.0) or (ocean_side == "right" and b > 55.0)
+    if abs(b) > 55.0:
+        dx = int(max(-260, min(260, round(b * 4.5))))
+        return (True, turning_seaward, dx)
+    if abs(b) <= 5.5:
+        return (False, False, 0)
+    if prev * b < 0.0 and abs(prev) < 35.0:
+        gain = 2.0
+        cap = 155
+    elif abs(b) >= 16.0 and prev * b > 0.0:
+        gain = 3.6
+        cap = 195
+    else:
+        gain = 2.6
+        cap = 155
+    dx = int(max(-cap, min(cap, round(b * gain))))
+    return (False, False, dx if abs(dx) >= 12 else 0)
+
+
+def _should_contour_2d_sprint(
+    *,
+    walking: bool,
+    plan: Contour2DPlan | None,
+    ocean_ratio: float,
+    ahead_corridor_ratio: float = 0.0,
+    has_fish_candidate: bool = False,
+    fish_confirm_streak: int = 0,
+    turn_in_place: bool = False,
+    stall_ticks: int = 0,
+    currently_sprinting: bool = False,
+    straight_patrol_ticks: int = 5,
+) -> bool:
+    """2D 等高线模式智能奔跑控速：结合 280px 远处弯道前瞻角提前减速，仅在确认拉直的开阔岸道提速。"""
+    if (
+        (not walking)
+        or plan is None
+        or has_fish_candidate
+        or fish_confirm_streak > 0
+        or turn_in_place
+        or stall_ticks > 0
+    ):
+        return False
+    min_ocean = 0.14 if currently_sprinting else 0.18
+    max_corridor = 0.28 if currently_sprinting else 0.18
+    if float(ocean_ratio) < min_ocean or float(ahead_corridor_ratio) >= max_corridor:
+        return False
+    max_dist = 150.0 if currently_sprinting else 110.0
+    if float(plan.dist_to_lane_px) > max_dist:
+        return False
+    max_bearing = 18.0 if currently_sprinting else 12.0
+    max_preview = 25.0 if currently_sprinting else 18.0
+    if abs(float(plan.bearing_deg)) > max_bearing or abs(float(plan.preview_bearing_deg)) > max_preview:
+        return False
+    if (not currently_sprinting) and int(straight_patrol_ticks) < 5:
+        return False
+    return True
 
 
 def _apply_concave_bay_steering(
@@ -2320,9 +2392,10 @@ class CoastalFishingAction(CustomAction):
         node_name = str(getattr(argv, "node_name", "") or "")
         patrol_only = bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
         patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "current"))
+        use_contour_2d = patrol_profile in ("contour_2d", "contour_2d_walk")
         legacy_v0117 = patrol_profile == "v0117"
         legacy_steering = patrol_profile in ("v0117", "v0118")
-        enable_sprint = patrol_profile == "current"
+        enable_sprint = patrol_profile in ("current", "contour_2d")
         max_catches = 0 if patrol_only else max(0, min(500, int(params.get("max_catches", 0))))
         bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 18.0))))
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
@@ -2342,8 +2415,10 @@ class CoastalFishingAction(CustomAction):
 
         if patrol_only:
             profile_label = {
-                "current": "当前规则（含自动奔跑）",
-                "no_sprint": "当前规则（关闭自动奔跑，纯步行）",
+                "contour_2d": "方案一：2D 距离场等高线纯追踪（智能弯道控速）",
+                "contour_2d_walk": "方案一：2D 距离场等高线纯追踪（纯步行）",
+                "current": "原一维扫描线（含自动奔跑）",
+                "no_sprint": "原一维扫描线（关闭自动奔跑，纯步行）",
                 "v0118": "v0.1.18 规则（纯步行 + 原版转向 + 分层内陆绕障）",
                 "v0117": "完全 v0.1.17 原版巡逻与绕行规则（纯步行）",
             }[patrol_profile]
@@ -3103,8 +3178,10 @@ class CoastalFishingAction(CustomAction):
                     return _do_turnaround(sample_frame=sample_frame, _streak_updated=True)
 
                 # 6.5. Proactive wooden-pier bypass: steer inland around approaching piers before bumping & stalling.
+                # In 2D distance-field contour mode, piers are merged directly into the blocked obstacle mask so
+                # the patrol iso-contour smoothly arcs around piers without stopping (stall fallback still applies).
                 pier_state = analyze_pier_obstacle(pier_mask)
-                if pier_state.detected and now >= pier_bypass_cooldown_until:
+                if (not use_contour_2d) and pier_state.detected and now >= pier_bypass_cooldown_until:
                     _sync_sprint(frame, now, want=False)
                     pier_seen_ticks += 1
                     if pier_seen_ticks >= 2:
@@ -3158,7 +3235,19 @@ class CoastalFishingAction(CustomAction):
                 else:
                     pier_seen_ticks = 0
 
-                if coast.ocean_ratio < 0.03 or coast.steer_err_x is None:
+                contour_plan = (
+                    plan_coastal_contour_2d(
+                        steer_ocean,
+                        ocean_side,
+                        pier_mask=pier_mask,
+                        desired_offset_px=max(45.0, desired_offset_px),
+                    )
+                    if (use_contour_2d and coast.ocean_ratio >= 0.03)
+                    else None
+                )
+                if coast.ocean_ratio < 0.03 or (
+                    contour_plan is None if use_contour_2d else coast.steer_err_x is None
+                ):
                     _sync_sprint(frame, now, want=False)
                     if walking:
                         adapter._up(fwd_b)
@@ -3270,7 +3359,15 @@ class CoastalFishingAction(CustomAction):
                 ever_saw_coast = True
 
                 ahead_corridor_ratio = _ahead_corridor_water_ratio(steer_ocean)
-                if legacy_steering:
+                if use_contour_2d:
+                    assert contour_plan is not None
+                    err_x = float(contour_plan.bearing_deg)
+                    need_pivot, turning_seaward, steer_dx = _contour_2d_steer_step(
+                        ocean_side,
+                        err_x,
+                        last_err_x,
+                    )
+                elif legacy_steering:
                     err_x = coast.steer_err_x
                     if coast.front_ocean_ratio >= 0.68:
                         inland_sign = 1.0 if ocean_side == "left" else -1.0
@@ -3397,32 +3494,60 @@ class CoastalFishingAction(CustomAction):
                     prev_motion_at = now
                     stall_ticks = 0
                     straight_patrol_ticks = 0
-                if (
-                    abs(err_x) <= 95.0
-                    and coast.ocean_ratio >= 0.18
-                    and ahead_corridor_ratio < 0.18
-                    and pier_seen_ticks == 0
-                    and stall_ticks == 0
-                    and not castable
-                    and fish_confirm_streak == 0
-                ):
-                    straight_patrol_ticks = min(10, straight_patrol_ticks + 1)
+                if use_contour_2d:
+                    assert contour_plan is not None
+                    if (
+                        abs(contour_plan.bearing_deg) <= 12.0
+                        and abs(contour_plan.preview_bearing_deg) <= 18.0
+                        and contour_plan.dist_to_lane_px <= 110.0
+                        and coast.ocean_ratio >= 0.18
+                        and ahead_corridor_ratio < 0.18
+                        and stall_ticks == 0
+                        and not castable
+                        and fish_confirm_streak == 0
+                    ):
+                        straight_patrol_ticks = min(10, straight_patrol_ticks + 1)
+                    else:
+                        straight_patrol_ticks = 0
+                    want_sprint = _should_contour_2d_sprint(
+                        walking=walking,
+                        plan=contour_plan,
+                        ocean_ratio=coast.ocean_ratio,
+                        ahead_corridor_ratio=ahead_corridor_ratio,
+                        has_fish_candidate=bool(castable),
+                        fish_confirm_streak=fish_confirm_streak,
+                        turn_in_place=False,
+                        stall_ticks=stall_ticks,
+                        currently_sprinting=_safe_is_sprinting(frame),
+                        straight_patrol_ticks=straight_patrol_ticks,
+                    )
                 else:
-                    straight_patrol_ticks = 0
-                want_sprint = _should_patrol_sprint(
-                    walking=walking,
-                    err_x=err_x,
-                    ocean_ratio=coast.ocean_ratio,
-                    front_ocean_ratio=coast.front_ocean_ratio,
-                    ahead_corridor_ratio=ahead_corridor_ratio,
-                    has_fish_candidate=bool(castable),
-                    fish_confirm_streak=fish_confirm_streak,
-                    pier_seen_ticks=pier_seen_ticks,
-                    turn_in_place=False,
-                    stall_ticks=stall_ticks,
-                    currently_sprinting=_safe_is_sprinting(frame),
-                    straight_patrol_ticks=straight_patrol_ticks,
-                )
+                    if (
+                        abs(err_x) <= 95.0
+                        and coast.ocean_ratio >= 0.18
+                        and ahead_corridor_ratio < 0.18
+                        and pier_seen_ticks == 0
+                        and stall_ticks == 0
+                        and not castable
+                        and fish_confirm_streak == 0
+                    ):
+                        straight_patrol_ticks = min(10, straight_patrol_ticks + 1)
+                    else:
+                        straight_patrol_ticks = 0
+                    want_sprint = _should_patrol_sprint(
+                        walking=walking,
+                        err_x=err_x,
+                        ocean_ratio=coast.ocean_ratio,
+                        front_ocean_ratio=coast.front_ocean_ratio,
+                        ahead_corridor_ratio=ahead_corridor_ratio,
+                        has_fish_candidate=bool(castable),
+                        fish_confirm_streak=fish_confirm_streak,
+                        pier_seen_ticks=pier_seen_ticks,
+                        turn_in_place=False,
+                        stall_ticks=stall_ticks,
+                        currently_sprinting=_safe_is_sprinting(frame),
+                        straight_patrol_ticks=straight_patrol_ticks,
+                    )
                 _sync_sprint(frame, now, want=want_sprint)
 
                 # 8. Dual-layer stall & loop-closure detection with post-action grace period:
@@ -3491,6 +3616,37 @@ class CoastalFishingAction(CustomAction):
 
                 if trigger_turnaround:
                     _sync_sprint(frame, now, want=False)
+                    if use_contour_2d and pier_state.detected and now >= pier_bypass_cooldown_until:
+                        if walking:
+                            adapter._up(fwd_b)
+                            walking = False
+                        runtime.log(
+                            f"2D 贴岸绕行木码头受阻（前方像素 {pier_state.ahead_px // 1000}k），切换内陆绕码头避让。",
+                            detail=True,
+                        )
+                        bypassed = self._bypass_pier_obstacle(
+                            runtime,
+                            adapter,
+                            ocean_side,
+                            desired_offset_px=desired_offset_px,
+                            tracker=adaptive_tracker,
+                            near_feet_px=pier_state.near_feet_px,
+                        )
+                        if runtime.stopped:
+                            return False
+                        pier_bypass_cooldown_until = task_time.monotonic() + 10.0
+                        if bypassed:
+                            pier_bypasses += 1
+                            stall_ticks = 0
+                            lost_coast_ticks = 0
+                            turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
+                            place_history.clear()
+                            place_warned = False
+                            prev_motion_frame = None
+                            stall_grace_until = task_time.monotonic() + 2.2
+                            runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
+                            continue
                     if (
                         quick_stall_streak == 0
                         and coast.ocean_ratio >= 0.08

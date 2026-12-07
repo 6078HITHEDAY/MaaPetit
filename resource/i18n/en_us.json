@@ -252,9 +252,11 @@
   "option.AutoCook_MaxRounds.case.20": "20 rounds",
   "option.AutoCook_MaxRounds.case.50": "50 rounds",
   "option.CoastalPatrolTest_Profile.label": "Patrol & Bypass Rule Set",
-  "option.CoastalPatrolTest_Profile.description": "A/B test shoreline-following and obstacle-bypass rule sets: current rules with auto-sprint, current rules walk-only, or pure v0.1.17 original patrol and bypass rules.",
-  "option.CoastalPatrolTest_Profile.case.current": "Current rules (with auto-sprint)",
-  "option.CoastalPatrolTest_Profile.case.no_sprint": "Current rules (auto-sprint off)",
+  "option.CoastalPatrolTest_Profile.description": "A/B test shoreline-following and obstacle-bypass rule sets: Plan 1 (2D distance-field iso-contour pure pursuit) or legacy 1D scanline / v0.1.18 / v0.1.17 rules.",
+  "option.CoastalPatrolTest_Profile.case.contour_2d": "Plan 1: 2D Distance-Field Contour Pursuit (Smart Speed)",
+  "option.CoastalPatrolTest_Profile.case.contour_2d_walk": "Plan 1: 2D Distance-Field Contour Pursuit (Walk-Only)",
+  "option.CoastalPatrolTest_Profile.case.current": "Legacy 1D Scanline (with auto-sprint)",
+  "option.CoastalPatrolTest_Profile.case.no_sprint": "Legacy 1D Scanline (auto-sprint off)",
   "option.CoastalPatrolTest_Profile.case.v0118": "v0.1.18 rules (walk-only + original steering + multi-stage inland bypass)",
   "option.CoastalPatrolTest_Profile.case.v0117": "Pure v0.1.17 rules (walk-only + original steering/nudge/turnaround)"
 }

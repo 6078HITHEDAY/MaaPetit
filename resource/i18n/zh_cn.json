@@ -252,9 +252,11 @@
   "option.AutoCook_MaxRounds.case.20": "20 轮",
   "option.AutoCook_MaxRounds.case.50": "50 轮",
   "option.CoastalPatrolTest_Profile.label": "巡逻与绕行规则",
-  "option.CoastalPatrolTest_Profile.description": "用于对比测试不同版本的贴岸循线与绕障逻辑：可切换当前规则、关闭奔跑纯步行，或完全使用 v0.1.17 原版巡逻与绕行规则。",
-  "option.CoastalPatrolTest_Profile.case.current": "当前规则（含自动奔跑）",
-  "option.CoastalPatrolTest_Profile.case.no_sprint": "当前规则（关闭自动奔跑）",
+  "option.CoastalPatrolTest_Profile.description": "用于对比测试不同版本的贴岸循线与绕障逻辑：推荐体验方案一（2D 距离场等高线纯追踪），也可切换原一维扫描线、v0.1.18 或 v0.1.17 原版规则。",
+  "option.CoastalPatrolTest_Profile.case.contour_2d": "方案一：2D 距离场等高线纯追踪（智能弯道控速）",
+  "option.CoastalPatrolTest_Profile.case.contour_2d_walk": "方案一：2D 距离场等高线纯追踪（纯步行）",
+  "option.CoastalPatrolTest_Profile.case.current": "原一维扫描线（含自动奔跑）",
+  "option.CoastalPatrolTest_Profile.case.no_sprint": "原一维扫描线（关闭自动奔跑）",
   "option.CoastalPatrolTest_Profile.case.v0118": "v0.1.18 规则（纯步行 + 原版转向 + 分层内陆绕障）",
   "option.CoastalPatrolTest_Profile.case.v0117": "v0.1.17 原版规则（纯步行 + 原版转向/单步轻绕/掉头）"
 }

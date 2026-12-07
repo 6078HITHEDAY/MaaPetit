@@ -512,8 +512,38 @@
       "type": "select",
       "label": "$option.CoastalPatrolTest_Profile.label",
       "description": "$option.CoastalPatrolTest_Profile.description",
-      "default_case": "current",
+      "default_case": "contour_2d",
       "cases": [
+        {
+          "name": "contour_2d",
+          "label": "$option.CoastalPatrolTest_Profile.case.contour_2d",
+          "pipeline_override": {
+            "MaaPetit_CoastalPatrolTest": {
+              "custom_action_param": {
+                "patrol_only": true,
+                "patrol_profile": "contour_2d",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
+              }
+            }
+          }
+        },
+        {
+          "name": "contour_2d_walk",
+          "label": "$option.CoastalPatrolTest_Profile.case.contour_2d_walk",
+          "pipeline_override": {
+            "MaaPetit_CoastalPatrolTest": {
+              "custom_action_param": {
+                "patrol_only": true,
+                "patrol_profile": "contour_2d_walk",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
+              }
+            }
+          }
+        },
         {
           "name": "current",
           "label": "$option.CoastalPatrolTest_Profile.case.current",

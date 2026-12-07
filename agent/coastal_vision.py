@@ -87,6 +87,21 @@ class CoastlineState:
 
 
 @dataclass(frozen=True)
+class Contour2DPlan:
+    """2D 距离场等高线纯追踪规划结果（以俯视画面角色脚下为原点）。"""
+
+    ocean_side: str
+    bearing_deg: float  # [-180, +180]: >0 右转, <0 左转
+    preview_bearing_deg: float  # 远处 280px 前瞻弯道偏角（用于提前降速/控奔跑）
+    dist_to_lane_px: float  # 角色到等高线巡逻轨的最近欧氏距离（像素）
+    player_ocean_dist_px: float  # 角色到最近深海/木码头边界的欧氏距离（像素）
+    target_xy: tuple[float, float]
+    nearest_xy: tuple[float, float]
+    preview_xy: tuple[float, float]
+    arc_ahead_px: float
+
+
+@dataclass(frozen=True)
 class FishShadow:
     cx: float
     cy: float
@@ -1457,6 +1472,196 @@ def analyze_coastline(
         has_ahead_coast=len(ahead_xs) >= 4,
         front_ocean_ratio=front_ocean_ratio,
         inland_ocean_ratio=inland_ocean_ratio,
+    )
+
+
+def plan_coastal_contour_2d(
+    ocean_mask: np.ndarray | None,
+    ocean_side: str,
+    *,
+    pier_mask: np.ndarray | None = None,
+    desired_offset_px: float = 55.0,
+    lookahead_px: float = 165.0,
+    preview_px: float = 280.0,
+    player_xy: tuple[float, float] = (640.0, 420.0),
+) -> Contour2DPlan | None:
+    """基于 2D 欧氏距离场等高线与有向弧长纯追踪计算海岸巡逻转向目标。
+
+    相比传统一维水平扫描线，此方法在俯视 2D 平面内直接提取距深海与木码头 `desired_offset_px`
+    的等高线，按 `ocean_side` 利用距离场梯度确定唯一顺/逆时针巡逻方向，再沿等高线向前量取
+    固定弧长的前瞻点：天然统一处理尖峰岬角、圆弧半岛、90° 内凹直角湾与岸边木码头。
+    """
+    if ocean_mask is None or getattr(ocean_mask, "ndim", 0) < 2 or ocean_mask.size == 0:
+        return None
+    h, w = ocean_mask.shape[:2]
+    scale = 0.25
+    sw = max(32, int(round(w * scale)))
+    sh = max(24, int(round(h * scale)))
+
+    # 1. 去噪：剔除孤立的小水洼/蓝礁碎块（< 4000 全分辨率像素），仅保留真实深海主体。
+    oc_s = cv2.resize((ocean_mask > 0).astype(np.uint8) * 255, (sw, sh), interpolation=cv2.INTER_NEAREST)
+    num_o, lbl_o, stats_o, _ = cv2.connectedComponentsWithStats(oc_s)
+    min_oc_s = max(20, int(round(4000.0 * scale * scale)))
+    blocked_s = np.zeros((sh, sw), dtype=np.uint8)
+    for lbl in range(1, num_o):
+        if int(stats_o[lbl, cv2.CC_STAT_AREA]) >= min_oc_s:
+            blocked_s[lbl_o == lbl] = 255
+    if int(np.count_nonzero(blocked_s)) < min_oc_s:
+        return None
+
+    # 2. 合并木码头障碍并轻微膨胀约 20px，使等高线自然沿码头内陆侧平滑绕过。
+    if pier_mask is not None and getattr(pier_mask, "ndim", 0) >= 2 and pier_mask.size > 0:
+        pr_s = cv2.resize((pier_mask > 0).astype(np.uint8) * 255, (sw, sh), interpolation=cv2.INTER_NEAREST)
+        num_p, lbl_p, stats_p, _ = cv2.connectedComponentsWithStats(pr_s)
+        min_pr_s = max(12, int(round(1200.0 * scale * scale)))
+        clean_pr = np.zeros((sh, sw), dtype=np.uint8)
+        for lbl in range(1, num_p):
+            if int(stats_p[lbl, cv2.CC_STAT_AREA]) >= min_pr_s:
+                clean_pr[lbl_p == lbl] = 255
+        if np.any(clean_pr):
+            clean_pr = cv2.dilate(clean_pr, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+            blocked_s = cv2.bitwise_or(blocked_s, clean_pr)
+
+    # 3. 2D 欧氏距离场：每个陆地像素到最近深海/木码头的真实像素距离（1/4 尺度）。
+    dist = cv2.distanceTransform((blocked_s == 0).astype(np.uint8), cv2.DIST_L2, 5)
+    px_s = float(player_xy[0]) * scale
+    py_s = float(player_xy[1]) * scale
+    p_ix = int(np.clip(round(px_s), 0, sw - 1))
+    p_iy = int(np.clip(round(py_s), 0, sh - 1))
+    player_ocean_dist_px = float(dist[p_iy, p_ix]) / scale
+
+    d_target = max(6.0, float(desired_offset_px) * scale)
+
+    def _extract_shore_chains(d_thr: float) -> list[tuple[np.ndarray, bool]]:
+        safe = (dist >= d_thr).astype(np.uint8) * 255
+        cnts, _ = cv2.findContours(safe, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+        chains: list[tuple[np.ndarray, bool]] = []
+        margin = 3
+        for cnt in cnts:
+            pts = cnt[:, 0, :]
+            if len(pts) < 12:
+                continue
+            is_shore = (
+                (pts[:, 0] >= margin)
+                & (pts[:, 0] <= sw - 1 - margin)
+                & (pts[:, 1] >= margin)
+                & (pts[:, 1] <= sh - 1 - margin)
+            )
+            if not np.any(is_shore):
+                continue
+            if np.all(is_shore):
+                chains.append((pts.astype(np.float32), True))
+                continue
+            first_off = int(np.nonzero(~is_shore)[0][0])
+            pts_r = np.roll(pts, -first_off, axis=0)
+            sh_r = np.roll(is_shore, -first_off)
+            idx = np.nonzero(sh_r)[0]
+            splits = np.nonzero(np.diff(idx) > 1)[0]
+            starts = np.concatenate(([0], splits + 1))
+            ends = np.concatenate((splits, [len(idx) - 1]))
+            for s, e in zip(starts, ends):
+                seg = pts_r[idx[s] : idx[e] + 1]
+                if len(seg) >= 10:
+                    chains.append((seg.astype(np.float32), False))
+        return chains
+
+    chains = _extract_shore_chains(d_target)
+    if not chains:
+        chains = _extract_shore_chains(max(4.0, d_target * 0.55))
+    if not chains:
+        return None
+
+    long_chains = [ch for ch in chains if len(ch[0]) >= 16]
+    if long_chains:
+        chains = long_chains
+
+    # 4. 用距离场法向梯度定向每条等高线：确保前行方向始终把深海保持在 `ocean_side`。
+    oriented: list[tuple[np.ndarray, bool]] = []
+    for pts, is_closed in chains:
+        n = len(pts)
+        step = max(2, min(6, n // 4))
+        votes = 0.0
+        for i in range(0, n, max(1, n // 12)):
+            p0 = pts[(i - step) % n] if is_closed else pts[max(0, i - step)]
+            p1 = pts[(i + step) % n] if is_closed else pts[min(n - 1, i + step)]
+            tx, ty = float(p1[0] - p0[0]), float(p1[1] - p0[1])
+            norm = math.hypot(tx, ty)
+            if norm < 1e-3:
+                continue
+            tx /= norm
+            ty /= norm
+            rx, ry = -ty, tx  # 画面坐标系 (+x 右, +y 下) 下切线右侧法向
+            cx, cy = float(pts[i, 0]), float(pts[i, 1])
+            probe = 3.0
+            rx_p = int(np.clip(round(cx + rx * probe), 0, sw - 1))
+            ry_p = int(np.clip(round(cy + ry * probe), 0, sh - 1))
+            lx_p = int(np.clip(round(cx - rx * probe), 0, sw - 1))
+            ly_p = int(np.clip(round(cy - ry * probe), 0, sh - 1))
+            diff = float(dist[ly_p, lx_p] - dist[ry_p, rx_p])
+            votes += diff if ocean_side == "right" else -diff
+        if votes < 0.0:
+            pts = pts[::-1].copy()
+        oriented.append((pts, is_closed))
+
+    # 5. 选取距角色最近的等高线轨道及其垂足点 `i0`。
+    best: tuple[float, int, np.ndarray, bool] | None = None
+    for pts, is_closed in oriented:
+        d2 = (pts[:, 0] - px_s) ** 2 + (pts[:, 1] - py_s) ** 2
+        i0 = int(np.argmin(d2))
+        min_d = math.sqrt(float(d2[i0]))
+        if best is None or min_d < best[0]:
+            best = (min_d, i0, pts, is_closed)
+    assert best is not None
+    min_d_s, i0, pts, is_closed = best
+    dist_to_lane_px = min_d_s / scale
+
+    # 离岸较远时适当缩短前瞻弧长，优先拉回贴岸轨道；在轨上时使用完整前瞻弧长平滑过弯。
+    eff_look_px = max(95.0, float(lookahead_px) - 0.35 * max(0.0, dist_to_lane_px - 100.0))
+
+    def _march_arc(arc_px: float) -> tuple[float, float, float]:
+        n = len(pts)
+        target_s = max(8.0, arc_px * scale)
+        acc = 0.0
+        cur = i0
+        steps = 0
+        while acc < target_s and steps < n - 1:
+            nxt = (cur + 1) % n if is_closed else cur + 1
+            if nxt >= n:
+                break
+            acc += math.hypot(float(pts[nxt, 0] - pts[cur, 0]), float(pts[nxt, 1] - pts[cur, 1]))
+            cur = nxt
+            steps += 1
+        end_x, end_y = float(pts[cur, 0]), float(pts[cur, 1])
+        # 若角色已逼近开链末端（贴近画面边缘），沿末端切线外推，防止夹角塌缩或反转。
+        if (not is_closed) and acc < 7.5 and n >= 4:
+            back = max(0, cur - min(8, n - 1))
+            tx = float(pts[cur, 0] - pts[back, 0])
+            ty = float(pts[cur, 1] - pts[back, 1])
+            norm = math.hypot(tx, ty)
+            if norm > 1e-3:
+                rem = max(0.0, 28.0 - acc)
+                end_x += (tx / norm) * rem
+                end_y += (ty / norm) * rem
+        return end_x / scale, end_y / scale, acc / scale
+
+    tx_full, ty_full, arc_ahead_px = _march_arc(eff_look_px)
+    px_far, py_far, _ = _march_arc(max(eff_look_px, float(preview_px)))
+    nx_full = float(pts[i0, 0]) / scale
+    ny_full = float(pts[i0, 1]) / scale
+
+    bearing_deg = math.degrees(math.atan2(tx_full - float(player_xy[0]), float(player_xy[1]) - ty_full))
+    preview_bearing_deg = math.degrees(math.atan2(px_far - float(player_xy[0]), float(player_xy[1]) - py_far))
+
+    return Contour2DPlan(
+        ocean_side=ocean_side,
+        bearing_deg=bearing_deg,
+        preview_bearing_deg=preview_bearing_deg,
+        dist_to_lane_px=dist_to_lane_px,
+        player_ocean_dist_px=player_ocean_dist_px,
+        target_xy=(tx_full, ty_full),
+        nearest_xy=(nx_full, ny_full),
+        preview_xy=(px_far, py_far),
+        arc_ahead_px=arc_ahead_px,
     )
 
 

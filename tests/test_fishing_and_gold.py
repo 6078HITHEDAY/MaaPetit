@@ -3261,6 +3261,66 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         st_rock = cv_mod.analyze_coastline(dummy, "right", ocean_mask=rock_r, desired_offset_px=45.0)
         self.assertEqual(st_rock.ahead_x, 760.0)
 
+    def test_plan_coastal_contour_2d_handles_straight_peninsula_cove_and_pier(self) -> None:
+        h, w = 720, 1280
+
+        # 1. Straight right-side ocean (x >= 700): target straight ahead (~0 deg), straight sprint allowed.
+        straight_r = np.zeros((h, w), dtype=np.uint8)
+        straight_r[:, 700:] = 255
+        p_str = cv_mod.plan_coastal_contour_2d(straight_r, "right", desired_offset_px=55.0)
+        self.assertIsNotNone(p_str)
+        assert p_str is not None
+        self.assertLess(abs(p_str.bearing_deg), 8.0)
+        self.assertLess(abs(p_str.preview_bearing_deg), 10.0)
+        self.assertTrue(
+            cf_mod._should_contour_2d_sprint(
+                walking=True, plan=p_str, ocean_ratio=0.40, ahead_corridor_ratio=0.0, straight_patrol_ticks=5
+            )
+        )
+
+        # 2. Rounded peninsula tip (ocean on top, top-left, and top-right; land disk at bottom-center):
+        #    keeping ocean on the RIGHT goes counter-clockwise smoothly over the top (negative bearing,
+        #    NEVER spinning right into the dead-end tip or oscillating).
+        pen = np.full((h, w), 255, dtype=np.uint8)
+        cv_mod.cv2.circle(pen, (640, 520), 340, 0, -1)
+        p_pen = cv_mod.plan_coastal_contour_2d(pen, "right", desired_offset_px=55.0)
+        self.assertIsNotNone(p_pen)
+        assert p_pen is not None
+        self.assertLess(p_pen.bearing_deg, -5.0)
+        self.assertGreater(p_pen.bearing_deg, -95.0)
+
+        # 3. 90-deg concave bay on left (ocean covers left x < 580 AND top y < 350):
+        #    2D contour bends sharply right (inland, bearing > +45 deg), pivoting cleanly & braking sprint.
+        cove_l = np.zeros((h, w), dtype=np.uint8)
+        cove_l[:, :580] = 255
+        cove_l[:350, :] = 255
+        p_cove = cv_mod.plan_coastal_contour_2d(cove_l, "left", desired_offset_px=55.0)
+        self.assertIsNotNone(p_cove)
+        assert p_cove is not None
+        self.assertGreater(p_cove.bearing_deg, 45.0)
+        piv, sea, dx = cf_mod._contour_2d_steer_step("left", p_cove.bearing_deg, 0.0)
+        self.assertTrue(piv)
+        self.assertFalse(sea)
+        self.assertGreater(dx, 150)
+        self.assertFalse(
+            cf_mod._should_contour_2d_sprint(
+                walking=True, plan=p_cove, ocean_ratio=0.50, ahead_corridor_ratio=0.0, straight_patrol_ticks=8
+            )
+        )
+
+        # 4. Pier sticking inland from the right ocean (x=540..700, y=180..320):
+        #    contour automatically bows left (negative bearing) around the pier!
+        pier = np.zeros((h, w), dtype=np.uint8)
+        pier[180:320, 540:710] = 255
+        p_pier = cv_mod.plan_coastal_contour_2d(straight_r, "right", pier_mask=pier, desired_offset_px=55.0)
+        self.assertIsNotNone(p_pier)
+        assert p_pier is not None
+        self.assertLess(p_pier.bearing_deg, -12.0)
+
+        # 5. Profile normalization includes both contour_2d profiles.
+        self.assertEqual(cf_mod._normalize_patrol_profile("contour_2d"), "contour_2d")
+        self.assertEqual(cf_mod._normalize_patrol_profile("contour_2d_walk"), "contour_2d_walk")
+
 
 if __name__ == "__main__":
     unittest.main()
