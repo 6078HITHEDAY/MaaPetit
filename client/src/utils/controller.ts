@@ -79,6 +79,7 @@ export function findMatchingAdbDevice(
 export function buildDesktopWindowControllerConfig(
   controller: ControllerItem | undefined,
   handle: number,
+  hdrOptions?: { mode?: 'auto' | 'force' | 'off'; brightness?: number },
 ): ControllerConfig | null {
   if (controller?.type === 'Win32') {
     return {
@@ -89,6 +90,8 @@ export function buildDesktopWindowControllerConfig(
       mouse_method: parseWin32InputMethod(controller.win32?.mouse || ''),
       keyboard_method: parseWin32InputMethod(controller.win32?.keyboard || ''),
       display_short_side: controller.display_short_side,
+      ...(hdrOptions?.mode !== undefined ? { hdr_mode: hdrOptions.mode } : {}),
+      ...(hdrOptions?.brightness !== undefined ? { hdr_brightness: hdrOptions.brightness } : {}),
     };
   }
 

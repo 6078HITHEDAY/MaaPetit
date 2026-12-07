@@ -137,7 +137,10 @@ async function reconcile() {
     created = true;
   }
   check();
-  const config = buildDesktopWindowControllerConfig(controller, window.handle);
+  const config = buildDesktopWindowControllerConfig(controller, window.handle, {
+    mode: state.hdrCaptureMode,
+    brightness: state.hdrBrightness,
+  });
   if (!config) throw new Error(i18n.t('residentAssist.error.invalidController'));
   const ctrlId = await maaService.connectController(instanceId, config);
   state.registerCtrlIdName(instanceId, ctrlId, window.window_name || window.class_name, 'window');

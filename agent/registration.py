@@ -137,7 +137,11 @@ def agent_action(name, *, stop_on_failure=False):
                             if t_metrics:
                                 summary_data["metrics"] = dict(t_metrics)
                             emit_event("task_summary", summary_data)
-                            emit_env_profile_once()
+                            task_ctrl = getattr(getattr(context, "tasker", None), "controller", None)
+                            if task_ctrl is not None:
+                                emit_env_profile_once(controller=task_ctrl)
+                            else:
+                                emit_env_profile_once()
                         except Exception:
                             pass
                     # Startup is a prerequisite for the entire queue. Ordinary

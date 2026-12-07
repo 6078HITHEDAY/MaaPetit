@@ -138,6 +138,9 @@ export interface HotkeySettings {
   globalEnabled?: boolean;
 }
 
+/** Windows HDR 画面兼容采集模式（仅影响助手内部采集，不修改系统或游戏 HDR）。 */
+export type HdrCaptureMode = 'auto' | 'force' | 'off';
+
 // 应用设置
 export interface AppSettings {
   exploration?: import('./exploration').ExplorationSettings;
@@ -188,6 +191,10 @@ export interface AppSettings {
   helpImproveSoftware?: boolean;
   /** 是否开启路线与坐标调优数据上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveRouteTelemetry?: boolean;
+  /** Windows HDR 画面兼容模式：自动识别 / 强制浮点采集 / 关闭（默认 auto） */
+  hdrCaptureMode?: HdrCaptureMode;
+  /** Windows HDR 色调映射亮度补偿百分比（50-150，默认 100） */
+  hdrBrightness?: number;
   /** 是否开启海岸与天气视觉采样上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples?: boolean;
   /** 是否开启祝福闪光匿名统计上报（帮助改进软件），默认 true */

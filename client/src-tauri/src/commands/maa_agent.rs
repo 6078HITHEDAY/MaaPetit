@@ -14,8 +14,8 @@ use std::thread;
 use chrono::Local;
 use tauri::{Emitter, Manager, State};
 
+use crate::hdr::{BoundAgentClient, BoundTasker, ManagedController};
 use maa_framework::agent_client::AgentClient;
-use maa_framework::controller::Controller;
 use maa_framework::resource::Resource;
 use maa_framework::tasker::Tasker;
 
@@ -292,10 +292,10 @@ async fn start_single_agent(
     cwd: String,
     tcp_compat_mode: bool,
     resource: Resource,
-    controller: Controller,
-    tasker: Tasker,
+    controller: ManagedController,
+    tasker: BoundTasker,
     pi_envs: Arc<HashMap<String, String>>,
-) -> Result<(AgentClient, std::process::Child), String> {
+) -> Result<(BoundAgentClient, std::process::Child), String> {
     info!("[agent#{}] Starting agent: {:?}", agent_index, agent);
 
     // 将整个启动过程移入 spawn_blocking，避免阻塞 async runtime 线程
@@ -504,15 +504,20 @@ async fn start_single_agent(
 
         info!("[agent#{}] Connected successfully!", agent_index);
 
-        // 注册 Agent sink
-        if let Err(e) = client.register_sinks(resource, controller, tasker) {
+        // 先绑定 ManagedController RAII 守卫再注册 sink，确保即使半途失败也严格先销毁 client。
+        let mut bound_client = BoundAgentClient::new(client, controller.clone());
+        if let Err(e) =
+            controller.register_agent_sinks(&mut bound_client, resource, tasker.inner().clone())
+        {
             error!("[agent#{}] Failed to register sinks: {}", agent_index, e);
+            let _ = bound_client.disconnect();
+            drop(bound_client);
             let _ = child.kill();
             let _ = child.wait();
             return Err(e.to_string());
         }
 
-        Ok((client, child))
+        Ok((bound_client, child))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -536,7 +541,12 @@ pub async fn start_tasks_impl(
     info!("agent_configs: {:?}", agent_configs);
     info!("cwd: {}, tcp_compat_mode: {}", cwd, tcp_compat_mode);
 
-    let (resource, controller, tasker, start_generation, stale_clients, stale_children) = {
+    // 声明在锁作用域之外，保证即使重建 tasker 期间提前 `?` 返回也在释放 instances 锁后析构。
+    let mut stale_clients: Vec<BoundAgentClient> = Vec::new();
+    let mut stale_children: Vec<std::process::Child> = Vec::new();
+    let mut stale_tasker: Option<BoundTasker> = None;
+
+    let (resource, controller, tasker, start_generation) = {
         debug!("[start_tasks] Acquiring instances lock...");
         let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
         debug!("[start_tasks] Instances lock acquired");
@@ -563,16 +573,12 @@ pub async fn start_tasks_impl(
         instance.stop_started_at = None;
         instance.start_generation = instance.start_generation.wrapping_add(1);
         let start_generation = instance.start_generation;
-        let (stale_clients, stale_children) = if reset_state {
-            (
-                std::mem::take(&mut instance.agent_clients),
-                std::mem::take(&mut instance.agent_children),
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        if reset_state {
+            stale_clients = std::mem::take(&mut instance.agent_clients);
+            stale_children = std::mem::take(&mut instance.agent_children);
+        }
 
-        // 创建或获取 tasker（若已有 tasker 但未初始化则自动丢弃并重建）
+        // 创建或获取 tasker（若已有 tasker 但未初始化则移出锁外丢弃并重建）
         let needs_new_tasker = match instance.tasker.as_ref() {
             None => true,
             Some(t) => !t.inited(),
@@ -580,7 +586,7 @@ pub async fn start_tasks_impl(
         if needs_new_tasker {
             if instance.tasker.is_some() {
                 warn!("[start_tasks] Existing tasker is not initialized, discarding and rebuilding...");
-                instance.tasker = None;
+                stale_tasker = instance.tasker.take();
             }
 
             debug!("[start_tasks] Creating new tasker...");
@@ -620,24 +626,17 @@ pub async fn start_tasks_impl(
             debug!("[start_tasks] Tasker context sink added");
 
             debug!("[start_tasks] Binding resource and controller...");
-            t.bind(&res, &ctrl).map_err(|e| e.to_string())?;
+            ctrl.bind_tasker(&t, &res)?;
             debug!("[start_tasks] Resource and controller bound");
 
-            instance.tasker = Some(t);
+            instance.tasker = Some(BoundTasker::new(t, ctrl.clone()));
             debug!("[start_tasks] Tasker created and stored");
         } else {
             debug!("[start_tasks] Using existing initialized tasker");
         }
 
         let t = instance.tasker.as_ref().unwrap().clone();
-        (
-            res,
-            ctrl,
-            t,
-            start_generation,
-            stale_clients,
-            stale_children,
-        )
+        (res, ctrl, t, start_generation)
     };
     debug!("[start_tasks] Resource, controller and tasker acquired, proceeding...");
 
@@ -656,6 +655,7 @@ pub async fn start_tasks_impl(
             let _ = child.wait();
         }
     }
+    drop(stale_tasker);
 
     // 检查 Tasker 初始化状态
     if !tasker.inited() {
@@ -673,7 +673,7 @@ pub async fn start_tasks_impl(
             info!("[start_tasks] Starting {} agent(s)...", configs.len());
 
             // 用于收集所有成功启动的 agent，失败时需要回滚清理
-            let mut new_clients: Vec<AgentClient> = Vec::new();
+            let mut new_clients: Vec<BoundAgentClient> = Vec::new();
             let mut new_children: Vec<std::process::Child> = Vec::new();
 
             for (idx, config) in configs.iter().enumerate() {
@@ -738,6 +738,7 @@ pub async fn start_tasks_impl(
                         for client in &new_clients {
                             let _ = client.disconnect();
                         }
+                        drop(new_clients);
                         for mut child in new_children {
                             let _ = child.kill();
                             let _ = child.wait();
@@ -970,7 +971,7 @@ pub fn stop_agent_impl(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(
     for client in &clients {
         let _ = client.disconnect();
     }
-    drop(clients); // Drop 同步执行 clear_custom_registration()
+    drop(clients); // BoundAgentClient 按顺序先销毁 AgentClient，再释放 ManagedController 守卫
 
     // 子进程收尾放到后台：等待自然退出，超时强杀兜底，避免进程泄漏。
     thread::spawn(move || {

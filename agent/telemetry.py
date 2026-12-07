@@ -327,7 +327,7 @@ def emit_event(kind: str, data: dict, *, quota_path: Path = _TELEMETRY_QUOTA_FIL
     return True
 
 
-def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
+def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE, controller=None) -> bool:
     """Emit at most one anonymous environment + performance profile per day (and per app version)."""
     global _ENV_SENT_DAY, _ENV_SENT_VERSION
     if not telemetry_enabled():
@@ -339,7 +339,11 @@ def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
     _ENV_SENT_DAY = today
     _ENV_SENT_VERSION = cur_ver
 
-    env_meta = collect_environment_metadata()
+    env_meta = (
+        collect_environment_metadata(controller=controller)
+        if controller is not None
+        else collect_environment_metadata()
+    )
     perf = get_perf_summary()
     disp = _read_display_metrics()
     payload: dict[str, object] = {
@@ -349,6 +353,8 @@ def emit_env_profile_once(*, quota_path: Path = _TELEMETRY_QUOTA_FILE) -> bool:
     }
     if "hdr" in env_meta:
         payload["hdr"] = bool(env_meta["hdr"])
+    if "hdr_tonemap" in env_meta:
+        payload["hdr_tonemap"] = bool(env_meta["hdr_tonemap"])
     if "gfx" in env_meta:
         payload["gfx"] = env_meta["gfx"]
         res = env_meta["gfx"].get("res") if isinstance(env_meta["gfx"], dict) else None

@@ -78,10 +78,12 @@ class CloseGameAction(CustomAction):
             runtime.log(f"无法读取当前连接的游戏窗口信息：{exc}")
             return False
 
-        hwnd = info.get("hwnd") if isinstance(info, dict) else None
-        if not isinstance(info, dict) or info.get("type") != "win32" or type(hwnd) is not int or hwnd <= 0:
+        from navigation.controller import is_win32_controller_info
+
+        if not is_win32_controller_info(info):
             runtime.log("未找到已连接的 Windows 游戏窗口，跳过关闭。")
             return True
+        hwnd = info["hwnd"]
 
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

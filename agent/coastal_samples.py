@@ -341,15 +341,37 @@ def _is_windows_hdr_enabled() -> bool | None:
         return None
 
 
-def collect_environment_metadata() -> dict:
+def _read_controller_hdr_info(controller) -> tuple[bool | None, bool | None]:
+    """Read `(hdr_monitor_active, hdr_tonemap)` booleans from `controller.info` if available."""
+    if controller is None:
+        return None, None
+    try:
+        info = controller.info
+    except Exception:
+        return None, None
+    if not isinstance(info, dict):
+        return None, None
+    mon_hdr = info.get("hdr_monitor_active")
+    tonemap = info.get("hdr_tonemap")
+    return (
+        mon_hdr if isinstance(mon_hdr, bool) else None,
+        tonemap if isinstance(tonemap, bool) else None,
+    )
+
+
+def collect_environment_metadata(controller=None) -> dict:
     """Collect compact, strictly PII-free graphics & display context for sample telemetry."""
     out: dict = {}
     gfx = _read_game_graphics_settings()
     if gfx:
         out["gfx"] = gfx
-    hdr = _is_windows_hdr_enabled()
+    mon_hdr, tonemap = _read_controller_hdr_info(controller)
+    # 优先采信 Rust HDR 代理上报的目标窗口单屏 HDR 状态（已排除副屏 HDR 与 Win11 ACM）。
+    hdr = mon_hdr if mon_hdr is not None else _is_windows_hdr_enabled()
     if hdr is not None:
         out["hdr"] = hdr
+    if tonemap is not None:
+        out["hdr_tonemap"] = tonemap
     return out
 
 
@@ -504,6 +526,8 @@ def _upload_masked_frame(
         base_env = env_cache if env_cache is not None else collect_environment_metadata()
         if "hdr" in base_env:
             env_info["hdr"] = bool(base_env["hdr"])
+        if "hdr_tonemap" in base_env:
+            env_info["hdr_tonemap"] = bool(base_env["hdr_tonemap"])
         scene_info: dict = {
             "mean_v": round(float(mean_v), 1),
             "warm_diff": round(float(warm_diff), 1),
@@ -549,7 +573,13 @@ def _upload_masked_frame(
 class CoastalSampleCollector:
     """Per-run throttled collector for UID-masked fishing scene & reticle samples."""
 
-    def __init__(self, *, mode: str = "coastal", quota_path: Path = _QUOTA_FILE) -> None:
+    def __init__(
+        self,
+        *,
+        mode: str = "coastal",
+        quota_path: Path = _QUOTA_FILE,
+        controller=None,
+    ) -> None:
         enabled_env = os.environ.get("PI_MAAPETIT_COASTAL_SAMPLES", "0").strip()
         dev_env = os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip()
         url = os.environ.get("PI_MAAPETIT_COASTAL_UPLOAD_URL", "").strip()
@@ -557,6 +587,7 @@ class CoastalSampleCollector:
         self.url = url
         self.mode = str(mode or "coastal").strip() or "coastal"
         self.quota_path = quota_path
+        self.controller = controller
         self.enabled = (
             enabled_env == "1"
             and dev_env != "1"
@@ -578,6 +609,7 @@ class CoastalSampleCollector:
         *,
         meta: dict | None = None,
         priority: bool | None = None,
+        controller=None,
     ) -> bool:
         """Queue a single UID-masked frame if opt-in, per-run caps, and daily quota allow."""
         if not self.enabled or frame is None or frame.size == 0 or event not in _VALID_EVENTS:
@@ -617,10 +649,22 @@ class CoastalSampleCollector:
             self._last_v = mean_v
             self._last_warm = warm_diff
 
+        eff_controller = self.controller if controller is None else controller
         if self._env_cache is None:
-            self._env_cache = collect_environment_metadata()
+            self._env_cache = (
+                collect_environment_metadata(controller=eff_controller)
+                if eff_controller is not None
+                else collect_environment_metadata()
+            )
         snapshot = frame.copy()
         env_copy = dict(self._env_cache)
+        if eff_controller is not None:
+            # 每次上报刷新动态 HDR 状态，确保切屏或运行时切换模式后元数据不陈旧。
+            mon_hdr, tonemap = _read_controller_hdr_info(eff_controller)
+            if mon_hdr is not None:
+                env_copy["hdr"] = mon_hdr
+            if tonemap is not None:
+                env_copy["hdr_tonemap"] = tonemap
         thread = threading.Thread(
             target=_upload_masked_frame,
             args=(self.url, snapshot, event, bucket, self.version, client_id, meta_copy, env_copy),

@@ -78,7 +78,10 @@ async function run(signal: AbortSignal) {
     const { classRegex, titleRegex } = getDesktopWindowFilters(controller);
     const windows = await maaService.findWin32Windows(classRegex, titleRegex);
     if (!windows[0]) throw new Error('请先打开游戏。');
-    const config = buildDesktopWindowControllerConfig(controller, windows[0].handle);
+    const config = buildDesktopWindowControllerConfig(controller, windows[0].handle, {
+      mode: state.hdrCaptureMode,
+      brightness: state.hdrBrightness,
+    });
     if (!config) throw new Error('游戏窗口控制器配置无效。');
     const ctrlId = await maaService.connectController(INSTANCE_ID, config);
     state.registerCtrlIdName(INSTANCE_ID, ctrlId, windows[0].window_name || windows[0].class_name, 'window');
