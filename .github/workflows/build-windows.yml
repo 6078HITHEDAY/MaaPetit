@@ -30,12 +30,12 @@ jobs:
       version: ${{ steps.prepare.outputs.version }}
       mirror_enabled: ${{ steps.mirror-cfg.outputs.enabled }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12.10'
       - name: Prepare release version and changelog
@@ -61,7 +61,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
@@ -79,12 +79,12 @@ jobs:
           } catch {
             Write-Warning "Skipping Windows Defender exclusion: $_"
           }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12.10'
       - name: Restore prebuilt desktop client cache
         id: client-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .build/client-cache
           key: client-prebuilt-v1-${{ runner.os }}-${{ hashFiles('client/**', '.node-version', 'rust-toolchain.toml') }}
@@ -100,11 +100,11 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "valid=$valid"
           exit 0
       - name: Restore runtime download cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .build/downloads
           key: runtime-downloads-v1-${{ runner.os }}-${{ hashFiles('build/runtime.lock.json') }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         if: steps.verify-client-cache.outputs.valid != 'true'
         with:
           node-version-file: .node-version
@@ -120,7 +120,7 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$($Matches[1])"
       - name: Restore pnpm store cache
         if: steps.verify-client-cache.outputs.valid != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .build/pnpm-store
           key: pnpm-store-v2-${{ runner.os }}-${{ hashFiles('client/pnpm-lock.yaml') }}
@@ -128,7 +128,7 @@ jobs:
             pnpm-store-v2-${{ runner.os }}-
       - name: Restore pnpm CLI tool cache
         if: steps.verify-client-cache.outputs.valid != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .build/build-tools
           key: pnpm-tools-v1-${{ runner.os }}-${{ steps.pnpm-ver.outputs.version }}
@@ -150,14 +150,14 @@ jobs:
         run: ./scripts/build.ps1 -Action Package -ClientCache .build/client-cache -SaveClientCache .build/client-cache -PnpmStore .build/pnpm-store
       - name: Upload npm diagnostics on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: MaaPetit-build-npm-logs
           path: .build/npm-cache/_logs/*.log
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: MaaPetit-Windows-x64
           path: artifacts/*
@@ -176,14 +176,14 @@ jobs:
       contents: write
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12.10'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: MaaPetit-Windows-x64
           path: artifacts
