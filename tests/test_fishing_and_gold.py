@@ -3330,6 +3330,52 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertEqual(cf_mod._normalize_patrol_profile("contour_2d"), "contour_2d")
         self.assertEqual(cf_mod._normalize_patrol_profile("contour_2d_walk"), "contour_2d_walk")
 
+    def test_shore_odometry_rejects_single_floating_beacon_while_tracking_real_terrain(self) -> None:
+        h, w = 720, 1280
+        ocean = np.zeros((h, w), dtype=np.uint8)
+        ocean[:, :380] = 255
+
+        # 1. Smooth featureless beach with only a single high-contrast floating quest beacon
+        #    (`◎▸`, ~45x45px) shifting slightly: must NEVER spoof a stationary ground match.
+        def _draw_beacon(img: np.ndarray, cx: int, cy: int) -> None:
+            cv_mod.cv2.circle(img, (cx, cy), 18, (80, 235, 255), -1)
+            cv_mod.cv2.circle(img, (cx, cy), 10, (30, 35, 45), -1)
+            cv_mod.cv2.circle(img, (cx, cy), 5, (235, 245, 255), -1)
+            pts = np.array([[cx + 22, cy - 8], [cx + 34, cy], [cx + 22, cy + 8]], dtype=np.int32)
+            cv_mod.cv2.fillConvexPoly(img, pts, (80, 235, 255))
+
+        smooth1 = np.full((h, w, 3), (120, 100, 130), dtype=np.uint8)
+        smooth2 = smooth1.copy()
+        _draw_beacon(smooth1, 1010, 225)
+        _draw_beacon(smooth2, 1014, 214)
+        f_s1 = cv_mod.extract_shore_features(smooth1, ocean_mask=ocean)
+        f_s2 = cv_mod.extract_shore_features(smooth2, ocean_mask=ocean)
+        matched_b, _, _, _, _ = cv_mod.match_shore_progress(f_s1, f_s2)
+        self.assertFalse(matched_b)
+
+        # 2. Genuinely textured shore: stationary scene triggers stall match (`dy ≈ 0`), while
+        #    scrolling +80px downward accurately reports forward walking progress (`dy > 60`).
+        rng = np.random.default_rng(7)
+        textured = np.full((h, w, 3), (110, 115, 118), dtype=np.uint8)
+        for _ in range(180):
+            rx = int(rng.integers(450, 1200))
+            ry = int(rng.integers(140, 580))
+            rr = int(rng.integers(6, 16))
+            col = tuple(int(c) for c in rng.integers(35, 230, size=3))
+            cv_mod.cv2.circle(textured, (rx, ry), rr, col, -1)
+            cv_mod.cv2.rectangle(textured, (rx - 4, ry - 4), (rx + 4, ry + 4), (20, 25, 30), 1)
+        f_t1 = cv_mod.extract_shore_features(textured, ocean_mask=ocean)
+        f_t_same = cv_mod.extract_shore_features(np.roll(textured, 2, axis=0), ocean_mask=ocean)
+        m_stall, n_in_s, dy_s, _, _ = cv_mod.match_shore_progress(f_t1, f_t_same)
+        self.assertTrue(m_stall)
+        self.assertGreaterEqual(n_in_s, 14)
+        self.assertLess(abs(dy_s), 10.0)
+
+        f_t_walk = cv_mod.extract_shore_features(np.roll(textured, 80, axis=0), ocean_mask=ocean)
+        m_walk, _, dy_w, _, _ = cv_mod.match_shore_progress(f_t1, f_t_walk)
+        self.assertTrue(m_walk)
+        self.assertGreater(dy_w, 60.0)
+
 
 if __name__ == "__main__":
     unittest.main()

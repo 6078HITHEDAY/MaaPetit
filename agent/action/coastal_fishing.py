@@ -3179,10 +3179,10 @@ class CoastalFishingAction(CustomAction):
                     return _do_turnaround(sample_frame=sample_frame, _streak_updated=True)
 
                 # 6.5. Proactive wooden-pier bypass: steer inland around approaching piers before bumping & stalling.
-                # In 2D distance-field contour mode, piers are merged directly into the blocked obstacle mask so
-                # the patrol iso-contour smoothly arcs around piers without stopping (stall fallback still applies).
+                # Enabled in both legacy and 2D contour modes so raised wooden piers/stairs/posts are bypassed
+                # cleanly inland instead of hugging the L-shaped stair corner too tightly.
                 pier_state = analyze_pier_obstacle(pier_mask)
-                if (not use_contour_2d) and pier_state.detected and now >= pier_bypass_cooldown_until:
+                if pier_state.detected and now >= pier_bypass_cooldown_until:
                     _sync_sprint(frame, now, want=False)
                     pier_seen_ticks += 1
                     if pier_seen_ticks >= 2:
@@ -3286,9 +3286,10 @@ class CoastalFishingAction(CustomAction):
                             turn_in_place_yaw_accum = 0
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 1.4
-                            align_inland_dx = 320 if ocean_side == "left" else -320
-                            relative_camera(runtime.controller, align_inland_dx, 0)
-                            runtime.sleep(0.08)
+                            if not use_contour_2d:
+                                align_inland_dx = 320 if ocean_side == "left" else -320
+                                relative_camera(runtime.controller, align_inland_dx, 0)
+                                runtime.sleep(0.08)
                             runtime.log("检测到前方远处海面，已直行贴回海岸线继续巡逻。", detail=True)
                             continue
                     # Rotate up to ~80-85 deg (4 ticks x 165px; 90 deg ~= 720px) toward the
@@ -3506,6 +3507,7 @@ class CoastalFishingAction(CustomAction):
                         and contour_plan.dist_to_lane_px <= 110.0
                         and coast.ocean_ratio >= 0.18
                         and ahead_corridor_ratio < 0.18
+                        and pier_seen_ticks == 0
                         and stall_ticks == 0
                         and not castable
                         and fish_confirm_streak == 0
@@ -3513,7 +3515,7 @@ class CoastalFishingAction(CustomAction):
                         straight_patrol_ticks = min(10, straight_patrol_ticks + 1)
                     else:
                         straight_patrol_ticks = 0
-                    want_sprint = _should_contour_2d_sprint(
+                    want_sprint = (pier_seen_ticks == 0) and _should_contour_2d_sprint(
                         walking=walking,
                         plan=contour_plan,
                         ocean_ratio=coast.ocean_ratio,
@@ -3570,7 +3572,7 @@ class CoastalFishingAction(CustomAction):
                     stall_ticks = 0
                 else:
                     if not place_history or walk_time - last_place_sample_walk >= 0.65:
-                        curr_feat = extract_shore_features(frame, ocean_mask=ocean)
+                        curr_feat = extract_shore_features(frame, ocean_mask=steer_ocean)
                         stagnant_match: tuple[float, int, float, float] | None = None
                         for old_wt, old_feat in place_history:
                             dt_w = walk_time - old_wt

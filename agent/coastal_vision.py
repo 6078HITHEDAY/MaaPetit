@@ -2646,11 +2646,22 @@ def extract_shore_features(
     *,
     ocean_mask: np.ndarray | None = None,
 ) -> ShoreFeatures:
-    """Extract ORB landmarks from static shore scenery (masking HUD, ocean, and player/shadow)."""
+    """Extract spatially bucketed ORB landmarks from static shore scenery.
+
+    Masks HUD, dilated ocean + nearshore surf foam, and player/shadow, then caps
+    keypoints to at most 3 strongest responses per 32x32 cell (640x360) so a single
+    high-contrast floating quest beacon / NPC badge cannot dominate RANSAC odometry
+    on smooth beaches.
+    """
     small = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     ocean = segment_open_ocean(frame) if ocean_mask is None else ocean_mask
     ocean_s = cv2.resize(ocean, (640, 360), interpolation=cv2.INTER_NEAREST)
+    if np.any(ocean_s > 0):
+        ocean_s = cv2.dilate(
+            ocean_s,
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25)),
+        )
     hud_s = cv2.resize(
         build_hud_mask(frame.shape[0], frame.shape[1]),
         (640, 360),
@@ -2666,7 +2677,20 @@ def extract_shore_features(
     mask[235:, 555:] = 0
     cv2.circle(mask, (320, 205), 75, 0, -1)
     kps, desc = _SHORE_ORB.detectAndCompute(gray, mask)
-    return ShoreFeatures(keypoints=tuple(kps or ()), descriptors=desc)
+    if not kps or desc is None:
+        return ShoreFeatures(keypoints=(), descriptors=None)
+    buckets: dict[tuple[int, int], list[tuple[float, int]]] = {}
+    for idx, kp in enumerate(kps):
+        cell = (int(kp.pt[0] // 32), int(kp.pt[1] // 32))
+        buckets.setdefault(cell, []).append((float(kp.response), idx))
+    keep: list[int] = []
+    for items in buckets.values():
+        items.sort(key=lambda item: item[0], reverse=True)
+        keep.extend(idx for _, idx in items[:3])
+    keep.sort()
+    kps_kept = tuple(kps[i] for i in keep)
+    desc_kept = np.ascontiguousarray(desc[keep]) if keep else None
+    return ShoreFeatures(keypoints=kps_kept, descriptors=desc_kept)
 
 
 def match_shore_progress(
@@ -2678,6 +2702,8 @@ def match_shore_progress(
     Uses ORB + RANSAC 4-DOF similarity (`estimateAffinePartial2D`), making it invariant to
     camera yaw rotation and wide lateral sliding (`+-450 px`) along diagonal boulders/cliffs
     while accurately measuring true forward walking progress (`dy_1280 > 0`) on textured shores.
+    Requires spatially distributed inliers (`>= 4` distinct 48x48 cells and `>= 120 px` span
+    in 640x360) so single floating HUD/quest markers cannot spoof stationary ground.
 
     Returns `(matched, inliers, dy_1280, dx_1280, angle_deg)`.
     """
@@ -2703,10 +2729,19 @@ def match_shore_progress(
     )
     if M is None or inliers is None:
         return (False, 0, 0.0, 0.0, 0.0)
-    n_in = int(np.sum(inliers))
+    in_mask = inliers.ravel() > 0
+    n_in = int(np.sum(in_mask))
     scale = float(np.hypot(M[0, 0], M[0, 1]))
     angle_deg = float(np.degrees(np.arctan2(M[1, 0], M[0, 0])))
     if n_in < 14 or not (0.85 <= scale <= 1.18):
+        return (False, n_in, 0.0, 0.0, angle_deg)
+    in_pts = pts1[in_mask].reshape(-1, 2)
+    n_cells = len({(int(x // 48), int(y // 48)) for x, y in in_pts})
+    span_px = math.hypot(
+        float(in_pts[:, 0].max() - in_pts[:, 0].min()),
+        float(in_pts[:, 1].max() - in_pts[:, 1].min()),
+    )
+    if n_cells < 4 or span_px < 120.0:
         return (False, n_in, 0.0, 0.0, angle_deg)
     # Measure ground displacement directly under the player's feet (640, 420) -> (320, 210) in 640x360.
     px2 = float(M[0, 0] * 320.0 + M[0, 1] * 210.0 + M[0, 2])
