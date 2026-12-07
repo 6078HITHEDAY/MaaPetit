@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize)]
 pub struct FailureNotice {
@@ -15,6 +15,36 @@ pub struct FailureNotice {
 pub struct LoadFailure {
     pub notice: FailureNotice,
     pub details: Value,
+}
+
+/// Read `(MajorLinkerVersion, MinorLinkerVersion)` from a Windows PE binary's optional header.
+fn parse_pe_linker_version(bytes: &[u8]) -> Option<(u16, u16)> {
+    if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
+        return None;
+    }
+    let pe_offset = u32::from_le_bytes(bytes[0x3c..0x40].try_into().ok()?) as usize;
+    let opt_offset = pe_offset.checked_add(24)?;
+    if bytes.len() < opt_offset + 4 || &bytes[pe_offset..pe_offset + 4] != b"PE\0\0" {
+        return None;
+    }
+    let magic = u16::from_le_bytes(bytes[opt_offset..opt_offset + 2].try_into().ok()?);
+    if magic != 0x10b && magic != 0x20b {
+        return None;
+    }
+    Some((bytes[opt_offset + 2] as u16, bytes[opt_offset + 3] as u16))
+}
+
+fn pe_linker_version(path: &Path) -> Option<(u16, u16)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 4096];
+    let read = file.read(&mut header).ok()?;
+    parse_pe_linker_version(&header[..read])
+}
+
+/// Microsoft's MSVC v14 binary compatibility contract requires the installed VC++ Redistributable
+/// major.minor version to be at least the MSVC toolset linker version used to build the binary.
+fn is_msvc_v14_outdated(installed: (u16, u16, u16, u16), required: (u16, u16)) -> bool {
+    required.0 == 14 && (installed.0, installed.1) < required
 }
 
 fn integrity(directory: &Path) -> Value {
@@ -82,6 +112,157 @@ fn integrity(directory: &Path) -> Value {
         "maafw_version": manifest["maafw_version"], "checked_files": files.len(),
         "missing": missing, "mismatched": mismatched, "unreadable": unreadable,
     })
+}
+
+#[cfg(windows)]
+fn dll_file_version(path: &Path) -> Option<(u16, u16, u16, u16)> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct VsFixedFileInfo {
+        dw_signature: u32,
+        dw_struc_version: u32,
+        dw_file_version_ms: u32,
+        dw_file_version_ls: u32,
+        dw_product_version_ms: u32,
+        dw_product_version_ls: u32,
+        dw_file_flags_mask: u32,
+        dw_file_flags: u32,
+        dw_file_os: u32,
+        dw_file_type: u32,
+        dw_file_subtype: u32,
+        dw_file_date_ms: u32,
+        dw_file_date_ls: u32,
+    }
+
+    #[link(name = "version")]
+    extern "system" {
+        fn GetFileVersionInfoSizeW(lptstr_filename: *const u16, lpdw_handle: *mut u32) -> u32;
+        fn GetFileVersionInfoW(
+            lptstr_filename: *const u16,
+            dw_handle: u32,
+            dw_len: u32,
+            lp_data: *mut c_void,
+        ) -> i32;
+        fn VerQueryValueW(
+            p_block: *const c_void,
+            lp_sub_block: *const u16,
+            lplp_buffer: *mut *const c_void,
+            pu_len: *mut u32,
+        ) -> i32;
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut handle = 0u32;
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle) };
+    if size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; size as usize];
+    let ok = unsafe {
+        GetFileVersionInfoW(
+            wide.as_ptr(),
+            handle,
+            size,
+            buffer.as_mut_ptr() as *mut c_void,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let sub_block: [u16; 2] = ['\\' as u16, 0];
+    let mut value_ptr: *const c_void = std::ptr::null();
+    let mut value_len = 0u32;
+    let ok = unsafe {
+        VerQueryValueW(
+            buffer.as_ptr() as *const c_void,
+            sub_block.as_ptr(),
+            &mut value_ptr,
+            &mut value_len,
+        )
+    };
+    if ok == 0
+        || value_ptr.is_null()
+        || (value_len as usize) < std::mem::size_of::<VsFixedFileInfo>()
+    {
+        return None;
+    }
+    let info = unsafe { std::ptr::read_unaligned(value_ptr as *const VsFixedFileInfo) };
+    if info.dw_signature != 0xfeef_04bd {
+        return None;
+    }
+    Some((
+        (info.dw_file_version_ms >> 16) as u16,
+        (info.dw_file_version_ms & 0xffff) as u16,
+        (info.dw_file_version_ls >> 16) as u16,
+        (info.dw_file_version_ls & 0xffff) as u16,
+    ))
+}
+
+#[cfg(windows)]
+fn probe_vc_runtimes(directory: &Path, required_msvc: Option<(u16, u16)>) -> (Value, bool, bool) {
+    let system_dir = winsafe::GetSystemDirectory().ok().map(PathBuf::from);
+    let mut runtimes = Vec::new();
+    let mut any_missing = false;
+    let mut any_outdated = false;
+    for name in [
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+        "msvcp140.dll",
+        "msvcp140_1.dll",
+        "concrt140.dll",
+    ] {
+        let local = directory.join(name);
+        // Use the system directory only when no app-local copy is present.
+        // A damaged local copy must be repaired with the full package.
+        let (mut result, version_path) = if local.exists() {
+            let resolved = local.canonicalize().unwrap_or(local);
+            let probe = native_probe(&resolved, 0x8);
+            (probe, Some(resolved))
+        } else {
+            let probe = native_probe(Path::new(name), 0x800);
+            let sys_path = system_dir.as_ref().map(|dir| dir.join(name));
+            (probe, sys_path)
+        };
+        if result["win32_code"] == 126 {
+            any_missing = true;
+        }
+        if let Some(version) = version_path.as_deref().and_then(dll_file_version) {
+            result["file_version"] =
+                json!(format!("{}.{}.{}.{}", version.0, version.1, version.2, version.3));
+            if let Some(required) = required_msvc {
+                if is_msvc_v14_outdated(version, required) {
+                    any_outdated = true;
+                    result["outdated"] = json!(true);
+                }
+            }
+        }
+        runtimes.push(result);
+    }
+    (json!(runtimes), any_missing, any_outdated)
+}
+
+#[cfg(windows)]
+fn probe_direct_dependencies(directory: &Path) -> Value {
+    let mut probes = Vec::new();
+    for name in [
+        "MaaUtils.dll",
+        "onnxruntime_maa.dll",
+        "opencv_world4_maa.dll",
+        "fastdeploy_ppocr_maa.dll",
+    ] {
+        let candidate = directory.join(name);
+        if candidate.is_file() {
+            let resolved = candidate.canonicalize().unwrap_or(candidate);
+            probes.push(native_probe(&resolved, 0x8));
+        }
+    }
+    json!(probes)
 }
 
 #[cfg(windows)]
@@ -160,6 +341,10 @@ pub fn diagnose(path: Option<&Path>, error: &str) -> LoadFailure {
             category = "files_unreadable";
             message = "框架文件读取失败，请检查目录权限和安全软件隔离记录后重试。";
         } else {
+            let required_msvc = pe_linker_version(path);
+            if let Some((maj, min)) = required_msvc {
+                details["pe_linker_version"] = json!(format!("{}.{}", maj, min));
+            }
             #[cfg(windows)]
             {
                 let probe = native_probe(
@@ -173,25 +358,43 @@ pub fn diagnose(path: Option<&Path>, error: &str) -> LoadFailure {
                         category = "dependency_unavailable";
                         message = "框架依赖加载失败，请用完整包修复安装后重试。";
                         recovery = "download_full_package";
-                        let mut runtimes = Vec::new();
-                        for name in ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"] {
-                            let local = directory.join(name);
-                            // Use the system directory only when no app-local copy is present.
-                            // A damaged local copy must be repaired with the full package.
-                            let result = if local.exists() {
-                                native_probe(&local.canonicalize().unwrap_or(local), 0x8)
-                            } else {
-                                native_probe(Path::new(name), 0x800)
-                            };
-                            if result["win32_code"] == 126 {
-                                category = "vcredist_unavailable";
-                                message =
-                                    "Microsoft Visual C++ 运行库加载失败，安装运行库后可重试。";
-                                recovery = "install_vcredist";
-                            }
-                            runtimes.push(result);
+                        let (runtimes, any_missing, any_outdated) =
+                            probe_vc_runtimes(directory, required_msvc);
+                        details["vc_runtime_probes"] = runtimes;
+                        if any_missing {
+                            category = "vcredist_unavailable";
+                            message =
+                                "Microsoft Visual C++ 运行库加载失败，安装运行库后可重试。";
+                            recovery = "install_vcredist";
+                        } else if any_outdated {
+                            category = "vcredist_outdated";
+                            message = "Microsoft Visual C++ 运行库版本过旧，更新运行库并重启电脑后可重试。";
+                            recovery = "install_vcredist";
                         }
-                        details["vc_runtime_probes"] = json!(runtimes);
+                    }
+                    Some(1114) | Some(127) => {
+                        let (runtimes, any_missing, any_outdated) =
+                            probe_vc_runtimes(directory, required_msvc);
+                        details["vc_runtime_probes"] = runtimes;
+                        details["dependency_probes"] = probe_direct_dependencies(directory);
+                        if any_missing {
+                            category = "vcredist_unavailable";
+                            message =
+                                "Microsoft Visual C++ 运行库加载失败，安装运行库后可重试。";
+                            recovery = "install_vcredist";
+                        } else if any_outdated {
+                            category = "vcredist_outdated";
+                            message = "Microsoft Visual C++ 运行库版本过旧，更新运行库并重启电脑后可重试。";
+                            recovery = "install_vcredist";
+                        } else if code == Some(1114) {
+                            category = "dll_init_failed";
+                            message = "框架初始化失败（错误 1114），请更新 Microsoft Visual C++ 运行库或显卡驱动，并重启电脑后重试。";
+                            recovery = "retry";
+                        } else {
+                            category = "procedure_not_found";
+                            message = "框架依赖接口不匹配（错误 127），请更新 Microsoft Visual C++ 运行库或下载完整包后重试。";
+                            recovery = "download_full_package";
+                        }
                     }
                     Some(193) => {
                         category = "invalid_binary";
@@ -201,6 +404,10 @@ pub fn diagnose(path: Option<&Path>, error: &str) -> LoadFailure {
                     Some(5) => {
                         category = "access_denied";
                         message = "系统拒绝访问框架文件，请检查目录权限和安全软件隔离记录后重试。";
+                    }
+                    Some(32) => {
+                        category = "file_in_use";
+                        message = "框架文件正被其他程序或安全软件占用，请关闭占用程序或稍后重试。";
                     }
                     _ => {}
                 }
@@ -214,5 +421,43 @@ pub fn diagnose(path: Option<&Path>, error: &str) -> LoadFailure {
             recovery,
         },
         details,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_msvc_v14_outdated, parse_pe_linker_version};
+
+    #[test]
+    fn parses_pe32_plus_linker_version() {
+        let mut header = vec![0u8; 0x120];
+        header[0..2].copy_from_slice(b"MZ");
+        header[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        header[0x80..0x84].copy_from_slice(b"PE\0\0");
+        // Optional header starts at 0x80 + 24 = 0x98
+        header[0x98..0x9a].copy_from_slice(&0x020bu16.to_le_bytes());
+        header[0x9a] = 14;
+        header[0x9b] = 51;
+        assert_eq!(parse_pe_linker_version(&header), Some((14, 51)));
+    }
+
+    #[test]
+    fn detects_outdated_msvc_v14_runtime() {
+        assert!(is_msvc_v14_outdated((14, 38, 33135, 0), (14, 51)));
+        assert!(is_msvc_v14_outdated((14, 44, 35112, 0), (14, 51)));
+        assert!(!is_msvc_v14_outdated((14, 51, 36247, 0), (14, 51)));
+        assert!(!is_msvc_v14_outdated((14, 52, 0, 0), (14, 51)));
+        assert!(!is_msvc_v14_outdated((14, 38, 0, 0), (15, 0)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_local_system_vc_runtime_version() {
+        let sys_dir = winsafe::GetSystemDirectory().unwrap();
+        let msvcp = std::path::PathBuf::from(sys_dir).join("msvcp140.dll");
+        if msvcp.is_file() {
+            let ver = super::dll_file_version(&msvcp).expect("expected valid VS_FIXEDFILEINFO");
+            assert_eq!(ver.0, 14);
+        }
     }
 }

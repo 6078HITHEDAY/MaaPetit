@@ -870,8 +870,8 @@ export default {
 
   // VC++ 執行库
   vcredist: {
-    title: '缺少執行库',
-    description: 'MaaFramework 需要 Microsoft Visual C++ 執行库才能正常工作。',
+    title: '缺少執行庫或版本過舊',
+    description: 'MaaFramework 需要最新版本的 Microsoft Visual C++ 執行庫才能正常工作。',
     downloading: '正在下載執行库...',
     downloadFailed: '下載失敗',
     waitingInstall: '正在等待安裝完成，請在彈出的安裝程式中完成安裝...',

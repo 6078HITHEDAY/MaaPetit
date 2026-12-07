@@ -221,6 +221,10 @@ Click the gear icon in the top-right corner to open **Settings**:
 
 ## FAQ
 
+**Q: Startup or starting a task fails with "Framework load failed" or an outdated runtime warning.**
+- This is usually caused by a missing or outdated Microsoft Visual C++ Redistributable (the native framework requires a recent v14 runtime). MaaPetit will automatically open the runtime installer prompt when detected; if the issue persists or you prefer manual installation, install the latest official [Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe) and reboot Windows.
+- If the error mentions missing files, a file in use, or `changes.json`, exclude the folder in your antivirus and re-extract the full package into a dedicated directory.
+
 **Q: Starting a task says "Window not found" or captures a black screen.**
 - Make sure the game is running and **not minimized** to the taskbar. If the game runs as Administrator, restart `MaaPetit.exe` as Administrator.
 - **Multi-monitor or dual-GPU laptops**: Try moving the game window to your primary display or toggling window mode and reconnecting.

@@ -900,8 +900,8 @@ export default {
 
   // VC++ ランタイム
   vcredist: {
-    title: 'ランタイムが見つかりません',
-    description: 'MaaFramework を正しく動作させるには、Microsoft Visual C++ ランタイムが必要です。',
+    title: 'ランタイム不足またはバージョン不足',
+    description: 'MaaFramework を正しく動作させるには、最新版の Microsoft Visual C++ ランタイムが必要です。',
     downloading: 'ランタイムをダウンロード中...',
     downloadFailed: 'ダウンロード失敗',
     waitingInstall:

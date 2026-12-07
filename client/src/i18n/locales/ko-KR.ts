@@ -887,8 +887,8 @@ export default {
 
   // VC++ 런타임
   vcredist: {
-    title: '런타임 누락',
-    description: 'MaaFramework가 제대로 작동하려면 Microsoft Visual C++ 런타임이 필요합니다.',
+    title: '런타임 누락 또는 구버전',
+    description: 'MaaFramework가 제대로 작동하려면 최신 버전의 Microsoft Visual C++ 런타임이 필요합니다.',
     downloading: '런타임 다운로드 중...',
     downloadFailed: '다운로드 실패',
     waitingInstall: '설치 완료를 기다리고 있습니다. 설치 프로그램에서 설치를 완료하세요...',

@@ -9,23 +9,23 @@ import { formatSize, formatSpeed } from './UpdateInfoCard';
 
 const log = loggers.app;
 
-// 根据架构获取 VC++ 运行库下载地址和文件名
+// 根据架构获取最新 v14 VC++ 运行库下载地址和文件名（对应 MSVC 2015–2026）
 function getVCRedistInfo(architecture: string): { url: string; filename: string } {
   switch (architecture) {
     case 'x86':
       return {
-        url: 'https://aka.ms/vs/17/release/vc_redist.x86.exe',
+        url: 'https://aka.ms/vc14/vc_redist.x86.exe',
         filename: 'vc_redist.x86.exe',
       };
     case 'aarch64':
       return {
-        url: 'https://aka.ms/vs/17/release/vc_redist.arm64.exe',
+        url: 'https://aka.ms/vc14/vc_redist.arm64.exe',
         filename: 'vc_redist.arm64.exe',
       };
     case 'x86_64':
     default:
       return {
-        url: 'https://aka.ms/vs/17/release/vc_redist.x64.exe',
+        url: 'https://aka.ms/vc14/vc_redist.x64.exe',
         filename: 'vc_redist.x64.exe',
       };
   }
@@ -174,7 +174,7 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-5 h-5 text-warning" />
             <span className="text-sm font-medium text-text-primary">
-              {t('vcredist.title', '缺少运行库')}
+              {t('vcredist.title', '缺少运行库或版本过旧')}
             </span>
           </div>
           {canClose && (
@@ -194,7 +194,7 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
             <p>
               {t(
                 'vcredist.description',
-                'MaaFramework 需要 Microsoft Visual C++ 运行库才能正常工作。',
+                'MaaFramework 需要最新版本的 Microsoft Visual C++ 运行库才能正常工作。',
               )}
             </p>
           </div>

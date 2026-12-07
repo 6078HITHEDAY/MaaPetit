@@ -892,8 +892,8 @@ export default {
 
   // VC++ Runtime
   vcredist: {
-    title: 'Missing Runtime',
-    description: 'MaaFramework requires Microsoft Visual C++ Runtime to work properly.',
+    title: 'Missing or Outdated Runtime',
+    description: 'MaaFramework requires the latest Microsoft Visual C++ Runtime to work properly.',
     downloading: 'Downloading runtime...',
     downloadFailed: 'Download Failed',
     waitingInstall:
