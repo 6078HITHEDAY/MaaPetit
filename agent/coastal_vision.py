@@ -2639,7 +2639,7 @@ class CoastalVision:
                     transitions=hit_ret.transitions,
                     inner_bright=hit_ret.inner_bright,
                 )
-            if cls.label == "miss" and cls.confidence >= 0.72:
+            if cls.label == "miss" and cls.confidence >= 0.50:
                 return CastReticle(
                     state="miss",
                     cx=hit_ret.cx,
