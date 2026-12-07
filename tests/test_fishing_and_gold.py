@@ -3116,10 +3116,15 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
     def test_coastal_patrol_profile_v0117_and_no_sprint_disable_sprint_and_use_legacy_steering(self) -> None:
         self.assertEqual(cf_mod._normalize_patrol_profile("current"), "current")
         self.assertEqual(cf_mod._normalize_patrol_profile("no_sprint"), "no_sprint")
+        self.assertEqual(cf_mod._normalize_patrol_profile("v0118"), "v0118")
         self.assertEqual(cf_mod._normalize_patrol_profile("v0117"), "v0117")
         self.assertEqual(cf_mod._normalize_patrol_profile("unknown"), "current")
 
-        for profile, expected_tag in (("no_sprint", "关闭自动奔跑"), ("v0117", "v0.1.17 原版")):
+        for profile, expected_tag in (
+            ("no_sprint", "关闭自动奔跑"),
+            ("v0118", "v0.1.18 规则"),
+            ("v0117", "v0.1.17 原版"),
+        ):
             action = cf_mod.CoastalFishingAction()
             frame = np.zeros((720, 1280, 3), dtype=np.uint8)
             ocean = np.zeros((720, 1280), dtype=np.uint8)

@@ -537,6 +537,17 @@
           }
         },
         {
+          "name": "v0118",
+          "label": "$option.CoastalPatrolTest_Profile.case.v0118",
+          "pipeline_override": {
+            "MaaPetit_CoastalPatrolTest": {
+              "custom_action_param": {
+                "patrol_profile": "v0118"
+              }
+            }
+          }
+        },
+        {
           "name": "v0117",
           "label": "$option.CoastalPatrolTest_Profile.case.v0117",
           "pipeline_override": {

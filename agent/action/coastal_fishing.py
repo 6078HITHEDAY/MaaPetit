@@ -196,7 +196,7 @@ def _safe_is_sprinting(frame: np.ndarray | None) -> bool:
     return bool(_is_sprinting(frame))
 
 
-_VALID_PATROL_PROFILES = ("current", "no_sprint", "v0117")
+_VALID_PATROL_PROFILES = ("current", "no_sprint", "v0118", "v0117")
 
 
 def _normalize_patrol_profile(value: object) -> str:
@@ -2320,6 +2320,7 @@ class CoastalFishingAction(CustomAction):
         patrol_only = bool(params.get("patrol_only", False))
         patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "current"))
         legacy_v0117 = patrol_profile == "v0117"
+        legacy_steering = patrol_profile in ("v0117", "v0118")
         enable_sprint = patrol_profile == "current"
         max_catches = 0 if patrol_only else max(0, min(500, int(params.get("max_catches", 0))))
         bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 18.0))))
@@ -2328,7 +2329,7 @@ class CoastalFishingAction(CustomAction):
         record_harvest = False if patrol_only else bool(params.get("record_harvest", True))
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
-        allow_start_map_return = False if legacy_v0117 else bool(params.get("allow_start_map_return", False))
+        allow_start_map_return = False if legacy_steering else bool(params.get("allow_start_map_return", False))
 
         if not patrol_only:
             if not fishing_vision.bite_ready:
@@ -2342,6 +2343,7 @@ class CoastalFishingAction(CustomAction):
             profile_label = {
                 "current": "当前规则（含自动奔跑）",
                 "no_sprint": "当前规则（关闭自动奔跑，纯步行）",
+                "v0118": "v0.1.18 规则（纯步行 + 原版转向 + 分层内陆绕障）",
                 "v0117": "完全 v0.1.17 原版巡逻与绕行规则（纯步行）",
             }[patrol_profile]
             runtime.log(f"开始海岸巡逻跑图测试（仅绕海跑图、不钓鱼；规则：{profile_label}）……")
@@ -3030,7 +3032,7 @@ class CoastalFishingAction(CustomAction):
                             ocean_side,
                             desired_offset_px=desired_offset_px,
                             tracker=adaptive_tracker,
-                            allow_map_return=(not legacy_v0117) and ever_saw_coast,
+                            allow_map_return=(not legacy_steering) and ever_saw_coast,
                         )
                         if rec_ok and rec_side is not None:
                             ocean_side = rec_side
@@ -3057,7 +3059,7 @@ class CoastalFishingAction(CustomAction):
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
                     nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, place_warned, prev_motion_frame
                     nonlocal stall_grace_until, last_turnaround_walk, quick_stall_streak
-                    if legacy_v0117:
+                    if legacy_steering:
                         return _do_turnaround(sample_frame=sample_frame)
                     _brake_live_sprint()
                     if walking:
@@ -3171,7 +3173,7 @@ class CoastalFishingAction(CustomAction):
                     # Wide-beach horizon return: if patrol-band ocean disappeared while clear ocean
                     # still sits directly ahead at the top of the screen, walk straight toward it
                     # first instead of yawing ~80 deg away and losing sight of the waterline.
-                    if (not legacy_v0117) and lost_coast_ticks == 1 and _ahead_horizon_ocean_ratio(steer_ocean) >= 0.08:
+                    if (not legacy_steering) and lost_coast_ticks == 1 and _ahead_horizon_ocean_ratio(steer_ocean) >= 0.08:
                         horizon_res = self._walk_guarded(
                             runtime,
                             adapter,
@@ -3233,7 +3235,7 @@ class CoastalFishingAction(CustomAction):
                             ocean_side,
                             desired_offset_px=desired_offset_px,
                             tracker=adaptive_tracker,
-                            allow_map_return=(not legacy_v0117) and ever_saw_coast,
+                            allow_map_return=(not legacy_steering) and ever_saw_coast,
                         )
                         if runtime.stopped:
                             return False
@@ -3267,7 +3269,7 @@ class CoastalFishingAction(CustomAction):
                 ever_saw_coast = True
 
                 ahead_corridor_ratio = _ahead_corridor_water_ratio(steer_ocean)
-                if legacy_v0117:
+                if legacy_steering:
                     err_x = coast.steer_err_x
                     if coast.front_ocean_ratio >= 0.68:
                         inland_sign = 1.0 if ocean_side == "left" else -1.0
@@ -3445,7 +3447,7 @@ class CoastalFishingAction(CustomAction):
                             if dt_w < 1.8:
                                 continue
                             matched, n_in, dy_px, dx_px, angle_deg = match_shore_progress(old_feat, curr_feat)
-                            fwd_px = dy_px if legacy_v0117 else _curved_forward_progress_px(dy_px, dx_px, angle_deg)
+                            fwd_px = dy_px if legacy_steering else _curved_forward_progress_px(dy_px, dx_px, angle_deg)
                             if matched and (fwd_px / dt_w) <= 20.0:
                                 stagnant_match = (dt_w, n_in, dy_px, dx_px)
                                 break
