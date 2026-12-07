@@ -576,6 +576,16 @@ class CoastalFishingAction(CustomAction):
                 adapter._up(b)
 
     @staticmethod
+    def _unwind_yaw(runtime: Runtime, yaw_dx: int) -> None:
+        """Undo an accumulated horizontal camera yaw in safe <=240px chunks."""
+        rem = -int(yaw_dx)
+        while rem != 0 and not runtime.stopped:
+            step = max(-240, min(240, rem))
+            relative_camera(runtime.controller, step, 0)
+            rem -= step
+            runtime.sleep(0.06)
+
+    @staticmethod
     def _walk_guarded(
         runtime: Runtime,
         adapter: ForegroundInput,
@@ -587,6 +597,8 @@ class CoastalFishingAction(CustomAction):
         stop_on_ocean: bool = False,
         stop_on_front_ocean: bool = False,
         stop_if_ocean_lost: bool = False,
+        min_ocean_ratio: float = 0.06,
+        stall_confirm_ticks: int = 4,
         step_s: float = 0.12,
     ) -> str:
         """Hold movement keys up to `max_duration_s`, aborting early on obstacle stall or ocean boundary.
@@ -629,13 +641,14 @@ class CoastalFishingAction(CustomAction):
                                 return "ocean"
                         elif float(np.mean(oc > 0)) >= 0.05:
                             return "ocean"
-                elif stop_if_ocean_lost:
-                    oc = (
-                        segment_open_ocean(cur_f, tracker=tracker)
-                        if tracker is not None
-                        else segment_open_ocean(cur_f)
-                    )
-                    if float(np.mean(oc > 0)) < 0.06:
+                if stop_if_ocean_lost:
+                    if oc is None:
+                        oc = (
+                            segment_open_ocean(cur_f, tracker=tracker)
+                            if tracker is not None
+                            else segment_open_ocean(cur_f)
+                        )
+                    if float(np.mean(oc > 0)) < min_ocean_ratio:
                         return "ocean_lost"
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc)
                 prev_f = cur_f
@@ -643,7 +656,7 @@ class CoastalFishingAction(CustomAction):
                 # pressing backward/strafe) so smooth beaches never abort retreats prematurely.
                 if step_i >= 2 and mot < 1.25:
                     stall_ticks += 1
-                    if stall_ticks >= 4:
+                    if stall_ticks >= stall_confirm_ticks:
                         return "stalled"
                 else:
                     stall_ticks = 0
@@ -1198,23 +1211,140 @@ class CoastalFishingAction(CustomAction):
             runtime.log(f"检测到海岸尽头或障碍，已掉头沿反方向继续巡逻（海面位于{side_cn}）。")
         return new_side
 
+    def _return_seaward_after_bypass(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        ocean_side: str,
+        *,
+        desired_offset_px: float,
+        tracker: CoastalAdaptiveTracker | None = None,
+        max_duration_s: float = 2.2,
+    ) -> None:
+        """Glide diagonally back toward the shoreline after clearing a deep concave cove or wide obstacle.
+
+        Uses zero camera rotation (like pier bypass phase 2) so the character smoothly rejoins
+        the coastline past the cove's far lip instead of snapping back into the cove wall. If
+        the seaward diagonal grazes the upper lip and stalls, releases seaward and glides pure
+        forward briefly to finish clearing it.
+        """
+        bindings = getattr(adapter, "bindings", None)
+        if not bindings:
+            return
+        fwd_b = bindings.get("forward")
+        seaward_key = "left" if ocean_side == "left" else "right"
+        seaward_b = bindings.get(seaward_key)
+        if fwd_b is None or seaward_b is None:
+            return
+
+        held: set = set()
+
+        def _set_keys(want: set) -> None:
+            for b in list(held - want):
+                adapter._up(b)
+                held.remove(b)
+            for b in list(want - held):
+                adapter._down(b)
+                held.add(b)
+
+        prev_f = runtime.capture()
+        stall_ticks = 0
+        grazed_lip = False
+        t0 = task_time.monotonic()
+        try:
+            _set_keys({fwd_b, seaward_b})
+            while not runtime.stopped:
+                runtime.sleep(0.10)
+                if runtime.stopped:
+                    return
+                cur_f = runtime.capture()
+                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                steer_oc = extend_ocean_with_surf(cur_f, oc_c, pier_mask=pr_c)
+                coast_c = analyze_coastline(
+                    cur_f,
+                    ocean_side,
+                    desired_offset_px=desired_offset_px,
+                    ocean_mask=steer_oc,
+                )
+                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                prev_f = cur_f
+
+                on_lane = (
+                    coast_c.steer_err_x is not None
+                    and (
+                        (ocean_side == "left" and coast_c.steer_err_x >= -85.0)
+                        or (ocean_side == "right" and coast_c.steer_err_x <= 85.0)
+                    )
+                )
+                if (
+                    (coast_c.ocean_ratio >= 0.14 and on_lane)
+                    or coast_c.front_ocean_ratio >= 0.28
+                    or coast_c.ocean_ratio < 0.03
+                ):
+                    break
+
+                elapsed = task_time.monotonic() - t0
+                if elapsed >= 0.25 and mot < 1.25:
+                    stall_ticks += 1
+                    if stall_ticks >= 3:
+                        grazed_lip = True
+                        break
+                else:
+                    stall_ticks = 0
+
+                if elapsed >= max_duration_s:
+                    break
+        finally:
+            try:
+                _set_keys(set())
+            finally:
+                adapter.release()
+
+        if grazed_lip and not runtime.stopped:
+            # Grazed the far lip of the cove while returning seaward -> glide straight past it.
+            self._walk_guarded(
+                runtime,
+                adapter,
+                ("forward",),
+                0.60,
+                ocean_side=ocean_side,
+                tracker=tracker,
+                stop_on_front_ocean=True,
+                stop_if_ocean_lost=True,
+                min_ocean_ratio=0.035,
+                step_s=0.10,
+                stall_confirm_ticks=3,
+            )
+
     def _try_inland_edge_nudge(
         self,
         runtime: Runtime,
         adapter: ForegroundInput,
         ocean_side: str,
         *,
+        desired_offset_px: float = 45.0,
         tracker: CoastalAdaptiveTracker | None = None,
-    ) -> bool:
-        """Step briefly inland and clear minor shoreline collider bumps before falling back to a U-turn.
+    ) -> int:
+        """Multi-stage closed-loop inland bypass for minor shore bumps and deep concave coves.
 
-        Every movement step uses motion- and ocean-guarded walking so real dead-end rocks,
-        cliffs, or narrow coves abort immediately and let the caller run a full 180-deg turnaround.
+        - Stage 1 (fast path, ~1.7s): brief peel-off + 0.50s inland step + 0.90s forward check.
+          Clears minor mid-coast bumps at full speed while immediately aborting (`0`) if an
+          inland cliff/boulder dead-end blocks the inland step or ocean leaves view.
+        - Stages 2–3 (contour escalation): if inland movement is open but forward still stalls
+          against a slanted concave water cove ("尖峰") or wide protruding boulder, escalates
+          inland clearance (`+0.65s`, `+0.75s`) and verifies a full unobstructed forward push
+          (`1.40s`, `1.70s`) past the apex, followed by a zero-rotation diagonal seaward return
+          back onto the shoreline lane.
+
+        Returns the cleared stage number (`1`, `2`, or `3` — truthy) on success, or `0` (falsy)
+        if blocked so the caller falls back cleanly to `_turn_around`.
         """
         adapter.release()
         inland_key = "right" if ocean_side == "left" else "left"
         inland_yaw = 55 if ocean_side == "left" else -55
+        min_ocean_ratio = 0.035
 
+        # Initial unhook from the collider before testing inland clearance.
         res = self._walk_guarded(
             runtime,
             adapter,
@@ -1223,37 +1353,101 @@ class CoastalFishingAction(CustomAction):
             ocean_side=ocean_side,
             tracker=tracker,
             stop_if_ocean_lost=True,
+            min_ocean_ratio=min_ocean_ratio,
+            step_s=0.10,
+            stall_confirm_ticks=3,
         )
         if runtime.stopped or res != "done":
-            return False
+            return 0
 
-        res = self._walk_guarded(
-            runtime,
-            adapter,
-            (inland_key,),
-            0.35,
-            ocean_side=ocean_side,
-            tracker=tracker,
-            stop_if_ocean_lost=True,
+        stage_specs = (
+            (0.50, 0.90),
+            (0.65, 1.40),
+            (0.75, 1.70),
         )
-        if runtime.stopped or res != "done":
-            return False
+        for stage_idx, (inland_dur, fwd_dur) in enumerate(stage_specs):
+            if stage_idx > 0:
+                res_back = self._walk_guarded(
+                    runtime,
+                    adapter,
+                    ("backward", inland_key),
+                    0.25,
+                    ocean_side=ocean_side,
+                    tracker=tracker,
+                    stop_if_ocean_lost=True,
+                    min_ocean_ratio=min_ocean_ratio,
+                    step_s=0.10,
+                    stall_confirm_ticks=3,
+                )
+                if runtime.stopped or res_back == "ocean_lost":
+                    return 0
 
-        relative_camera(runtime.controller, inland_yaw, 0)
-        runtime.sleep(0.06)
-        if runtime.stopped:
-            return False
+            res_in = self._walk_guarded(
+                runtime,
+                adapter,
+                (inland_key,),
+                inland_dur,
+                ocean_side=ocean_side,
+                tracker=tracker,
+                stop_if_ocean_lost=True,
+                min_ocean_ratio=min_ocean_ratio,
+                step_s=0.10,
+                stall_confirm_ticks=3,
+            )
+            if runtime.stopped or res_in == "ocean_lost":
+                return 0
+            inland_blocked_deep = False
+            if res_in != "done":
+                if stage_idx == 0:
+                    # Blocked immediately on inland side (e.g. cliff/boulder coast end) -> abort fast.
+                    return 0
+                # Already moved inland on earlier stage(s) and bumped an inland rock/tree beside
+                # the cove apex: test whether the forward gap right here is already open before aborting.
+                inland_blocked_deep = True
 
-        res = self._walk_guarded(
-            runtime,
-            adapter,
-            ("forward",),
-            0.85,
-            ocean_side=ocean_side,
-            tracker=tracker,
-            stop_if_ocean_lost=True,
-        )
-        return (not runtime.stopped) and res == "done"
+            if stage_idx <= 1:
+                relative_camera(runtime.controller, inland_yaw, 0)
+                runtime.sleep(0.06)
+                if runtime.stopped:
+                    return 0
+
+            res_fwd = self._walk_guarded(
+                runtime,
+                adapter,
+                ("forward",),
+                fwd_dur,
+                ocean_side=ocean_side,
+                tracker=tracker,
+                stop_on_front_ocean=True,
+                stop_if_ocean_lost=True,
+                min_ocean_ratio=min_ocean_ratio,
+                step_s=0.10,
+                stall_confirm_ticks=3,
+            )
+            if runtime.stopped or res_fwd == "ocean_lost":
+                return 0
+            if res_fwd == "done":
+                if stage_idx >= 1:
+                    # Deep cove/boulder cleared: unwind the extra Stage-2 yaw and glide diagonally
+                    # back toward the shoreline so normal patrol never turns back into the cove.
+                    relative_camera(runtime.controller, -inland_yaw, 0)
+                    runtime.sleep(0.06)
+                    if runtime.stopped:
+                        return 0
+                    self._return_seaward_after_bypass(
+                        runtime,
+                        adapter,
+                        ocean_side,
+                        desired_offset_px=desired_offset_px,
+                        tracker=tracker,
+                    )
+                    if runtime.stopped:
+                        return 0
+                return stage_idx + 1
+            if inland_blocked_deep:
+                return 0
+
+        return 0
 
     def run(self, context, argv):
         runtime = Runtime(context)
@@ -1319,6 +1513,7 @@ class CoastalFishingAction(CustomAction):
         place_warned = False
         lost_coast_ticks = 0
         turn_in_place_ticks = 0
+        turn_in_place_yaw_accum = 0
         last_turnaround_walk = -999.0
         last_inland_nudge_walk = -999.0
         quick_stall_streak = 0
@@ -1434,6 +1629,7 @@ class CoastalFishingAction(CustomAction):
                         self._pitch_to_top_down(runtime, adapter, steps=2, dy_step=160)
                         prev_motion_frame = None
                         turn_in_place_ticks = 0
+                        turn_in_place_yaw_accum = 0
                         stall_grace_until = task_time.monotonic() + 2.0
                         continue
 
@@ -1821,7 +2017,7 @@ class CoastalFishingAction(CustomAction):
 
                 def _do_turnaround(*, sample_frame=None) -> bool:
                     nonlocal walking, ocean_side, turnarounds, lost_coast_ticks, stall_ticks
-                    nonlocal turn_in_place_ticks, place_warned, prev_motion_frame, stall_grace_until
+                    nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, place_warned, prev_motion_frame, stall_grace_until
                     nonlocal last_turnaround_walk, quick_stall_streak
                     if sample_frame is not None:
                         sampler.submit(sample_frame, "turnaround", meta={"frame_kind": "patrol", "ocean_side": ocean_side})
@@ -1843,6 +2039,7 @@ class CoastalFishingAction(CustomAction):
                     lost_coast_ticks = 0
                     stall_ticks = 0
                     turn_in_place_ticks = 0
+                    turn_in_place_yaw_accum = 0
                     place_history.clear()
                     place_warned = False
                     prev_motion_frame = None
@@ -1912,6 +2109,7 @@ class CoastalFishingAction(CustomAction):
                             stall_ticks = 0
                             lost_coast_ticks = 0
                             turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
                             place_history.clear()
                             place_warned = False
                             prev_motion_frame = None
@@ -1934,6 +2132,7 @@ class CoastalFishingAction(CustomAction):
                         # more gentle seaward turn before probing so we stay near ~85-90 deg.
                         lost_coast_ticks = 4
                         turn_in_place_ticks = 0
+                        turn_in_place_yaw_accum = 0
                     else:
                         lost_coast_ticks += 1
                     # Rotate up to ~80-85 deg (4 ticks x 165px; 90 deg ~= 720px) toward the
@@ -1955,6 +2154,7 @@ class CoastalFishingAction(CustomAction):
                         if probe_res == "ocean":
                             lost_coast_ticks = 0
                             turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 1.4
                             align_inland_dx = 160 if ocean_side == "left" else -160
@@ -2026,6 +2226,7 @@ class CoastalFishingAction(CustomAction):
                     last_err_x = err_x
                     prev_motion_frame = None
                     turn_in_place_ticks += 1
+                    turn_in_place_yaw_accum += dx
                     turning_seaward = (
                         (ocean_side == "left" and err_x < -215.0)
                         or (ocean_side == "right" and err_x > 215.0)
@@ -2049,8 +2250,45 @@ class CoastalFishingAction(CustomAction):
                             return False
                         if step_res == "ocean":
                             turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
                             prev_motion_frame = None
                         elif step_res == "stalled":
+                            # Turned seaward into an unwalkable concave water cove or shore rock:
+                            # unwind back to the pre-turn coastline heading and try inland contour bypass.
+                            if (
+                                quick_stall_streak == 0
+                                and coast.ocean_ratio >= 0.08
+                                and (walk_time - last_inland_nudge_walk) >= 6.0
+                            ):
+                                self._unwind_yaw(runtime, turn_in_place_yaw_accum)
+                                turn_in_place_ticks = 0
+                                turn_in_place_yaw_accum = 0
+                                if runtime.stopped:
+                                    return False
+                                last_inland_nudge_walk = walk_time
+                                bypass_stage = self._try_inland_edge_nudge(
+                                    runtime,
+                                    adapter,
+                                    ocean_side,
+                                    desired_offset_px=desired_offset_px,
+                                    tracker=adaptive_tracker,
+                                )
+                                if runtime.stopped:
+                                    return False
+                                if bypass_stage:
+                                    stall_ticks = 0
+                                    lost_coast_ticks = 0
+                                    turn_in_place_ticks = 0
+                                    turn_in_place_yaw_accum = 0
+                                    place_history.clear()
+                                    place_warned = False
+                                    prev_motion_frame = None
+                                    stall_grace_until = task_time.monotonic() + 1.8
+                                    runtime.log(
+                                        f"向海探路遇内凹浅湾或障碍受阻，已回正并沿内陆分层绕行（第 {bypass_stage} 阶）越过继续巡逻。",
+                                        detail=True,
+                                    )
+                                    continue
                             if not _do_turnaround(sample_frame=frame):
                                 break
                         continue
@@ -2061,6 +2299,7 @@ class CoastalFishingAction(CustomAction):
                     runtime.sleep(0.10)
                     continue
                 turn_in_place_ticks = 0
+                turn_in_place_yaw_accum = 0
 
                 if abs(err_x) > 38.0:
                     gain = 0.20 if (last_err_x * err_x < 0 and abs(last_err_x) < 180.0) else 0.28
@@ -2150,26 +2389,34 @@ class CoastalFishingAction(CustomAction):
                             adapter._up(fwd_b)
                             walking = False
                         last_inland_nudge_walk = walk_time
-                        nudged = self._try_inland_edge_nudge(
+                        bypass_stage = self._try_inland_edge_nudge(
                             runtime,
                             adapter,
                             ocean_side,
+                            desired_offset_px=desired_offset_px,
                             tracker=adaptive_tracker,
                         )
                         if runtime.stopped:
                             return False
-                        if nudged:
+                        if bypass_stage:
                             stall_ticks = 0
                             lost_coast_ticks = 0
                             turn_in_place_ticks = 0
+                            turn_in_place_yaw_accum = 0
                             place_history.clear()
                             place_warned = False
                             prev_motion_frame = None
-                            stall_grace_until = task_time.monotonic() + 1.6
-                            runtime.log(
-                                "贴海前行轻微受阻，已向内陆轻绕一小步越过障碍并继续同向巡逻。",
-                                detail=True,
-                            )
+                            stall_grace_until = task_time.monotonic() + (1.6 if bypass_stage == 1 else 1.8)
+                            if bypass_stage == 1:
+                                runtime.log(
+                                    "贴海前行轻微受阻，已向内陆轻绕一小步越过障碍并继续同向巡逻。",
+                                    detail=True,
+                                )
+                            else:
+                                runtime.log(
+                                    f"检测到前方岸线内凹或较宽障碍，已沿内陆分层绕行（第 {bypass_stage} 阶）越过并回到海岸线继续同向巡逻。",
+                                    detail=True,
+                                )
                             continue
                     if not _do_turnaround(sample_frame=frame):
                         break
