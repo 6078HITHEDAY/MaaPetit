@@ -2587,7 +2587,11 @@ class CoastalVision:
             tr = int(best_ring["tr"])
             cov = float(best_ring["cov72"])
             p50 = float(best_ring["p50"])
-            is_hit = (cov >= 0.82 and tr <= 10) or (tr <= 10 and ib >= 170 * vertical_scale and p50 >= 65.0)
+            is_hit = (
+                (cov >= 0.58 and tr <= 10)
+                or (cov >= 0.50 and tr <= 6)
+                or (tr <= 10 and ib >= 170 * vertical_scale and p50 >= 65.0)
+            )
             self._last_bobber_scale = scale
             return CastReticle(
                 state="hit" if is_hit else "miss",
@@ -2697,7 +2701,7 @@ class CoastalVision:
             & (hsv[:, :, 2] >= 150)
         ).astype(np.uint8) * 255
         red[hud > 0] = 0
-        if int(cv2.countNonZero(red)) < 180 * vertical_scale:
+        if int(cv2.countNonZero(red)) < 120 * vertical_scale:
             return None
         dil_r = cv2.dilate(red, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
         num_r, _, stats_r, _ = cv2.connectedComponentsWithStats(dil_r)
@@ -2711,7 +2715,7 @@ class CoastalVision:
             sub = red[y : y + bh, x : x + bw]
             px = int(cv2.countNonZero(sub))
             fill_ratio = px / float(bw * bh)
-            if not (180 * vertical_scale <= px <= 2200 * vertical_scale and 0.08 <= fill_ratio <= 0.42):
+            if not (120 * vertical_scale <= px <= 2200 * vertical_scale and 0.042 <= fill_ratio <= 0.34):
                 continue
             rcx = x + bw / 2.0
             rcy = y + bh / 2.0
@@ -2728,11 +2732,19 @@ class CoastalVision:
                 py2 = int(round(rcy + ry_e * 0.52 * float(s_th)))
                 if 0 <= px2 < w and 0 <= py2 < h and red[py2, px2] > 0:
                     mid_hits += 1
-            if ring_hits >= 16 and mid_hits <= 6:
+            cx_i = int(round(rcx))
+            cy_i = int(round(rcy))
+            cy_pad = max(6, int(round(10 * vertical_scale)))
+            center_px = int(
+                cv2.countNonZero(
+                    red[max(0, cy_i - cy_pad) : min(h, cy_i + cy_pad + 1), max(0, cx_i - 12) : min(w, cx_i + 13)]
+                )
+            )
+            if ring_hits >= 16 and mid_hits <= 6 and center_px >= 12 * vertical_scale:
                 return CastReticle(
                     state="red",
-                    cx=int(round(rcx)),
-                    cy=int(round(rcy)),
+                    cx=cx_i,
+                    cy=cy_i,
                     score=fill_ratio,
                     coverage=ring_hits / 36.0,
                     transitions=mid_hits,
@@ -2984,9 +2996,9 @@ def aim_and_cast_reticle(
                     edge_dx = target_x - ret.cx
                     edge_dy = target_y - ret.cy
                     edge_dist = math.hypot(edge_dx, edge_dy)
-                    if 14.0 < edge_dist <= 110.0:
+                    if 14.0 < edge_dist <= 78.0:
                         center_nudges_done += 1
-                        step_frac = min(65.0, edge_dist * 0.80) / edge_dist
+                        step_frac = min(45.0, edge_dist * 0.80) / edge_dist
                         cdx = int(max(-240, min(240, round(edge_dx * step_frac * gain_x))))
                         cdy = int(max(-180, min(180, round(edge_dy * step_frac * gain_y))))
                         if abs(cdx) >= 10 or abs(cdy) >= 10:

@@ -661,6 +661,111 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(res.drop_xy, (342, 330))
         self.assertEqual(moves, [])
 
+    def test_solid_ring_tolerates_bright_shallow_arc_while_rejecting_dashed_ring(self) -> None:
+        import cv2
+        import coastal_vision as cv_mod
+
+        coastal = cv_mod.CoastalVision()
+        self.assertTrue(coastal.reticle_ready)
+        # Synthesize a solid white ellipse over a half-bright shallow-water background (left half bright
+        # green, right half deep blue) so ring contrast dips on one arc (cov ~ 0.55..0.75, tr <= 6).
+        frame = np.zeros((320, 320, 3), dtype=np.uint8)
+        frame[:, :155] = (140, 175, 115)  # bright shallow green-teal
+        frame[:, 155:] = (110, 75, 35)    # deep blue water
+        cx, cy = 160, 150
+        # Draw solid outer ring (rx=56, ry=34) centered at (cx, cy + 8)
+        cv2.ellipse(frame, (cx, cy + 8), (56, 34), 0, 0, 360, (240, 245, 240), 3, cv2.LINE_AA)
+        hsv_roi = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        solid_ret = coastal._classify_bobber_ring(hsv_roi, 0, 0, 0.90, 1.0, cx, cy)
+        self.assertIsNotNone(solid_ret)
+        assert solid_ret is not None
+        self.assertEqual(solid_ret.state, "hit")
+        self.assertLessEqual(solid_ret.transitions, 10)
+
+        # Now draw a 20-dash ring on dark water -> must remain "miss" even with crisp bright dashes.
+        frame_dash = np.full((320, 320, 3), (110, 75, 35), dtype=np.uint8)
+        for k in range(20):
+            a0 = k * 18.0
+            cv2.ellipse(frame_dash, (cx, cy + 8), (56, 34), 0, a0, a0 + 8.0, (240, 245, 240), 3, cv2.LINE_AA)
+        dash_ret = coastal._classify_bobber_ring(cv2.cvtColor(frame_dash, cv2.COLOR_BGR2HSV), 0, 0, 0.90, 1.0, cx, cy)
+        self.assertIsNotNone(dash_ret)
+        assert dash_ret is not None
+        self.assertEqual(dash_ret.state, "miss")
+        self.assertGreater(dash_ret.transitions, 16)
+
+    def test_red_reticle_detects_thin_dashed_ring_with_center_star_and_rejects_empty_ring(self) -> None:
+        import cv2
+        import coastal_vision as cv_mod
+
+        coastal = cv_mod.CoastalVision()
+        frame = np.full((720, 1280, 3), (110, 165, 115), dtype=np.uint8)
+        cx, cy = 640, 360
+        # Thin red dashed ellipse (~0.06 fill ratio, matching live invalid-cast reticle) + center star.
+        for k in range(18):
+            a0 = k * 20.0
+            cv2.ellipse(frame, (cx, cy), (38, 28), 0, a0, a0 + 8.0, (55, 60, 225), 2, cv2.LINE_AA)
+        cv2.circle(frame, (cx, cy), 3, (55, 60, 225), -1)
+        ret = coastal.detect_cast_reticle(frame)
+        self.assertIsNotNone(ret)
+        assert ret is not None
+        self.assertEqual(ret.state, "red")
+        self.assertLess(ret.score, 0.08)
+        self.assertLessEqual(abs(ret.cx - cx), 4)
+        self.assertLessEqual(abs(ret.cy - cy), 4)
+
+        # Same red dashed ring WITHOUT center star must be rejected.
+        frame_no_star = frame.copy()
+        cv2.circle(frame_no_star, (cx, cy), 10, (110, 165, 115), -1)
+        self.assertIsNone(coastal.detect_cast_reticle(frame_no_star))
+
+    def test_aim_reticle_center_nudge_skips_distant_target_beyond_single_fish_lock_radius(self) -> None:
+        import coastal_vision as cv_mod
+        import fishing_vision as fv_mod
+
+        oc = np.full((720, 1280), 255, dtype=np.uint8)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fake_clock = [40.0]
+
+        def _sleep(sec: float) -> None:
+            fake_clock[0] += sec
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=_sleep,
+            find_text=lambda *a, **kw: None,
+            log=lambda *a, **kw: None,
+        )
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
+        fvision = SimpleNamespace(tool_tab_ready=False)
+
+        moves: list[tuple[int, int]] = []
+        # Reticle turns solid at 575 (95px away from live AI fish at 480 > 78px lock radius)
+        # -> release immediately on confirmed solid lock instead of dragging off to another fish.
+        seq = iter([
+            cv_mod.CastReticle("miss", 620, 340, 0.90, 0.45, 18, 120),
+            cv_mod.CastReticle("hit", 575, 340, 0.95, 0.96, 0, 195),
+        ])
+        coastal = cv_mod.CoastalVision()
+        coastal.detect_cast_reticle = lambda _f, **kw: next(seq, None)
+        ai_fish = cv_mod.FishShadow(480.0, 340.0, 400, 82.0, (460, 325, 40, 30), 160.0, False, "ai_fish")
+
+        with (
+            patch("navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("task_control.task_time.monotonic", side_effect=lambda: fake_clock[0]),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "segment_open_ocean", return_value=oc),
+            patch.object(cv_mod, "detect_fish_shadows", return_value=[ai_fish]),
+        ):
+            res = cv_mod.aim_and_cast_reticle(
+                rt, adapter, coastal, fvision, mode="strict", initial_target=ai_fish, ocean_side="left"
+            )
+
+        self.assertEqual(res.status, "hit_cast")
+        self.assertEqual(res.drop_xy, (575, 340))
+        self.assertEqual(len(moves), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
