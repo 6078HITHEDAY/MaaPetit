@@ -2500,16 +2500,21 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
 
     def test_inland_edge_nudge_aborts_immediately_on_inland_block_or_ocean_lost(self) -> None:
         action = cf_mod.CoastalFishingAction()
-        for fail_step, reason in ((0, "stalled"), (0, "ocean_lost"), (1, "ocean_lost"), (1, "stalled")):
-            calls: list[tuple[str, ...]] = []
+        for fail_step, reason, expect_seaward in (
+            (0, "stalled", False),
+            (0, "ocean_lost", True),
+            (1, "ocean_lost", True),
+            (1, "stalled", True),
+        ):
+            calls: list[tuple[tuple[str, ...], bool]] = []
             yaws: list[tuple[int, int]] = []
             runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
             adapter = SimpleNamespace(release=lambda: None)
 
             def _fake_walk(_rt, _ad, keys, _dur, **kw):
-                del _rt, _ad, _dur, kw
+                del _rt, _ad, _dur
                 idx = len(calls)
-                calls.append(tuple(keys))
+                calls.append((tuple(keys), bool(kw.get("stop_on_shore_lane"))))
                 return reason if idx == fail_step else "done"
 
             with (
@@ -2519,8 +2524,12 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 stage = action._try_inland_edge_nudge(runtime, adapter, "left")
 
             self.assertEqual(stage, 0)
-            self.assertEqual(len(calls), fail_step + 1)
             self.assertEqual(yaws, [])
+            if expect_seaward:
+                self.assertEqual(len(calls), fail_step + 2)
+                self.assertEqual(calls[-1], (("left",), True))
+            else:
+                self.assertEqual(len(calls), fail_step + 1)
 
     def test_inland_edge_nudge_returns_false_when_forward_step_stalls_at_dead_end(self) -> None:
         action = cf_mod.CoastalFishingAction()
