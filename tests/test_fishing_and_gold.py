@@ -3118,7 +3118,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertEqual(cf_mod._normalize_patrol_profile("no_sprint"), "no_sprint")
         self.assertEqual(cf_mod._normalize_patrol_profile("v0118"), "v0118")
         self.assertEqual(cf_mod._normalize_patrol_profile("v0117"), "v0117")
-        self.assertEqual(cf_mod._normalize_patrol_profile("unknown"), "current")
+        self.assertEqual(cf_mod._normalize_patrol_profile("unknown"), "contour_2d")
 
         for profile, expected_tag in (
             ("no_sprint", "关闭自动奔跑"),

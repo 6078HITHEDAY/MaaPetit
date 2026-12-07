@@ -202,8 +202,8 @@ _VALID_PATROL_PROFILES = ("contour_2d", "contour_2d_walk", "current", "no_sprint
 
 
 def _normalize_patrol_profile(value: object) -> str:
-    raw = str(value or "current").strip().lower()
-    return raw if raw in _VALID_PATROL_PROFILES else "current"
+    raw = str(value or "contour_2d").strip().lower()
+    return raw if raw in _VALID_PATROL_PROFILES else "contour_2d"
 
 
 def _should_patrol_sprint(
@@ -2421,7 +2421,7 @@ class CoastalFishingAction(CustomAction):
         params = parse_custom_param(argv.custom_action_param)
         node_name = str(getattr(argv, "node_name", "") or "")
         patrol_only = bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
-        patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "current"))
+        patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "contour_2d"))
         use_contour_2d = patrol_profile in ("contour_2d", "contour_2d_walk")
         legacy_v0117 = patrol_profile == "v0117"
         legacy_steering = patrol_profile in ("v0117", "v0118")
