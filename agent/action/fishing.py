@@ -204,7 +204,7 @@ class FishingAction(CustomAction):
                 if runtime.stopped:
                     stop_reason = "手动停止"
                     eat_log = f"，自动进食 {eats} 次" if eats > 0 else ""
-                    summary = format_harvest_summary(harvest_counts, catches)
+                    summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
                     harvest_log = f"；渔获统计：{summary}" if summary else ""
                     runtime.log(f"自动钓鱼已手动停止（共抛竿 {casts} 次，完成收竿 {catches} 次{eat_log}{harvest_log}）。")
                     return False
@@ -642,6 +642,7 @@ class FishingAction(CustomAction):
                     stats_tracker.record_catch(
                         caught_name,
                         is_gold=cast_is_gold,
+                        rarity=catch_rarity,
                         is_new=True,
                         red_pauses=red_pauses,
                         casts=casts,
@@ -672,6 +673,7 @@ class FishingAction(CustomAction):
                     stats_tracker.record_catch(
                         caught_name,
                         is_gold=cast_is_gold,
+                        rarity=catch_rarity,
                         is_new=False,
                         red_pauses=red_pauses,
                         casts=casts,
@@ -725,7 +727,7 @@ class FishingAction(CustomAction):
             adapter.release()
 
         eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
-        harvest_summary = format_harvest_summary(harvest_counts, catches)
+        harvest_summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
         harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
         runtime.log(f"定点自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{eat_note_end}{harvest_note}。")
         return True

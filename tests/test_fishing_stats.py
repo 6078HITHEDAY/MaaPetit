@@ -15,6 +15,7 @@ except ImportError:
     from _support import ensure_runtime_stubs
 
 ensure_runtime_stubs()
+import fish_rarity as fr_mod  # noqa: E402
 import fishing_stats as fs_mod  # noqa: E402
 import fishing_vision as fv_mod  # noqa: E402
 
@@ -147,6 +148,86 @@ class FishingStatsLedgerTests(unittest.TestCase):
             tracker = fs_mod.FishingSessionTracker("assist", root=root)
             self.assertFalse(tracker.finish(status="completed", casts=0, catches=0))
             self.assertFalse(fs_mod.stats_path(root).exists())
+
+    def test_purple_and_gold_fish_rarity_tracking_and_summary(self) -> None:
+        from collections import Counter
+
+        # Known species & OCR aliases resolve cleanly; ordinary species ignore false glare hints.
+        self.assertEqual(fr_mod.resolve_fish_rarity("青衣鱼"), "gold")
+        self.assertEqual(fr_mod.resolve_fish_rarity("月亮鱼"), "gold")
+        self.assertEqual(fr_mod.resolve_fish_rarity("东星斑"), "purple")
+        self.assertEqual(fr_mod.resolve_fish_rarity("赤紅"), "purple")
+        self.assertEqual(fr_mod.resolve_fish_rarity("虎河豚"), "purple")
+        self.assertIsNone(fr_mod.resolve_fish_rarity("沙丁鱼", observed_rarity="gold"))
+        self.assertIsNone(fr_mod.resolve_fish_rarity("鮭鱼", observed_rarity="purple"))
+        # Unknown future species honor runtime toast-badge rarity.
+        self.assertEqual(fr_mod.resolve_fish_rarity("星海幻鲸", observed_rarity="gold"), "gold")
+        self.assertEqual(fr_mod.resolve_fish_rarity("星海紫鳐", observed_rarity="purple"), "purple")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker = fs_mod.FishingSessionTracker(
+                "coastal",
+                record_harvest=True,
+                root=root,
+                min_flush_interval_s=0.0,
+            )
+            tracker.record_catch("沙丁鱼", rarity="normal", casts=1)
+            tracker.record_catch("东星斑", rarity="purple", casts=2)
+            tracker.record_catch("赤紅", casts=3)
+            tracker.record_catch("青衣鱼", is_gold=True, rarity="gold", casts=4)
+            tracker.record_catch("星海幻鲸", rarity="gold", casts=5)
+            tracker.record_catch(None, rarity="purple", casts=6)
+            tracker.finish(status="completed", casts=6)
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = next(iter(doc["days"].values()))
+            session = day_doc["sessions"][0]
+            self.assertEqual(session["purple_catches"], 3)
+            self.assertEqual(session["gold_rarity_catches"], 2)
+            self.assertEqual(
+                session["fish_rarity"],
+                {"东星斑": "purple", "赤紅": "purple", "青衣鱼": "gold", "星海幻鲸": "gold"},
+            )
+            self.assertEqual(day_doc["summary"]["purple_catches"], 3)
+            self.assertEqual(day_doc["summary"]["gold_rarity_catches"], 2)
+            self.assertEqual(doc["totals"]["total_purple_catches"], 3)
+            self.assertEqual(doc["totals"]["total_gold_rarity_catches"], 2)
+            self.assertEqual(doc["totals"]["fish"]["青衣鱼"]["rarity"], "gold")
+            self.assertEqual(doc["totals"]["fish"]["东星斑"]["rarity"], "purple")
+            self.assertEqual(doc["totals"]["fish"]["星海幻鲸"]["rarity"], "gold")
+            self.assertNotIn("rarity", doc["totals"]["fish"]["沙丁鱼"])
+
+            summary = fv_mod.format_harvest_summary(
+                Counter({"沙丁鱼": 5, "东星斑": 2, "青衣鱼": 1, "星海幻鲸": 1}),
+                total_catches=9,
+                fish_rarity=tracker.fish_rarity,
+            )
+            self.assertIn("青衣鱼[金] ×1", summary)
+            self.assertIn("星海幻鲸[金] ×1", summary)
+            self.assertIn("东星斑[紫] ×2", summary)
+            self.assertIn("沙丁鱼 ×5", summary)
+            self.assertLess(summary.index("青衣鱼[金]"), summary.index("东星斑[紫]"))
+            self.assertLess(summary.index("东星斑[紫]"), summary.index("沙丁鱼"))
+
+    def test_python_and_typescript_fish_rarity_catalogs_stay_in_sync(self) -> None:
+        import re
+
+        ts_path = Path(__file__).resolve().parents[1] / "client" / "src" / "utils" / "fishRarity.ts"
+        ts_src = ts_path.read_text(encoding="utf-8")
+
+        def _extract_set(const_name: str) -> set[str]:
+            match = re.search(rf"const {const_name} = new Set<string>\(\[(.*?)\]\);", ts_src, re.S)
+            self.assertIsNotNone(match, f"Missing {const_name} in fishRarity.ts")
+            assert match is not None
+            return set(re.findall(r"'([^']+)'", match.group(1)))
+
+        self.assertEqual(_extract_set("GOLD_FISH_NAMES"), set(fr_mod.GOLD_FISH_NAMES))
+        self.assertEqual(_extract_set("PURPLE_FISH_NAMES"), set(fr_mod.PURPLE_FISH_NAMES))
+        self.assertEqual(_extract_set("NORMAL_FISH_NAMES"), set(fr_mod.NORMAL_FISH_NAMES))
+        self.assertFalse(fr_mod.GOLD_FISH_NAMES & fr_mod.PURPLE_FISH_NAMES)
+        self.assertFalse(fr_mod.GOLD_FISH_NAMES & fr_mod.NORMAL_FISH_NAMES)
+        self.assertFalse(fr_mod.PURPLE_FISH_NAMES & fr_mod.NORMAL_FISH_NAMES)
 
 
 if __name__ == "__main__":

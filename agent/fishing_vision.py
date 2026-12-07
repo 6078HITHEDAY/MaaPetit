@@ -352,11 +352,30 @@ def recognize_catch_name(
     return None
 
 
-def format_harvest_summary(counts: Counter[str], total_catches: int) -> str:
-    """Format caught fish counts into a concise human-readable log summary."""
+def format_harvest_summary(
+    counts: Counter[str],
+    total_catches: int,
+    fish_rarity: dict[str, str] | None = None,
+) -> str:
+    """Format caught fish counts into a concise human-readable log summary, marking purple/gold fish."""
     if not counts:
         return ""
-    body = "、".join(f"{name} ×{cnt}" for name, cnt in counts.most_common())
+    from fish_rarity import resolve_fish_rarity
+
+    rarity_hints = fish_rarity or {}
+
+    def _sort_key(item: tuple[str, int]) -> tuple[int, int]:
+        name, cnt = item
+        tier = resolve_fish_rarity(name, rarity_hints.get(name))
+        rank = 0 if tier == "gold" else (1 if tier == "purple" else 2)
+        return (rank, -cnt)
+
+    parts: list[str] = []
+    for name, cnt in sorted(counts.items(), key=_sort_key):
+        tier = resolve_fish_rarity(name, rarity_hints.get(name))
+        badge = "[金]" if tier == "gold" else ("[紫]" if tier == "purple" else "")
+        parts.append(f"{name}{badge} ×{cnt}")
+    body = "、".join(parts)
     named_total = sum(counts.values())
     if total_catches > named_total:
         return f"{body}（未识别名称 ×{total_catches - named_total}）"

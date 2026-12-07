@@ -21,15 +21,24 @@ import { isTauri } from '@/utils/paths';
 import {
   calcCatchesPerHour,
   FishingReportPanel,
+  FishRarityBadge,
   formatDateTime,
   formatDuration,
   MODE_META,
   type FishingMode,
   type FishingStatsResponse,
 } from './FishingReportPanel';
+import {
+  countFishMapByRarity,
+  FISH_RARITY_META,
+  getFishRarity,
+  raritySortRank,
+  type FishRarity,
+} from '@/utils/fishRarity';
 import { Segmented } from './ui/FeaturePage';
 
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
+type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple';
 
 function companionDays(firstIso?: string | null, activeDaysCount = 0): number {
   if (!firstIso) return activeDaysCount;
@@ -50,7 +59,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState('');
   const [speciesQuery, setSpeciesQuery] = useState('');
-  const [speciesSort, setSpeciesSort] = useState<'count' | 'recent'>('count');
+  const [speciesSort, setSpeciesSort] = useState<'count' | 'rarity' | 'recent'>('count');
+  const [speciesRarityFilter, setSpeciesRarityFilter] = useState<SpeciesRarityFilter>('all');
 
   const loadStats = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -118,30 +128,84 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const goldRate = totalCatches > 0 ? Math.round((totalGold / totalCatches) * 100) : 0;
   const daysWithUser = companionDays(totals?.first_recorded_at, activeDays);
 
-  const speciesRows = useMemo(() => {
-    const raw = Object.entries(totals?.fish ?? {}).map(([name, info]) => ({
+  const allSpeciesRows = useMemo(() => {
+    return Object.entries(totals?.fish ?? {}).map(([name, info]) => ({
       name,
       count: info.count ?? 0,
       lastCaughtAt: info.last_caught_at ?? null,
+      rarity: getFishRarity(name, info.rarity) as FishRarity,
     }));
+  }, [totals?.fish]);
+
+  const raritySummary = useMemo(() => {
+    let goldCount = 0;
+    let purpleCount = 0;
+    let goldSpecies = 0;
+    let purpleSpecies = 0;
+    for (const item of allSpeciesRows) {
+      if (item.rarity === 'gold') {
+        goldCount += item.count;
+        goldSpecies += 1;
+      } else if (item.rarity === 'purple') {
+        purpleCount += item.count;
+        purpleSpecies += 1;
+      }
+    }
+    return {
+      goldCount: Math.max(goldCount, totals?.total_gold_rarity_catches ?? 0),
+      purpleCount: Math.max(purpleCount, totals?.total_purple_catches ?? 0),
+      goldSpecies,
+      purpleSpecies,
+    };
+  }, [allSpeciesRows, totals?.total_gold_rarity_catches, totals?.total_purple_catches]);
+
+  const speciesRows = useMemo(() => {
     const query = speciesQuery.trim().toLowerCase();
-    const filtered = query
-      ? raw.filter((item) => item.name.toLowerCase().includes(query))
-      : raw;
+    const filtered = allSpeciesRows.filter((item) => {
+      if (speciesRarityFilter === 'rare' && item.rarity === 'normal') return false;
+      if (speciesRarityFilter === 'gold' && item.rarity !== 'gold') return false;
+      if (speciesRarityFilter === 'purple' && item.rarity !== 'purple') return false;
+      if (query && !item.name.toLowerCase().includes(query)) return false;
+      return true;
+    });
     return filtered.sort((a, b) => {
-      if (speciesSort === 'recent') {
+      if (speciesSort === 'rarity') {
+        const ra = raritySortRank(a.rarity);
+        const rb = raritySortRank(b.rarity);
+        if (ra !== rb) return ra - rb;
+      } else if (speciesSort === 'recent') {
         const ta = a.lastCaughtAt ?? '';
         const tb = b.lastCaughtAt ?? '';
         if (tb !== ta) return tb.localeCompare(ta);
       }
       return b.count - a.count || a.name.localeCompare(b.name, 'zh-CN');
     });
-  }, [totals?.fish, speciesQuery, speciesSort]);
+  }, [allSpeciesRows, speciesQuery, speciesRarityFilter, speciesSort]);
+
+  const maxSpeciesCount = useMemo(
+    () => speciesRows.reduce((maxVal, item) => Math.max(maxVal, item.count), 1),
+    [speciesRows],
+  );
 
   const namedTotal = useMemo(
     () => Object.values(totals?.fish ?? {}).reduce((sum, item) => sum + (item.count ?? 0), 0),
     [totals?.fish],
   );
+
+  const modeRarityTotals = useMemo(() => {
+    const acc: Record<string, { gold: number; purple: number }> = {};
+    for (const dayDoc of Object.values(data?.stats?.days ?? {})) {
+      for (const session of dayDoc.sessions ?? []) {
+        const mode = String(session.mode || 'spot');
+        const bucket = acc[mode] ?? { gold: 0, purple: 0 };
+        const rc = countFishMapByRarity(session.fish, session.fish_rarity ?? dayDoc.fish_rarity);
+        bucket.gold += Math.max(rc.gold, session.gold_rarity_catches ?? 0);
+        bucket.purple += Math.max(rc.purple, session.purple_catches ?? 0);
+        acc[mode] = bucket;
+      }
+    }
+    return acc;
+  }, [data?.stats?.days]);
 
   const modeRows = useMemo(() => {
     const map = totals?.by_mode ?? {};
@@ -152,6 +216,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         casts: 0,
         catches: 0,
         gold_catches: 0,
+        purple_catches: 0,
+        gold_rarity_catches: 0,
         new_catches: 0,
         unidentified_catches: 0,
         eats: 0,
@@ -160,15 +226,18 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         duration_secs: 0,
         last_run_at: null,
       };
+      const rareCounts = modeRarityTotals[mode] ?? { gold: 0, purple: 0 };
       return {
         mode,
         meta: MODE_META[mode],
         record: rec,
+        goldQuality: Math.max(rareCounts.gold, rec.gold_rarity_catches ?? 0),
+        purpleQuality: Math.max(rareCounts.purple, rec.purple_catches ?? 0),
         cph: calcCatchesPerHour(rec.catches, rec.duration_secs),
         goldRate: rec.catches > 0 ? Math.round((rec.gold_catches / rec.catches) * 100) : 0,
       };
     });
-  }, [totals?.by_mode]);
+  }, [modeRarityTotals, totals?.by_mode]);
 
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden bg-bg-primary text-text-primary">
@@ -243,8 +312,28 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   {totalCatches.toLocaleString('zh-CN')}{' '}
                   <span className="text-sm font-normal text-text-secondary">条</span>
                 </div>
-                <div className="mt-1 text-xs text-text-muted">
-                  金边 {totalGold.toLocaleString('zh-CN')} 条（{goldRate}%）· 新图鉴 {totalNew} 次
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-text-muted">
+                  <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
+                    金色 {raritySummary.goldCount.toLocaleString('zh-CN')}
+                  </span>
+                  <span>·</span>
+                  <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
+                    紫色 {raritySummary.purpleCount.toLocaleString('zh-CN')}
+                  </span>
+                  {totalGold > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>
+                        金边 {totalGold.toLocaleString('zh-CN')}（{goldRate}%）
+                      </span>
+                    </>
+                  )}
+                  {totalNew > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>新图鉴 {totalNew}</span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -289,9 +378,21 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   <span className="text-sm font-normal text-text-secondary">种</span>
                 </div>
                 <div className="mt-1 text-xs text-text-muted">
-                  {namedTotal > 0
-                    ? `已识别名称 ${namedTotal.toLocaleString('zh-CN')} 条（未识别 ${totals?.total_unidentified_catches ?? 0} 条）`
-                    : '开启鱼名识别后自动汇总全鱼种排行'}
+                  {namedTotal > 0 ? (
+                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                      <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
+                        金色 {raritySummary.goldSpecies} 种
+                      </span>
+                      <span>·</span>
+                      <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
+                        紫色 {raritySummary.purpleSpecies} 种
+                      </span>
+                      <span>·</span>
+                      <span>已识 {namedTotal.toLocaleString('zh-CN')} 条</span>
+                    </span>
+                  ) : (
+                    '开启鱼名识别后自动汇总全鱼种排行'
+                  )}
                 </div>
               </div>
             </div>
@@ -302,7 +403,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 <div>
                   <h2 className="text-sm font-semibold text-text-primary">全周期鱼种排行榜</h2>
                   <p className="mt-0.5 text-xs text-text-muted">
-                    统计全部钓鱼模式（含常驻辅助自动提竿）累计识别到的鱼类数量与占比。
+                    统计全部钓鱼模式（含常驻辅助自动提竿）累计识别到的鱼类数量与占比，并高亮紫色与金色品质鱼种。
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -317,12 +418,26 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                     />
                   </div>
                   <Segmented
+                    label="品质筛选"
+                    value={speciesRarityFilter}
+                    onChange={setSpeciesRarityFilter}
+                    options={
+                      [
+                        ['all', '全部'],
+                        ['rare', '紫·金'],
+                        ['gold', '金色'],
+                        ['purple', '紫色'],
+                      ] as const
+                    }
+                  />
+                  <Segmented
                     label="鱼种排序"
                     value={speciesSort}
                     onChange={setSpeciesSort}
                     options={
                       [
                         ['count', '按数量'],
+                        ['rarity', '按品质'],
                         ['recent', '按最近'],
                       ] as const
                     }
@@ -336,8 +451,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 <div className="mt-4 rounded-lg border border-dashed border-border bg-bg-primary/40 p-6 text-center text-xs text-text-muted">
                   <Sparkles className="mx-auto mb-2 h-6 w-6 text-text-muted/60" />
                   <p>
-                    {speciesQuery
-                      ? `未找到包含「${speciesQuery}」的鱼种记录。`
+                    {speciesQuery || speciesRarityFilter !== 'all'
+                      ? '当前搜索或品质筛选条件下暂无匹配的鱼种记录。'
                       : '暂无鱼种统计记录。开始钓鱼后，这里会自动累计每种鱼的钓获数量与最近钓获时间。'}
                   </p>
                 </div>
@@ -347,7 +462,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                     const sharePct =
                       namedTotal > 0 ? Math.round((row.count / namedTotal) * 1000) / 10 : 0;
                     const barPct =
-                      namedTotal > 0 ? Math.min(100, Math.max(3, Math.round((row.count / speciesRows[0].count) * 100))) : 0;
+                      namedTotal > 0
+                        ? Math.min(100, Math.max(3, Math.round((row.count / maxSpeciesCount) * 100)))
+                        : 0;
+                    const rareMeta = row.rarity !== 'normal' ? FISH_RARITY_META[row.rarity] : null;
                     return (
                       <div key={row.name} className="py-3 first:pt-0 last:pb-0">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -355,11 +473,23 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                             <span className="w-6 text-xs font-semibold tabular-nums text-text-muted">
                               #{idx + 1}
                             </span>
-                            <span className="font-medium text-text-primary">{row.name}</span>
+                            <FishRarityBadge rarity={row.rarity} verbose />
+                            <span
+                              className={clsx(
+                                'font-medium',
+                                rareMeta ? rareMeta.textClass : 'text-text-primary',
+                              )}
+                            >
+                              {row.name}
+                            </span>
                           </div>
                           <div className="flex items-center gap-4 text-xs tabular-nums text-text-secondary">
                             <span>
-                              <strong className="font-semibold text-accent">
+                              <strong
+                                className={
+                                  rareMeta ? rareMeta.countClass : 'font-semibold text-accent'
+                                }
+                              >
                                 {row.count.toLocaleString('zh-CN')}
                               </strong>{' '}
                               条（{sharePct}%）
@@ -371,7 +501,10 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                         </div>
                         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-bg-tertiary">
                           <div
-                            className="h-full rounded-full bg-accent transition-all"
+                            className={clsx(
+                              'h-full rounded-full transition-all',
+                              rareMeta ? rareMeta.barClass : 'bg-accent',
+                            )}
                             style={{ width: `${barPct}%` }}
                           />
                         </div>
@@ -388,7 +521,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 <div>
                   <h2 className="text-sm font-semibold text-text-primary">各钓鱼模式统计对比</h2>
                   <p className="mt-0.5 text-xs text-text-muted">
-                    对比定点、海岸巡逻、星空街市绕桥与常驻自动提竿的累计渔获、金边占比与单位时间效率。
+                    对比定点、海岸巡逻、星空街市绕桥与常驻自动提竿的累计渔获、紫金品质产出与单位时间效率。
                   </p>
                 </div>
                 {totals?.first_recorded_at && (
@@ -399,44 +532,56 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               </div>
 
               <div className="mt-4 divide-y divide-border rounded-lg border border-border bg-bg-primary px-4">
-                {modeRows.map(({ mode, meta, record, cph, goldRate: modeGoldRate }) => (
-                  <div
-                    key={mode}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={clsx('rounded px-1.5 py-0.5 text-[11px] font-medium', meta.tone)}>
-                          {meta.shortLabel}
+                {modeRows.map(
+                  ({ mode, meta, record, goldQuality, purpleQuality, cph, goldRate: modeGoldRate }) => (
+                    <div
+                      key={mode}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={clsx('rounded px-1.5 py-0.5 text-[11px] font-medium', meta.tone)}>
+                            {meta.shortLabel}
+                          </span>
+                          <span className="font-medium text-text-primary">{meta.label}</span>
+                          <span className="rounded-md bg-bg-tertiary px-2 py-0.5 text-xs tabular-nums text-text-secondary">
+                            {record.sessions} 次
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-text-muted">{meta.desc}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-text-secondary">
+                        <span>
+                          钓获{' '}
+                          <strong className="font-semibold text-accent">
+                            {record.catches.toLocaleString('zh-CN')}
+                          </strong>{' '}
+                          条
                         </span>
-                        <span className="font-medium text-text-primary">{meta.label}</span>
-                        <span className="rounded-md bg-bg-tertiary px-2 py-0.5 text-xs tabular-nums text-text-secondary">
-                          {record.sessions} 次
+                        {goldQuality > 0 && (
+                          <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
+                            金色 {goldQuality.toLocaleString('zh-CN')}
+                          </span>
+                        )}
+                        {purpleQuality > 0 && (
+                          <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
+                            紫色 {purpleQuality.toLocaleString('zh-CN')}
+                          </span>
+                        )}
+                        {record.gold_catches > 0 && (
+                          <span className="text-amber-600/80 dark:text-amber-300/80">
+                            金边 {record.gold_catches}（{modeGoldRate}%）
+                          </span>
+                        )}
+                        {cph > 0 && <span>{cph} 条/小时</span>}
+                        <span>耗时 {formatDuration(record.duration_secs)}</span>
+                        <span className="text-text-muted">
+                          最近：{formatDateTime(record.last_run_at)}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-xs text-text-muted">{meta.desc}</p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-text-secondary">
-                      <span>
-                        钓获{' '}
-                        <strong className="font-semibold text-accent">
-                          {record.catches.toLocaleString('zh-CN')}
-                        </strong>{' '}
-                        条
-                      </span>
-                      {record.gold_catches > 0 && (
-                        <span className="text-amber-600 dark:text-amber-300">
-                          金边 {record.gold_catches}（{modeGoldRate}%）
-                        </span>
-                      )}
-                      {cph > 0 && <span>{cph} 条/小时</span>}
-                      <span>耗时 {formatDuration(record.duration_secs)}</span>
-                      <span className="text-text-muted">
-                        最近：{formatDateTime(record.last_run_at)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  ),
+                )}
               </div>
             </div>
           </div>

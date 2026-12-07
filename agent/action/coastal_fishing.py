@@ -1730,6 +1730,7 @@ class CoastalFishingAction(CustomAction):
                                 catches += 1
                                 if best_fish.is_gold:
                                     gold_catches += 1
+                                stats_tracker.note_catch_rarity(c_name, c_rarity)
                                 stats_tracker.sync(
                                     casts=casts,
                                     catches=catches,
@@ -2214,7 +2215,7 @@ class CoastalFishingAction(CustomAction):
         gold_note_end = f"（含金边 {gold_catches} 次）" if gold_catches > 0 else ""
         eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
         turn_note_end = f"，折返 {turnarounds} 次" if turnarounds > 0 else ""
-        harvest_summary = format_harvest_summary(harvest_counts, catches)
+        harvest_summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
         harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
         runtime.log(
             f"海岸巡逻自动钓鱼结束：共抛竿 {casts} 次，完成收竿 {catches} 次{gold_note_end}{turn_note_end}{eat_note_end}{harvest_note}。"

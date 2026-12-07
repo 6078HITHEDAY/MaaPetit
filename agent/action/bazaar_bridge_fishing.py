@@ -997,6 +997,7 @@ class BazaarBridgeFishingAction(CustomAction):
         avoid_competition: bool = True,
         harvest_counts: Counter[str],
         stats: Counter[str] | None = None,
+        stats_tracker: FishingSessionTracker | None = None,
     ) -> tuple[str, int, int, int]:
         """Clear all reachable near-half canal fish at the current bridge corner spot."""
         catches_added = 0
@@ -1237,6 +1238,8 @@ class BazaarBridgeFishingAction(CustomAction):
                 catches_added += 1
                 if stats is not None and target.is_gold:
                     stats["gold_catches"] += 1
+                if stats_tracker is not None:
+                    stats_tracker.note_catch_rarity(c_name, c_rarity)
                 consecutive_misses = 0
             else:
                 if stats is not None:
@@ -1578,6 +1581,7 @@ class BazaarBridgeFishingAction(CustomAction):
                         avoid_competition=avoid_competition,
                         harvest_counts=harvest_counts,
                         stats=spot_stats,
+                        stats_tracker=stats_tracker,
                     )
                     catches += c_add
                     casts += cast_add
@@ -1686,7 +1690,11 @@ class BazaarBridgeFishingAction(CustomAction):
         eat_summary = f"，自动进食 {eats} 次" if eats > 0 else ""
         cross_summary = f"，过桥切换 {crossings} 次" if crossings > 0 else ""
         avoid_summary = f"，抢鱼回避 {avoided_spots} 次" if avoided_spots > 0 else ""
-        harvest_summary = format_harvest_summary(harvest_counts, catches) if record_harvest else ""
+        harvest_summary = (
+            format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
+            if record_harvest
+            else ""
+        )
         harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
         runtime.log(
             f"星空街市绕桥钓鱼结束：共抛竿 {casts} 次，成功钓获 {catches} 条{cross_summary}{avoid_summary}{eat_summary}{harvest_note}。"

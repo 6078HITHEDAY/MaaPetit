@@ -1729,10 +1729,12 @@ class Exploration(Runtime):
                             if result.used_background:
                                 assist_bg_reels += 1
                             caught_name = None
+                            catch_rarity = None
                             if result.outcome in ("caught", "new_catch"):
                                 try:
-                                    from fishing_vision import recognize_catch_name
+                                    from fishing_vision import inspect_catch_toast_rarity, recognize_catch_name
 
+                                    catch_rarity, _ = inspect_catch_toast_rarity(result.catch_toast_frames)
                                     caught_name = recognize_catch_name(
                                         self,
                                         dialogue_frame=result.dialogue_frame,
@@ -1750,6 +1752,7 @@ class Exploration(Runtime):
                                     )
                                 assist_fishing_tracker.record_catch(
                                     caught_name,
+                                    rarity=catch_rarity,
                                     is_new=(result.outcome == "new_catch"),
                                     red_pauses=result.red_events,
                                     casts=reels,

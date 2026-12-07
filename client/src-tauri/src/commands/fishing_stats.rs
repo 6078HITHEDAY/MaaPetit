@@ -34,6 +34,8 @@ fn empty_stats(key: &str) -> Value {
             "total_casts": 0,
             "total_catches": 0,
             "total_gold_catches": 0,
+            "total_purple_catches": 0,
+            "total_gold_rarity_catches": 0,
             "total_new_catches": 0,
             "total_unidentified_catches": 0,
             "total_eats": 0,

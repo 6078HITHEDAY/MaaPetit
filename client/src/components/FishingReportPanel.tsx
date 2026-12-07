@@ -13,6 +13,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import { petitServerDayKey } from '@/stores/accountStateStore';
+import {
+  countFishMapByRarity,
+  FISH_RARITY_META,
+  formatFishSelectOption,
+  getFishRarity,
+  raritySortRank,
+  type FishRarity,
+} from '@/utils/fishRarity';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Card, Segmented, Stat } from './ui/FeaturePage';
 
@@ -24,6 +32,8 @@ export interface FishingModeBucket {
   casts: number;
   catches: number;
   gold_catches: number;
+  purple_catches?: number;
+  gold_rarity_catches?: number;
   new_catches: number;
   unidentified_catches: number;
   eats: number;
@@ -46,6 +56,8 @@ export interface FishingSessionEntry {
   casts: number;
   catches: number;
   gold_catches: number;
+  purple_catches?: number;
+  gold_rarity_catches?: number;
   new_catches: number;
   unidentified_catches?: number;
   eats: number;
@@ -54,6 +66,7 @@ export interface FishingSessionEntry {
   red_pauses?: number;
   record_harvest?: boolean;
   fish?: Record<string, number>;
+  fish_rarity?: Record<string, string>;
   meta?: Record<string, unknown>;
 }
 
@@ -63,6 +76,8 @@ export interface FishingDaySummary {
   casts?: number;
   catches?: number;
   gold_catches?: number;
+  purple_catches?: number;
+  gold_rarity_catches?: number;
   new_catches?: number;
   unidentified_catches?: number;
   eats?: number;
@@ -75,6 +90,7 @@ export interface FishingDaySummary {
 export interface FishingDayDoc {
   summary?: FishingDaySummary;
   fish?: Record<string, number>;
+  fish_rarity?: Record<string, string>;
   sessions?: FishingSessionEntry[];
 }
 
@@ -86,6 +102,8 @@ export interface FishingTotals {
   total_casts: number;
   total_catches: number;
   total_gold_catches: number;
+  total_purple_catches?: number;
+  total_gold_rarity_catches?: number;
   total_new_catches: number;
   total_unidentified_catches: number;
   total_eats: number;
@@ -93,8 +111,30 @@ export interface FishingTotals {
   total_timeouts: number;
   total_duration_secs: number;
   best_catches_per_hour: number;
-  fish?: Record<string, { count: number; last_caught_at?: string | null }>;
+  fish?: Record<string, { count: number; last_caught_at?: string | null; rarity?: string | null }>;
   by_mode?: Record<string, FishingModeBucket>;
+}
+
+export function FishRarityBadge({
+  rarity,
+  verbose = false,
+}: {
+  rarity: FishRarity;
+  verbose?: boolean;
+}) {
+  if (rarity === 'normal') return null;
+  const meta = FISH_RARITY_META[rarity];
+  return (
+    <span
+      title={meta.label}
+      className={clsx(
+        'inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-bold leading-none',
+        meta.badgeClass,
+      )}
+    >
+      {verbose ? meta.label : meta.short}
+    </span>
+  );
 }
 
 export interface FishingStatsAccount {
@@ -176,7 +216,7 @@ export function calcCatchesPerHour(catches: number, durationSecs: number): numbe
   return Number((catches / (durationSecs / 3600)).toFixed(1));
 }
 
-type ChartMetric = 'catches' | 'gold' | 'duration' | 'rate';
+type ChartMetric = 'catches' | 'rare' | 'duration' | 'rate';
 type ModeFilter = 'all' | FishingMode;
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -204,10 +244,24 @@ function formatCompactCount(val: number): string {
   return val.toLocaleString('zh-CN');
 }
 
+function dayRarityCounts(
+  day: FishingDayDoc | undefined,
+  knownRarity: Record<string, string>,
+): { gold: number; purple: number } {
+  if (!day) return { gold: 0, purple: 0 };
+  const mergedHint = day.fish_rarity ? { ...knownRarity, ...day.fish_rarity } : knownRarity;
+  const fromNames = countFishMapByRarity(day.fish, mergedHint);
+  return {
+    gold: Math.max(fromNames.gold, day.summary?.gold_rarity_catches ?? 0),
+    purple: Math.max(fromNames.purple, day.summary?.purple_catches ?? 0),
+  };
+}
+
 function dayMetricValue(
   day: FishingDayDoc | undefined,
   metric: ChartMetric,
   fishFilter: string,
+  knownRarity: Record<string, string>,
 ): number {
   if (!day) return 0;
   if (fishFilter !== 'all' && metric === 'catches') {
@@ -216,7 +270,10 @@ function dayMetricValue(
   const s = day.summary;
   if (!s) return 0;
   if (metric === 'catches') return s.catches ?? 0;
-  if (metric === 'gold') return s.gold_catches ?? 0;
+  if (metric === 'rare') {
+    const rc = dayRarityCounts(day, knownRarity);
+    return rc.gold + rc.purple;
+  }
   if (metric === 'duration') return Math.round((s.duration_secs ?? 0) / 60);
   return calcCatchesPerHour(s.catches ?? 0, s.duration_secs ?? 0);
 }
@@ -256,6 +313,23 @@ export function FishingReportPanel({
     return (weekday + 6) % 7;
   }, [monthDays.length, monthKey]);
 
+  const knownFishRarity = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const [name, info] of Object.entries(data?.stats?.totals?.fish ?? {})) {
+      if (info?.rarity === 'gold' || info?.rarity === 'purple') {
+        map[name] = info.rarity;
+      }
+    }
+    for (const dayDoc of Object.values(daysMap)) {
+      for (const [name, r] of Object.entries(dayDoc.fish_rarity ?? {})) {
+        if (r === 'gold' || (r === 'purple' && map[name] !== 'gold')) {
+          map[name] = r;
+        }
+      }
+    }
+    return map;
+  }, [data?.stats?.totals?.fish, daysMap]);
+
   const availableSpecies = useMemo(() => {
     const totals = new Map<string, number>();
     for (const dayDoc of Object.values(daysMap)) {
@@ -263,13 +337,20 @@ export function FishingReportPanel({
         if (qty > 0) totals.set(name, (totals.get(name) ?? 0) + qty);
       }
     }
-    return [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
-  }, [daysMap]);
+    return [...totals.entries()].sort((a, b) => {
+      const ra = raritySortRank(getFishRarity(a[0], knownFishRarity[a[0]]));
+      const rb = raritySortRank(getFishRarity(b[0], knownFishRarity[b[0]]));
+      if (ra !== rb) return ra - rb;
+      return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
+    });
+  }, [daysMap, knownFishRarity]);
 
   const monthTotals = useMemo(() => {
     let casts = 0;
     let catches = 0;
     let gold = 0;
+    let goldQuality = 0;
+    let purpleQuality = 0;
     let newCatches = 0;
     let eats = 0;
     let escaped = 0;
@@ -283,10 +364,13 @@ export function FishingReportPanel({
       const doc = daysMap[day];
       if (!doc) continue;
       const s = doc.summary ?? {};
+      const rc = dayRarityCounts(doc, knownFishRarity);
       if ((s.sessions ?? doc.sessions?.length ?? 0) > 0) activeDays += 1;
       casts += s.casts ?? 0;
       catches += s.catches ?? 0;
       gold += s.gold_catches ?? 0;
+      goldQuality += rc.gold;
+      purpleQuality += rc.purple;
       newCatches += s.new_catches ?? 0;
       eats += s.eats ?? 0;
       escaped += s.escaped ?? 0;
@@ -307,6 +391,8 @@ export function FishingReportPanel({
       casts,
       catches,
       gold,
+      goldQuality,
+      purpleQuality,
       newCatches,
       eats,
       escaped,
@@ -319,18 +405,18 @@ export function FishingReportPanel({
       goldRate: catches > 0 ? Math.round((gold / catches) * 100) : 0,
       cph: calcCatchesPerHour(catches, durationSecs),
     };
-  }, [daysMap, fishFilter, monthDays]);
+  }, [daysMap, fishFilter, knownFishRarity, monthDays]);
 
   const selectedDoc = daysMap[selectedDay];
 
   const chartPeak = useMemo(() => {
     let maxVal = 1;
     for (const day of monthDays) {
-      const v = dayMetricValue(daysMap[day], metric, fishFilter);
+      const v = dayMetricValue(daysMap[day], metric, fishFilter, knownFishRarity);
       if (v > maxVal) maxVal = v;
     }
     return maxVal;
-  }, [daysMap, fishFilter, metric, monthDays]);
+  }, [daysMap, fishFilter, knownFishRarity, metric, monthDays]);
 
   const calendarPeak = useMemo(() => {
     let maxVal = 1;
@@ -343,10 +429,25 @@ export function FishingReportPanel({
     return maxVal;
   }, [daysMap, fishFilter, monthDays]);
 
+  const selectedDayRarityMap = useMemo(
+    () => (selectedDoc?.fish_rarity ? { ...knownFishRarity, ...selectedDoc.fish_rarity } : knownFishRarity),
+    [knownFishRarity, selectedDoc?.fish_rarity],
+  );
+
+  const selectedDayRarityCounts = useMemo(
+    () => dayRarityCounts(selectedDoc, knownFishRarity),
+    [knownFishRarity, selectedDoc],
+  );
+
   const selectedDayFish = useMemo(() => {
     const entries = Object.entries(selectedDoc?.fish ?? {}).filter(([, qty]) => qty > 0);
-    return entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
-  }, [selectedDoc?.fish]);
+    return entries.sort((a, b) => {
+      const ra = raritySortRank(getFishRarity(a[0], selectedDayRarityMap[a[0]]));
+      const rb = raritySortRank(getFishRarity(b[0], selectedDayRarityMap[b[0]]));
+      if (ra !== rb) return ra - rb;
+      return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
+    });
+  }, [selectedDoc?.fish, selectedDayRarityMap]);
 
   const filteredSessions = useMemo(() => {
     const raw = [...(selectedDoc?.sessions ?? [])].reverse();
@@ -360,7 +461,8 @@ export function FishingReportPanel({
   }, [fishFilter, modeFilter, selectedDoc?.sessions]);
 
   const activeHoverDay = hoverDay ?? selectedDay;
-  const activeHoverVal = dayMetricValue(daysMap[activeHoverDay], metric, fishFilter);
+  const activeHoverVal = dayMetricValue(daysMap[activeHoverDay], metric, fishFilter, knownFishRarity);
+  const activeHoverRarity = dayRarityCounts(daysMap[activeHoverDay], knownFishRarity);
 
   const handleExportJson = () => {
     if (!data?.stats) return;
@@ -480,7 +582,29 @@ export function FishingReportPanel({
               <span className="text-xs font-normal text-text-secondary">条</span>
             </>
           }
-          detail={`金边 ${monthTotals.gold} 条（${monthTotals.goldRate}%）· 新图鉴 ${monthTotals.newCatches} 次`}
+          detail={
+            <span className="inline-flex flex-wrap items-center gap-x-1.5">
+              <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
+                金色 {monthTotals.goldQuality.toLocaleString('zh-CN')}
+              </span>
+              <span>·</span>
+              <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
+                紫色 {monthTotals.purpleQuality.toLocaleString('zh-CN')}
+              </span>
+              {monthTotals.gold > 0 && (
+                <>
+                  <span>·</span>
+                  <span>金边 {monthTotals.gold}</span>
+                </>
+              )}
+              {monthTotals.newCatches > 0 && (
+                <>
+                  <span>·</span>
+                  <span>新图鉴 {monthTotals.newCatches}</span>
+                </>
+              )}
+            </span>
+          }
         />
         <Stat
           label="本月抛竿与成功率"
@@ -510,20 +634,27 @@ export function FishingReportPanel({
           value={
             fishFilter === 'all' ? (
               monthTotals.topSpecies ? (
-                <>
-                  {monthTotals.topSpecies[0]}{' '}
+                <span className="inline-flex items-center gap-1.5">
+                  <FishRarityBadge
+                    rarity={getFishRarity(
+                      monthTotals.topSpecies[0],
+                      knownFishRarity[monthTotals.topSpecies[0]],
+                    )}
+                  />
+                  <span>{monthTotals.topSpecies[0]}</span>
                   <span className="text-xs font-normal text-accent">
                     ×{monthTotals.topSpecies[1]}
                   </span>
-                </>
+                </span>
               ) : (
                 <span className="text-base font-normal text-text-muted">暂无识别</span>
               )
             ) : (
-              <>
-                {monthTotals.filteredFishTotal.toLocaleString('zh-CN')}{' '}
+              <span className="inline-flex items-center gap-1.5">
+                <FishRarityBadge rarity={getFishRarity(fishFilter, knownFishRarity[fishFilter])} />
+                <span>{monthTotals.filteredFishTotal.toLocaleString('zh-CN')}</span>
                 <span className="text-xs font-normal text-text-secondary">条</span>
-              </>
+              </span>
             )
           }
           detail={
@@ -566,7 +697,10 @@ export function FishingReportPanel({
                 const ratio = intensityRaw > 0 ? Math.min(1, intensityRaw / calendarPeak) : 0;
                 const isSelected = day === selectedDay;
                 const isToday = day === todayKey;
-                const hasGold = (s?.gold_catches ?? 0) > 0;
+                const rc = dayRarityCounts(doc, knownFishRarity);
+                const hasGoldFish = rc.gold > 0;
+                const hasPurpleFish = rc.purple > 0;
+                const hasGoldShadow = (s?.gold_catches ?? 0) > 0;
                 return (
                   <button
                     key={day}
@@ -597,11 +731,25 @@ export function FishingReportPanel({
                       >
                         {dayNum}
                       </span>
-                      {hasGold && (
-                        <span
-                          className="h-1.5 w-1.5 rounded-full bg-amber-400"
-                          title={`当日金边鱼获 ${s!.gold_catches} 条`}
-                        />
+                      {(hasGoldFish || hasPurpleFish || hasGoldShadow) && (
+                        <span className="inline-flex items-center gap-0.5">
+                          {(hasGoldFish || hasGoldShadow) && (
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-amber-400"
+                              title={
+                                hasGoldFish
+                                  ? `当日金色品质 ${rc.gold} 条${hasGoldShadow ? ` · 金边鱼影 ${s!.gold_catches} 条` : ''}`
+                                  : `当日金边鱼影 ${s!.gold_catches} 条`
+                              }
+                            />
+                          )}
+                          {hasPurpleFish && (
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-purple-400"
+                              title={`当日紫色品质 ${rc.purple} 条`}
+                            />
+                          )}
+                        </span>
                       )}
                     </div>
                     <div className="truncate text-[10px] font-medium tabular-nums text-text-secondary">
@@ -637,7 +785,7 @@ export function FishingReportPanel({
               options={
                 [
                   ['catches', '钓获'],
-                  ['gold', '金边'],
+                  ['rare', '紫金'],
                   ['duration', '时长'],
                   ['rate', '效率'],
                 ] as const
@@ -650,7 +798,24 @@ export function FishingReportPanel({
               <span className="tabular-nums">{activeHoverDay}</span>
               <span className="font-medium tabular-nums text-text-primary">
                 {metric === 'catches' && `${activeHoverVal.toLocaleString('zh-CN')} 条`}
-                {metric === 'gold' && `${activeHoverVal.toLocaleString('zh-CN')} 条金边`}
+                {metric === 'rare' && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{activeHoverVal.toLocaleString('zh-CN')} 条</span>
+                    {activeHoverVal > 0 && (
+                      <span className="text-[11px] font-normal">
+                        （
+                        <span className={FISH_RARITY_META.gold.textClass}>
+                          金 {activeHoverRarity.gold}
+                        </span>
+                        {' · '}
+                        <span className={FISH_RARITY_META.purple.textClass}>
+                          紫 {activeHoverRarity.purple}
+                        </span>
+                        ）
+                      </span>
+                    )}
+                  </span>
+                )}
                 {metric === 'duration' && `${activeHoverVal.toLocaleString('zh-CN')} 分钟`}
                 {metric === 'rate' && `${activeHoverVal} 条/小时`}
               </span>
@@ -660,7 +825,7 @@ export function FishingReportPanel({
               onMouseLeave={() => setHoverDay(null)}
             >
               {monthDays.map((day) => {
-                const val = dayMetricValue(daysMap[day], metric, fishFilter);
+                const val = dayMetricValue(daysMap[day], metric, fishFilter, knownFishRarity);
                 const heightPct = val > 0 ? Math.max(4, Math.round((val / chartPeak) * 100)) : 0;
                 const isSelected = day === selectedDay;
                 const isHovered = day === hoverDay;
@@ -676,13 +841,21 @@ export function FishingReportPanel({
                     <div
                       className={clsx(
                         'w-full rounded-t transition-all',
-                        isSelected
-                          ? 'bg-accent'
-                          : isHovered
-                            ? 'bg-accent/80'
-                            : val > 0
-                              ? 'bg-accent/45 group-hover:bg-accent/70'
-                              : 'bg-border/35',
+                        metric === 'rare'
+                          ? isSelected
+                            ? 'bg-purple-500'
+                            : isHovered
+                              ? 'bg-purple-500/80'
+                              : val > 0
+                                ? 'bg-purple-500/50 group-hover:bg-purple-500/75'
+                                : 'bg-border/35'
+                          : isSelected
+                            ? 'bg-accent'
+                            : isHovered
+                              ? 'bg-accent/80'
+                              : val > 0
+                                ? 'bg-accent/45 group-hover:bg-accent/70'
+                                : 'bg-border/35',
                       )}
                       style={{ height: val > 0 ? `${heightPct}%` : '2px' }}
                     />
@@ -726,7 +899,7 @@ export function FishingReportPanel({
                 <option value="all">全部鱼种</option>
                 {availableSpecies.map(([name, total]) => (
                   <option key={name} value={name}>
-                    {name}（累计 {formatCompactCount(total)}）
+                    {formatFishSelectOption(name, total, knownFishRarity[name])}
                   </option>
                 ))}
               </select>
@@ -774,13 +947,41 @@ export function FishingReportPanel({
           {/* 当日鱼种标签墙 */}
           {(selectedDayFish.length > 0 || (selectedDoc?.summary?.unidentified_catches ?? 0) > 0) && (
             <div className="rounded-lg border border-border/80 bg-bg-primary/60 p-3">
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-text-secondary">
-                <Fish className="h-3.5 w-3.5 text-accent" />
-                <span>当日钓获鱼种汇总（点击可筛选趋势）</span>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-text-secondary">
+                <div className="flex items-center gap-1.5">
+                  <Fish className="h-3.5 w-3.5 text-accent" />
+                  <span>当日钓获鱼种汇总（点击可筛选趋势）</span>
+                </div>
+                {(selectedDayRarityCounts.gold > 0 || selectedDayRarityCounts.purple > 0) && (
+                  <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                    {selectedDayRarityCounts.gold > 0 && (
+                      <span
+                        className={clsx(
+                          'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold',
+                          FISH_RARITY_META.gold.badgeClass,
+                        )}
+                      >
+                        金色 {selectedDayRarityCounts.gold.toLocaleString('zh-CN')} 条
+                      </span>
+                    )}
+                    {selectedDayRarityCounts.purple > 0 && (
+                      <span
+                        className={clsx(
+                          'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold',
+                          FISH_RARITY_META.purple.badgeClass,
+                        )}
+                      >
+                        紫色 {selectedDayRarityCounts.purple.toLocaleString('zh-CN')} 条
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {selectedDayFish.map(([name, qty]) => {
                   const active = fishFilter === name;
+                  const rarity = getFishRarity(name, selectedDayRarityMap[name]);
+                  const rareMeta = rarity !== 'normal' ? FISH_RARITY_META[rarity] : null;
                   return (
                     <button
                       key={name}
@@ -792,13 +993,18 @@ export function FishingReportPanel({
                       }}
                       className={clsx(
                         'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors',
-                        active
-                          ? 'border-accent bg-accent/15 font-medium text-accent'
-                          : 'border-border bg-bg-secondary text-text-primary hover:border-accent/50',
+                        rareMeta
+                          ? active
+                            ? rareMeta.chipActiveClass
+                            : rareMeta.chipClass
+                          : active
+                            ? 'border-accent bg-accent/15 font-medium text-accent'
+                            : 'border-border bg-bg-secondary text-text-primary hover:border-accent/50',
                       )}
                     >
+                      <FishRarityBadge rarity={rarity} />
                       <span>{name}</span>
-                      <span className="font-semibold text-accent">
+                      <span className={rareMeta ? rareMeta.countClass : 'font-semibold text-accent'}>
                         ×{qty.toLocaleString('zh-CN')}
                       </span>
                     </button>
@@ -835,9 +1041,26 @@ export function FishingReportPanel({
                   desc: '',
                   tone: 'bg-bg-tertiary text-text-secondary',
                 };
+                const sessionRarityMap = session.fish_rarity
+                  ? { ...selectedDayRarityMap, ...session.fish_rarity }
+                  : selectedDayRarityMap;
+                const sessionRarityCounts = countFishMapByRarity(session.fish, sessionRarityMap);
+                const sessionGoldQuality = Math.max(
+                  sessionRarityCounts.gold,
+                  session.gold_rarity_catches ?? 0,
+                );
+                const sessionPurpleQuality = Math.max(
+                  sessionRarityCounts.purple,
+                  session.purple_catches ?? 0,
+                );
                 const sessionFish = Object.entries(session.fish ?? {})
                   .filter(([, qty]) => qty > 0)
-                  .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
+                  .sort((a, b) => {
+                    const ra = raritySortRank(getFishRarity(a[0], sessionRarityMap[a[0]]));
+                    const rb = raritySortRank(getFishRarity(b[0], sessionRarityMap[b[0]]));
+                    if (ra !== rb) return ra - rb;
+                    return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
+                  });
                 const cph = calcCatchesPerHour(session.catches, session.duration_secs);
                 return (
                   <div key={session.id} className="space-y-2 px-4 py-3">
@@ -889,8 +1112,18 @@ export function FishingReportPanel({
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-text-secondary">
                           <span>耗时 {formatDuration(session.duration_secs)}</span>
                           {cph > 0 && <span>效率 {cph} 条/小时</span>}
+                          {sessionGoldQuality > 0 && (
+                            <span className={clsx('font-medium', FISH_RARITY_META.gold.textClass)}>
+                              金色 {sessionGoldQuality} 条
+                            </span>
+                          )}
+                          {sessionPurpleQuality > 0 && (
+                            <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
+                              紫色 {sessionPurpleQuality} 条
+                            </span>
+                          )}
                           {session.gold_catches > 0 && (
-                            <span className="text-amber-600 dark:text-amber-300">
+                            <span className="text-amber-600/80 dark:text-amber-300/80">
                               金边 {session.gold_catches} 条
                             </span>
                           )}
@@ -908,19 +1141,32 @@ export function FishingReportPanel({
                     </div>
                     {(sessionFish.length > 0 || (session.unidentified_catches ?? 0) > 0) && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {sessionFish.map(([name, qty]) => (
-                          <button
-                            key={name}
-                            type="button"
-                            onClick={() => {
-                              setFishFilter(name);
-                              setMetric('catches');
-                            }}
-                            className="rounded-md border border-accent/25 bg-accent/10 px-2 py-0.5 text-xs font-medium tabular-nums text-accent transition-colors hover:bg-accent/20"
-                          >
-                            {name} ×{qty.toLocaleString('zh-CN')}
-                          </button>
-                        ))}
+                        {sessionFish.map(([name, qty]) => {
+                          const rarity = getFishRarity(name, sessionRarityMap[name]);
+                          const rareMeta = rarity !== 'normal' ? FISH_RARITY_META[rarity] : null;
+                          return (
+                            <button
+                              key={name}
+                              type="button"
+                              onClick={() => {
+                                setFishFilter(name);
+                                setMetric('catches');
+                              }}
+                              className={clsx(
+                                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium tabular-nums transition-colors',
+                                rareMeta
+                                  ? rareMeta.chipClass
+                                  : 'border-border bg-bg-secondary text-text-secondary hover:border-accent/45 hover:text-text-primary',
+                              )}
+                            >
+                              <FishRarityBadge rarity={rarity} />
+                              <span>{name}</span>
+                              <span className={rareMeta ? rareMeta.countClass : 'text-accent'}>
+                                ×{qty.toLocaleString('zh-CN')}
+                              </span>
+                            </button>
+                          );
+                        })}
                         {(session.unidentified_catches ?? 0) > 0 && (
                           <span className="rounded-md border border-dashed border-border bg-bg-secondary px-2 py-0.5 text-xs tabular-nums text-text-muted">
                             未识别 ×{session.unidentified_catches}
