@@ -65,7 +65,7 @@ export function ScheduleButton({
           <div className="font-medium">
             {t('schedule.executingPolicy', { name: scheduleExecution.policyName })}
           </div>
-          <div className="text-white/80 mt-0.5">
+          <div className="opacity-80 mt-0.5">
             {t('schedule.startedAt', {
               time: formatStartTime(scheduleExecution.startTime),
             })}

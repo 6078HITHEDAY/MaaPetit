@@ -64,10 +64,31 @@ function contrastRatio(a: string, b: string): number {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-/** 白字在强调色上看不清时改用深色字，自定义强调色同样适用。 */
-function onAccentColor(hex: string): string {
-  const luminance = relativeLuminance(hex);
-  return 1.05 / (luminance + 0.05) >= 4.5 ? '#ffffff' : '#16181d';
+function apcaLuminance(hex: string): number {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return 0.5;
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const y = 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.072175 * b ** 2.4;
+  return y < 0.022 ? y + (0.022 - y) ** 1.414 : y;
+}
+
+function apcaAbsContrast(textHex: string, bgHex: string): number {
+  const yt = apcaLuminance(textHex);
+  const yb = apcaLuminance(bgHex);
+  if (yb > yt) {
+    const sapc = (yb ** 0.56 - yt ** 0.57) * 1.14;
+    return sapc >= 0.1 ? (sapc - 0.027) * 100 : 0;
+  }
+  const sapc = (yb ** 0.65 - yt ** 0.62) * 1.14;
+  return sapc <= -0.1 ? Math.abs((sapc + 0.027) * 100) : 0;
+}
+
+/** 按 APCA 感知对比度为强调色底面挑选更清晰的白字或深色字（含自定义强调色）。 */
+export function onAccentColor(hex: string): string {
+  return apcaAbsContrast('#ffffff', hex) >= apcaAbsContrast('#16181d', hex)
+    ? '#ffffff'
+    : '#16181d';
 }
 
 /** 日志信息色跟随当前主题强调色，若自定义强调色在当前背景下对比度不足则回退为可读天蓝色。 */

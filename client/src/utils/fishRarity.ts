@@ -308,7 +308,7 @@ export const FISH_RARITY_META: Record<
       'border-amber-500 bg-amber-500/25 font-medium text-amber-800 ring-1 ring-amber-500/50 dark:text-amber-200',
     countClass: 'font-semibold text-amber-700 dark:text-amber-300',
     barClass: 'bg-amber-500 dark:bg-amber-400',
-    textClass: 'text-amber-600 dark:text-amber-300',
+    textClass: 'text-amber-700 dark:text-amber-300',
   },
   purple: {
     short: '紫',
@@ -321,6 +321,6 @@ export const FISH_RARITY_META: Record<
       'border-purple-500 bg-purple-500/25 font-medium text-purple-800 ring-1 ring-purple-500/50 dark:text-purple-200',
     countClass: 'font-semibold text-purple-700 dark:text-purple-300',
     barClass: 'bg-purple-500 dark:bg-purple-400',
-    textClass: 'text-purple-600 dark:text-purple-300',
+    textClass: 'text-purple-700 dark:text-purple-300',
   },
 };

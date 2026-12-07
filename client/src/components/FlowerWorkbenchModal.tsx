@@ -730,7 +730,7 @@ export function FlowerWorkbenchModal({
                         className={clsx(
                           'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
                           active
-                            ? 'bg-white/20 text-on-accent'
+                            ? 'bg-current/15 text-on-accent'
                             : 'bg-bg-primary text-text-secondary',
                         )}
                       >
@@ -813,7 +813,7 @@ export function FlowerWorkbenchModal({
                           className={clsx(
                             'rounded-full px-2 py-0.5 text-xs font-medium tabular-nums',
                             active
-                              ? 'bg-white/20 text-on-accent'
+                              ? 'bg-current/15 text-on-accent'
                               : famOwned === tiers.length
                                 ? 'bg-success/15 text-success'
                                 : 'bg-bg-tertiary text-text-secondary',
@@ -1416,13 +1416,13 @@ export function FlowerWorkbenchModal({
                                       ) : (
                                         <span
                                           className={clsx(
-                                            'mt-0.5 inline-flex items-center gap-0.5 rounded bg-black/22 px-1 py-0.5 font-mono font-semibold leading-none',
+                                            'mt-0.5 inline-flex items-center gap-0.5 rounded bg-black/65 px-1 py-0.5 font-mono font-semibold text-white leading-none',
                                             denseGrid ? 'text-[8px]' : 'text-[10px]',
                                           )}
                                         >
                                           ×{info?.targetJudgments ?? 0}
                                           {(info?.byproductJudgments ?? 0) > 0 && (
-                                            <span className="text-amber-200">
+                                            <span className="text-amber-300">
                                               +{info?.byproductJudgments}
                                             </span>
                                           )}

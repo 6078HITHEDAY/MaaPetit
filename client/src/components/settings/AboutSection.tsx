@@ -106,7 +106,7 @@ export function AboutSection() {
               resolvedContent.iconPath && 'hidden',
             )}
           >
-            <span className="text-3xl font-bold text-white">
+            <span className="text-3xl font-bold text-on-accent">
               {projectName.charAt(0).toUpperCase()}
             </span>
           </div>

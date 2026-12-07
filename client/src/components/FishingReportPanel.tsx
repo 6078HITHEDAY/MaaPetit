@@ -166,7 +166,7 @@ export const MODE_META: Record<
     label: '定点自动钓鱼',
     shortLabel: '定点钓鱼',
     desc: '原地抛竿、可选落点瞄准鱼影与红线控线',
-    tone: 'bg-sky-500/15 text-sky-600 dark:text-sky-300',
+    tone: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   },
   coastal: {
     label: '海岸巡逻自动钓鱼',
@@ -178,13 +178,13 @@ export const MODE_META: Record<
     label: '星空街市绕桥钓鱼',
     shortLabel: '街市绕桥',
     desc: '拱桥四点位自动巡游、抢鱼回避与闭环垂钓',
-    tone: 'bg-purple-500/15 text-purple-600 dark:text-purple-300',
+    tone: 'bg-purple-500/15 text-purple-700 dark:text-purple-300',
   },
   assist: {
     label: '常驻辅助自动提竿',
     shortLabel: '常驻提竿',
     desc: '手动抛竿期间自动检测咬钩、控线收竿并记录渔获',
-    tone: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+    tone: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
   },
 };
 
@@ -717,7 +717,7 @@ export function FishingReportPanel({
                     style={
                       !isSelected && ratio > 0
                         ? {
-                            backgroundColor: `color-mix(in srgb, var(--accent) ${Math.round(8 + ratio * 20)}%, transparent)`,
+                            backgroundColor: `color-mix(in srgb, var(--color-accent) ${Math.round(8 + ratio * 20)}%, transparent)`,
                           }
                         : undefined
                     }
@@ -1123,7 +1123,7 @@ export function FishingReportPanel({
                             </span>
                           )}
                           {session.gold_catches > 0 && (
-                            <span className="text-amber-600/80 dark:text-amber-300/80">
+                            <span className="font-medium text-amber-700 dark:text-amber-300">
                               金边 {session.gold_catches} 条
                             </span>
                           )}

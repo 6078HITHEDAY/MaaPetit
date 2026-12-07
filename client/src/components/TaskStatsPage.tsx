@@ -569,7 +569,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                           </span>
                         )}
                         {record.gold_catches > 0 && (
-                          <span className="text-amber-600/80 dark:text-amber-300/80">
+                          <span className="font-medium text-amber-700 dark:text-amber-300">
                             金边 {record.gold_catches}（{modeGoldRate}%）
                           </span>
                         )}

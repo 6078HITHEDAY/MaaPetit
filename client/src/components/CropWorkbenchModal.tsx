@@ -386,7 +386,7 @@ export function CropWorkbenchModal({
                         className={clsx(
                           'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
                           active
-                            ? 'bg-white/20 text-on-accent'
+                            ? 'bg-current/15 text-on-accent'
                             : 'bg-bg-primary text-text-secondary',
                         )}
                       >
@@ -455,7 +455,7 @@ export function CropWorkbenchModal({
                           className={clsx(
                             'rounded px-1 py-0.5 text-[10px] font-medium',
                             active
-                              ? 'bg-white/20 text-on-accent'
+                              ? 'bg-current/15 text-on-accent'
                               : crop.singleDay
                                 ? 'bg-success/15 text-success'
                                 : 'bg-bg-tertiary text-text-secondary',
@@ -467,7 +467,7 @@ export function CropWorkbenchModal({
                           <span
                             className={clsx(
                               'text-[10px] font-mono',
-                              active ? 'text-white/90' : 'text-accent',
+                              active ? 'text-on-accent/90' : 'text-accent',
                             )}
                           >
                             {rOwned}/4

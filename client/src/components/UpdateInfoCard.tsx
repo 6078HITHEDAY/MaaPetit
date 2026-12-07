@@ -261,7 +261,7 @@ export function DownloadProgressBar({
             className={clsx(
               'flex items-center gap-1',
               downloadSource === 'mirrorchyan' &&
-                'text-[#D6782B] [.dark_&]:text-[#FFC061] font-medium',
+                'text-[#D6782B] dark:text-[#FFC061] font-medium',
             )}
           >
             {downloadSource === 'mirrorchyan' && <Zap className="w-3 h-3 shrink-0 fill-current" />}

@@ -550,7 +550,7 @@ export function CookingWorkbenchModal({ open, onClose }: CookingWorkbenchModalPr
                         className={clsx(
                           'rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums',
                           active
-                            ? 'bg-white/20 text-on-accent'
+                            ? 'bg-current/15 text-on-accent'
                             : 'bg-bg-primary text-text-secondary',
                         )}
                       >

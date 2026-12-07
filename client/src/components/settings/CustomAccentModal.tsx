@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Palette, X, AlertCircle } from 'lucide-react';
 
-import type { CustomAccent } from '@/themes';
+import { onAccentColor, type CustomAccent } from '@/themes';
 import { ColorPickerPopover } from '../ColorPickerPopover';
 import { HexColorTextInput } from '../HexColorTextInput';
 
@@ -329,7 +329,7 @@ export function CustomAccentModal({
                   className="px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 shadow-sm"
                   style={{
                     backgroundColor: accentMainColor,
-                    color: '#ffffff',
+                    color: onAccentColor(accentMainColor),
                   }}
                   onMouseEnter={(e) => {
                     e.currentTarget.style.backgroundColor = accentHoverColor;

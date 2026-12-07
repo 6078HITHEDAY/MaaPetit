@@ -36,7 +36,7 @@ export function HelpTip({ content, label, inverted = false, children }: {
       <button type="button" aria-label={ariaLabel}
         onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}
         className={clsx('inline-flex shrink-0 items-center justify-center rounded p-0.5 cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
-          reveal, inverted ? 'text-white/80 hover:text-white' : 'text-text-muted hover:text-accent')}>
+          reveal, inverted ? 'text-on-accent/80 hover:text-on-accent' : 'text-text-muted hover:text-accent')}>
         {icon}
       </button>
     </Tooltip>

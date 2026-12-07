@@ -532,7 +532,7 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
               {maps.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
             <button onClick={() => void startRecording(route?.map ?? recordMap)} className="inline-flex items-center gap-2 rounded-lg bg-error px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90">
-              <span className="h-2 w-2 rounded-full bg-white" />开始录制
+              <span className="h-2 w-2 rounded-full bg-current" />开始录制
             </button>
           </div>}
         </div>
