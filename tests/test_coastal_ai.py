@@ -481,6 +481,80 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(walk_calls, [(("right",), True)])
 
+    def test_pier_bypass_backs_straight_down_ramp_when_already_on_pier_deck(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        key_events: list[str] = []
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                pass
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                pass
+
+            def _down(self, key):
+                key_events.append(f"down:{key}")
+
+            def _up(self, key):
+                key_events.append(f"up:{key}")
+
+        on_deck_pier = np.zeros((720, 1280), dtype=np.uint8)
+        on_deck_pier[220:660, 200:860] = 255
+        off_deck_pier = np.zeros((720, 1280), dtype=np.uint8)
+        off_deck_pier[80:260, 100:520] = 255
+        passed_pier = np.zeros((720, 1280), dtype=np.uint8)
+        passed_pier[460:660, 100:520] = 255
+        left_ocean = np.zeros((720, 1280), dtype=np.uint8)
+        left_ocean[:, :440] = 255
+
+        # First 2 captures during straight-backward ramp exit show feet leaving deck, then clear pass!
+        seq = iter([
+            (left_ocean, on_deck_pier),
+            (left_ocean, off_deck_pier),
+            (left_ocean, off_deck_pier),
+            (left_ocean, passed_pier),
+            (left_ocean, np.zeros((720, 1280), dtype=np.uint8)),
+        ])
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.25
+            return t_now[0]
+
+        with (
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(
+                cf_mod,
+                "segment_coastal_scene",
+                side_effect=lambda *_a, **_kw: next(seq, (left_ocean, np.zeros((720, 1280), dtype=np.uint8))),
+            ),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "left",
+                desired_offset_px=55.0,
+                near_feet_px=30000,
+            )
+
+        self.assertTrue(ok)
+        # First action must be straight backward (NOT sideways into bridge drop-off)!
+        self.assertEqual(key_events[:2], ["down:backward", "up:backward"])
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod

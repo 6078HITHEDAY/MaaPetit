@@ -1595,8 +1595,38 @@ class CoastalFishingAction(CustomAction):
                 return (player_x - p_st.pier_right_x) if p_st.pier_right_x is not None else None
             return (p_st.pier_left_x - player_x) if p_st.pier_left_x is not None else None
 
-        # 0. If already snagged at player feet, step diagonally back-inland briefly first.
-        if near_feet_px >= 2500:
+        # 0. If already standing ON TOP of the raised pier deck (`near_feet_px >= 12000`),
+        #    you cannot step sideways off the pier drop-off onto the beach — back straight down
+        #    the entrance ramp first until feet leave the pier mask, then detour inland.
+        #    If merely grazing the lower edge on sand (`2500..11999`), step back-inland briefly.
+        if near_feet_px >= 12000:
+            back_b = adapter.bindings.get("backward")
+            if back_b is not None:
+                prev_b = runtime.capture()
+                t_b0 = task_time.monotonic()
+                back_stalls = 0
+                adapter._down(back_b)
+                try:
+                    while not runtime.stopped and (task_time.monotonic() - t_b0) < 1.4:
+                        runtime.sleep(0.14)
+                        if runtime.stopped:
+                            break
+                        cur_b = runtime.capture()
+                        oc_b, pr_b = segment_coastal_scene(cur_b, tracker=tracker)
+                        if analyze_pier_obstacle(pr_b).near_feet_px < 4000:
+                            break
+                        if coastal_scene_motion(prev_b, cur_b, ocean_side=ocean_side, ocean_mask=oc_b) < 1.1:
+                            back_stalls += 1
+                            if back_stalls >= 3:
+                                break
+                        else:
+                            back_stalls = 0
+                        prev_b = cur_b
+                finally:
+                    adapter._up(back_b)
+                if runtime.stopped:
+                    return False
+        elif near_feet_px >= 2500:
             self._hold_keys_timed(adapter, ("backward", inland_key), 0.30)
             if runtime.stopped:
                 return False
