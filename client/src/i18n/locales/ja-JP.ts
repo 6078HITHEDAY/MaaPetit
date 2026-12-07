@@ -719,7 +719,7 @@ export default {
     cdkPlaceholder: 'CDK を入力（任意）',
     serviceName: 'Mirror醤',
     cdkHintAfterLink:
-      ' は独立したサードパーティの高速ダウンロードサービスで、有料サブスクリプションが必要です。これは「{{projectName}}」の料金ではありません。運営費はサブスクリプション収入で賄われ、一部は開発者に還元されます。CDK を購読して高速ダウンロードをお楽しみください。CDK を入力しない場合、GitHub からダウンロードします。失敗した場合は、ネットワークプロキシを設定してください。',
+      ' は独立したサードパーティの更新高速化サービスです。CDK は「{{projectName}}」の更新パッケージを Mirror醤 CDN からダウンロードするためだけに使用され、アプリの機能には影響せず、「{{projectName}}」の料金でもありません。CDK を入力しない場合は GitHub の無料経路に自動でフォールバックします。CDK は Mirror醤 のサブスクリプションで取得でき、収益の一部はプロジェクト開発者に還元されます。',
     getCdk: 'CDKをお持ちでない方はこちら',
     cdkHint: 'CDK が正しいか、または有効期限が切れていないか確認してください',
     slowDownloadHint: '他の入手先',
@@ -742,6 +742,14 @@ export default {
     viewDetails: '詳細を表示',
     noDownloadUrl:
       'ダウンロード URL がありません。CDK を入力するか、ネットワーク環境を確認してください',
+    githubToken: 'GitHub Token（任意）',
+    githubTokenPlaceholder: 'ghp_... または github_pat_...',
+    githubTokenHint:
+      'GitHub Token は GitHub 更新 API リクエストにのみ使用され、ローカルに保存されます。ローカル保存は難読化であり強力な暗号化ではないため、設定ファイルとプログラムを入手した人は Token を復元できる可能性があります。対象の公開リポジトリに必要な最小限の読み取り専用権限のみを付与し、書き込み・管理権限を持つ Token は避けてください。漏洩が疑われる場合は GitHub で直ちに無効化してください。',
+    githubTokenSaved: '保存済み Token（末尾 {{last4}}）',
+    githubRateLimited:
+      'GitHub 経路がレート制限されています。しばらくしてから再試行してください。GitHub Token を設定することもできます。',
+    githubTokenInvalid: 'GitHub Token が無効または期限切れです。設定を確認してください。',
     openFolder: 'フォルダを開く',
     retry: '再試行',
     preparingDownload: 'ダウンロードを準備中...',
