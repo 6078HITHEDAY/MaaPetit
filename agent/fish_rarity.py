@@ -171,6 +171,58 @@ NORMAL_FISH_NAMES: frozenset[str] = frozenset(
     }
 )
 
+# Additional official species present in 《星布谷地》 catch dialogues (including upcoming/seasonal entries).
+EXTRA_FISH_NAMES: frozenset[str] = frozenset(
+    {
+        "乌鲳",
+        "军鱼",
+        "副金翅雀鲷",
+        "叉斑锉鳞鲀",
+        "大盖巨脂鲤",
+        "巴卡雷龙",
+        "带纹矛耙丽鱼",
+        "斑纹南犁头鳐",
+        "月锉鳞鲀",
+        "条纹花高鳉",
+        "柴鱼",
+        "波纹裸胸鳝",
+        "满天星黑白魟",
+        "火兔灯鱼",
+        "珠樱鮨",
+        "电鳗",
+        "白胸刺尾鱼",
+        "短线蚓鳗",
+        "红尾扳机鲀",
+        "红尾鲇",
+        "纹带拟花鮨",
+        "细点石斑鱼",
+        "美丽小条鳅",
+        "美丽新异鳉",
+        "翘嘴鱼",
+        "胭脂水虎鱼",
+        "蓝灯鱼",
+        "血斑雷龙",
+        "血红宝石鲷",
+        "过山鲫",
+        "迷你灯鱼",
+        "透红小丑鱼",
+        "金鲳",
+        "金黄突额隆头鱼",
+        "金龙鱼",
+        "钻石彩虹鲫",
+        "阿氏锉鳞鲀",
+        "鲯鳅",
+        "鸳鸯鮨",
+        "黄尾鰤",
+        "黄金鲀",
+        "龙趸",
+    }
+)
+
+ALL_KNOWN_FISH_NAMES: frozenset[str] = (
+    GOLD_FISH_NAMES | PURPLE_FISH_NAMES | NORMAL_FISH_NAMES | EXTRA_FISH_NAMES
+)
+
 _TRAD_TO_SIMP = str.maketrans(
     {
         "魚": "鱼",

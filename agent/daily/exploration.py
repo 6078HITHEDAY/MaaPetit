@@ -1825,17 +1825,20 @@ class Exploration(Runtime):
                                 assist_bg_reels += 1
                             caught_name = None
                             catch_rarity = None
+                            caught_radiant = False
                             if result.outcome in ("caught", "new_catch"):
                                 try:
-                                    from fishing_vision import inspect_catch_toast_rarity, recognize_catch_name
+                                    from fishing_vision import inspect_catch_toast_rarity, recognize_catch_info
 
                                     catch_rarity, _ = inspect_catch_toast_rarity(result.catch_toast_frames)
-                                    caught_name = recognize_catch_name(
+                                    catch_info = recognize_catch_info(
                                         self,
                                         dialogue_frame=result.dialogue_frame,
                                         toast_frames=result.catch_toast_frames,
                                         live_fallback=False,
                                     )
+                                    caught_name = catch_info.name
+                                    caught_radiant = catch_info.is_radiant
                                 except Exception:
                                     caught_name = None
                                 if assist_fishing_tracker is None:
@@ -1848,6 +1851,7 @@ class Exploration(Runtime):
                                 assist_fishing_tracker.record_catch(
                                     caught_name,
                                     rarity=catch_rarity,
+                                    is_radiant=caught_radiant,
                                     is_new=(result.outcome == "new_catch"),
                                     red_pauses=result.red_events,
                                     casts=reels,
@@ -1862,7 +1866,8 @@ class Exploration(Runtime):
                                         timeouts=assist_fishing_timeouts,
                                         meta={"background_reels": assist_bg_reels},
                                     )
-                            name_tag = f"{caught_name}，" if caught_name else ""
+                            radiant_tag = "【焕彩】" if caught_radiant else ""
+                            name_tag = f"{caught_name}{radiant_tag}，" if caught_name else (f"{radiant_tag}，" if radiant_tag else "")
                             bg_tag = "，后台收线" if result.used_background else ""
                             self.log(
                                 f"自动提竿第 {reels} 次完成（{name_tag}状态：{result.outcome}，红线控线 {result.red_events} 次{bg_tag}）。",

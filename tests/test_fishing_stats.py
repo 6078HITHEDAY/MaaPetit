@@ -94,6 +94,73 @@ class CatchOcrFilteringTests(unittest.TestCase):
         name = fv_mod.recognize_catch_name(rt, toast_frames=(dummy_frame,), live_fallback=False)
         self.assertEqual(name, "红衫鱼")
 
+    def test_extract_catch_info_descriptive_and_radiant_dialogues(self) -> None:
+        # Real first-time dialogue mentioning a comparison fish ("鲷鱼") in its modifier.
+        res1 = fv_mod.extract_catch_info(
+            ["上钩了！第一次钓到了和海里的鲷鱼有点像的罗非鱼。"],
+            dialogue_only=True,
+        )
+        self.assertEqual(res1, fv_mod.CatchOcrResult(name="罗非鱼", is_radiant=False))
+
+        # Real first-time dialogue without brackets using em-dash phrasing.
+        res2 = fv_mod.extract_catch_info(
+            ["呼、哈……钓到了——竟然是少见的白云金丝鱼！"],
+            dialogue_only=True,
+        )
+        self.assertEqual(res2, fv_mod.CatchOcrResult(name="白云金丝鱼", is_radiant=False))
+
+        # Species literally containing "炫彩" must not be misclassified as radiant ("焕彩").
+        res3 = fv_mod.extract_catch_info(
+            ["上钩了！第一次钓到了薄荷炫彩灯鱼。"],
+            dialogue_only=True,
+        )
+        self.assertEqual(res3, fv_mod.CatchOcrResult(name="薄荷炫彩灯鱼", is_radiant=False))
+
+        # Real radiant ("焕彩个体") dialogue, including multi-line OCR split.
+        res4 = fv_mod.extract_catch_info(
+            ["更好的生态让生物焕发了新光彩！", "钓到了喜欢啃食螺蛳的青鱼的焕彩个体。"],
+            dialogue_only=True,
+        )
+        self.assertEqual(res4, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
+
+        # Radiant variant of "薄荷炫彩灯鱼".
+        res5 = fv_mod.extract_catch_info(
+            ["更好的生态让生物焕发了新光彩！钓到了薄荷炫彩灯鱼的焕彩个体。"],
+            dialogue_only=True,
+        )
+        self.assertEqual(res5, fv_mod.CatchOcrResult(name="薄荷炫彩灯鱼", is_radiant=True))
+
+        # Future unknown species in radiant dialogue falls back to clause-tail regex.
+        res6 = fv_mod.extract_catch_info(
+            ["更好的生态让生物焕发了新光彩！钓到了神秘的星海荧光鱼的焕彩个体。"],
+            dialogue_only=True,
+        )
+        self.assertEqual(res6, fv_mod.CatchOcrResult(name="星海荧光鱼", is_radiant=True))
+
+        # Toast with radiant marker preserves clean species name + radiant flag.
+        res7 = fv_mod.extract_catch_info(["青鱼（焕彩）"])
+        self.assertEqual(res7, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
+
+    def test_recognize_catch_info_combines_radiant_dialogue_with_toast_name(self) -> None:
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = _FakeRuntime(
+            {
+                fv_mod.DIALOGUE_TEXT_ROI: [
+                    _FakeHit(text="更好的生态让生物焕发了新光彩！", box=(400, 560, 360, 26), score=0.96),
+                ],
+                fv_mod.CATCH_TOAST_ROI: [
+                    _FakeHit(text="青鱼", box=(68, 400, 48, 22), score=0.99),
+                ],
+            },
+        )
+        info = fv_mod.recognize_catch_info(
+            rt,
+            dialogue_frame=dummy_frame,
+            toast_frames=(dummy_frame,),
+            live_fallback=False,
+        )
+        self.assertEqual(info, fv_mod.CatchOcrResult(name="青鱼", is_radiant=True))
+
 
 class FishingStatsLedgerTests(unittest.TestCase):
     def test_live_upsert_and_totals_recomputation(self) -> None:
@@ -228,6 +295,43 @@ class FishingStatsLedgerTests(unittest.TestCase):
         self.assertFalse(fr_mod.GOLD_FISH_NAMES & fr_mod.PURPLE_FISH_NAMES)
         self.assertFalse(fr_mod.GOLD_FISH_NAMES & fr_mod.NORMAL_FISH_NAMES)
         self.assertFalse(fr_mod.PURPLE_FISH_NAMES & fr_mod.NORMAL_FISH_NAMES)
+        self.assertGreaterEqual(len(fr_mod.ALL_KNOWN_FISH_NAMES), 184)
+
+    def test_radiant_catch_tracking_and_totals_aggregation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tracker = fs_mod.FishingSessionTracker(
+                "spot",
+                record_harvest=True,
+                root=root,
+                min_flush_interval_s=0.0,
+            )
+            tracker.record_catch("青鱼", is_new=True, is_radiant=True, casts=1)
+            tracker.record_catch("青鱼", casts=2)
+            tracker.record_catch("东星斑", is_gold=True, is_radiant=True, casts=3)
+            tracker.record_catch(None, is_radiant=True, casts=4)
+            tracker.finish(status="completed", casts=4)
+
+            # Second session via coastal sync + note_catch_radiant.
+            tracker2 = fs_mod.FishingSessionTracker(
+                "coastal",
+                record_harvest=True,
+                root=root,
+                min_flush_interval_s=0.0,
+            )
+            tracker2.note_catch_radiant("青鱼")
+            tracker2.finish(status="completed", casts=2, catches=1, fish={"青鱼": 1})
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = next(iter(doc["days"].values()))
+            self.assertEqual(day_doc["summary"]["radiant_catches"], 4)
+            self.assertEqual(day_doc["radiant_fish"], {"青鱼": 2, "东星斑": 1})
+            self.assertEqual(doc["totals"]["total_radiant_catches"], 4)
+            self.assertEqual(doc["totals"]["fish"]["青鱼"]["count"], 3)
+            self.assertEqual(doc["totals"]["fish"]["青鱼"]["radiant_count"], 2)
+            self.assertEqual(doc["totals"]["fish"]["东星斑"]["radiant_count"], 1)
+            self.assertEqual(doc["totals"]["by_mode"]["spot"]["radiant_catches"], 3)
+            self.assertEqual(doc["totals"]["by_mode"]["coastal"]["radiant_catches"], 1)
 
 
 if __name__ == "__main__":

@@ -81,6 +81,7 @@ from fishing_vision import (
     is_map_overlay_frame,
     make_idle_hud_ready_fn,
     make_pre_eat_ready_fn,
+    recognize_catch_info,
     recognize_catch_name,
     retract_cast_and_wait,
     retract_if_line_still_active,
@@ -309,6 +310,25 @@ class CoastalFishingAction(CustomAction):
         st = food_vision.inspect(frame)
         return st.hud_visible and st.hunger_zero
 
+    def _record_catch_info(
+        self,
+        runtime: Runtime,
+        counts: Counter[str],
+        *,
+        dialogue_frame=None,
+        toast_frames=(),
+        live_fallback: bool = True,
+    ):
+        info = recognize_catch_info(
+            runtime,
+            dialogue_frame=dialogue_frame,
+            toast_frames=toast_frames,
+            live_fallback=live_fallback,
+        )
+        if info.name:
+            counts[info.name] += 1
+        return info
+
     def _record_catch_ocr(
         self,
         runtime: Runtime,
@@ -318,16 +338,13 @@ class CoastalFishingAction(CustomAction):
         toast_frames=(),
         live_fallback: bool = True,
     ) -> str | None:
-        name = recognize_catch_name(
+        return self._record_catch_info(
             runtime,
+            counts,
             dialogue_frame=dialogue_frame,
             toast_frames=toast_frames,
             live_fallback=live_fallback,
-        )
-        if name:
-            counts[name] += 1
-            return name
-        return None
+        ).name
 
     def _ensure_stamina(
         self,
@@ -545,6 +562,8 @@ class CoastalFishingAction(CustomAction):
         Returns `(outcome, eats_added)` where outcome is `"caught" | "miss" | "stop" | "stopped"`.
         """
         self._last_catch_info: tuple[str | None, str | None, tuple[int, int, int] | None] = (None, None, None)
+        self._last_catch_radiant = False
+        self._last_catch_new = False
         eats_added = 0
         # 1. Confirm cast entered fishing state (bottom-right Tab disappears).
         cast_confirm_deadline = task_time.monotonic() + 2.2
@@ -726,19 +745,21 @@ class CoastalFishingAction(CustomAction):
         # 4. Dismiss new-catch dialogue & record harvest name.
         if reel_outcome == "new_catch":
             catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
-            caught_name = (
-                self._record_catch_ocr(
+            caught_name = None
+            caught_radiant = False
+            if record_harvest:
+                catch_info = self._record_catch_info(
                     runtime,
                     harvest_counts,
                     dialogue_frame=dialogue_catch_frame,
                     toast_frames=toast_catch_frames,
                     live_fallback=False,
                 )
-                if record_harvest
-                else None
-            )
+                caught_name = catch_info.name
+                caught_radiant = catch_info.is_radiant
             name_tag = f"「{caught_name}」" if caught_name else ""
-            runtime.log(f"第 {cast_idx} 竿触发新图鉴/渔获气泡{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
+            radiant_tag = "【焕彩】" if caught_radiant else ""
+            runtime.log(f"第 {cast_idx} 竿触发新图鉴/渔获气泡{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
             for _ in range(8):
                 if runtime.stopped:
                     return ("stopped", eats_added)
@@ -751,25 +772,35 @@ class CoastalFishingAction(CustomAction):
                     if detector.detect(runtime.capture()) is None:
                         break
             if record_harvest and caught_name is None:
-                caught_name = self._record_catch_ocr(runtime, harvest_counts, live_fallback=True)
+                fb_info = self._record_catch_info(runtime, harvest_counts, live_fallback=True)
+                caught_name = fb_info.name
+                caught_radiant = caught_radiant or fb_info.is_radiant
             self._last_catch_info = (caught_name, catch_rarity, catch_badge_bgr)
+            self._last_catch_radiant = caught_radiant
+            self._last_catch_new = True
             return ("caught", eats_added)
 
         if reel_outcome == "caught":
             catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = None
+            caught_radiant = False
             if record_harvest:
                 if not toast_catch_frames:
                     runtime.sleep(0.25)
-                caught_name = self._record_catch_ocr(
+                catch_info = self._record_catch_info(
                     runtime,
                     harvest_counts,
                     toast_frames=toast_catch_frames,
                     live_fallback=not bool(toast_catch_frames),
                 )
+                caught_name = catch_info.name
+                caught_radiant = catch_info.is_radiant
             self._last_catch_info = (caught_name, catch_rarity, catch_badge_bgr)
+            self._last_catch_radiant = caught_radiant
+            self._last_catch_new = False
             name_tag = f"（{caught_name}）" if caught_name else ""
-            runtime.log(f"第 {cast_idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
+            radiant_tag = "【焕彩】" if caught_radiant else ""
+            runtime.log(f"第 {cast_idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
             return ("caught", eats_added)
 
         runtime.log(f"第 {cast_idx} 竿收线未完成（{reel_outcome}），恢复巡逻。", detail=True)
@@ -2494,6 +2525,10 @@ class CoastalFishingAction(CustomAction):
                                 if best_fish.is_gold:
                                     gold_catches += 1
                                 stats_tracker.note_catch_rarity(c_name, c_rarity)
+                                if getattr(self, "_last_catch_radiant", False):
+                                    stats_tracker.note_catch_radiant(c_name)
+                                if getattr(self, "_last_catch_new", False):
+                                    stats_tracker.new_catches += 1
                                 stats_tracker.sync(
                                     casts=casts,
                                     catches=catches,

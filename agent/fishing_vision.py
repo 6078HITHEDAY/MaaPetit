@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from daily.runtime import RESOURCE
+from fish_rarity import ALL_KNOWN_FISH_NAMES, normalize_fish_lookup_name
 
 
 BAG_FULL_KEYWORDS = ("背包已满", "背包空间不足", "背包满了", "鱼竿损坏", "工具耐久", "鱼饵不足", "没有鱼饵")
@@ -60,8 +61,13 @@ MAX_EAT_ATTEMPTS = 2
 _BRACKET_NAME_RE = re.compile(r"[「『【《]([^」』】》\s]{2,12})[」』】》]")
 _LEADING_PREFIX_RE = re.compile(r"^(?:恭喜)?(?:获得了?|钓到了?|钓上了?|捕获了?|[+＋]\s*\d+)\s*")
 _TRAILING_QTY_RE = re.compile(r"\s*(?:[xX×*＋+]\s*\d+|\d+\s*[条尾个只份])+$")
+_RADIANT_SUFFIX_RE = re.compile(r"(?:的?焕彩个体|[（(\[【·•\s]+焕彩[）)\]】]?|焕彩$).*$")
+_DIALOGUE_TAIL_NAME_RE = re.compile(
+    r"(?:第一次钓到了|钓到了|钓上了|捕获了|竟然是少见的|是少见的|……是)[^。！？!\n]{0,32}?(?:的|是)([\u4e00-\u9fff]{2,10})(?:[。！？!\s]|$)"
+)
 _NON_NAME_CHARS_RE = re.compile(r"[^\u4e00-\u9fffA-Za-z0-9·•\-]")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_RADIANT_KEYWORDS = ("焕彩个体", "焕发了新光彩", "焕彩")
 _HARVEST_IGNORE_SUBSTRINGS = (
     "点击",
     "继续",
@@ -85,36 +91,128 @@ _HARVEST_IGNORE_SUBSTRINGS = (
     "任务",
     "培育",
     "鲜花",
+    "焕彩",
 )
 
 
-def extract_catch_name(texts: Iterable[str], *, dialogue_only: bool = False) -> str | None:
-    """Extract a clean fish/item name from catch dialogue or left-HUD gain toast OCR lines."""
+@dataclass(frozen=True)
+class CatchOcrResult:
+    """Structured result of fish-catch OCR (species name + radiant `焕彩` flag)."""
+
+    name: str | None = None
+    is_radiant: bool = False
+
+
+def is_radiant_catch_text(texts: Iterable[str]) -> bool:
+    """Return True when catch OCR lines indicate a radiant (`焕彩`) individual."""
+    joined = "".join(t.strip() for t in texts if isinstance(t, str) and t.strip())
+    if not joined:
+        return False
+    return any(kw in joined for kw in _RADIANT_KEYWORDS)
+
+
+def _match_known_fish_in_text(text: str, *, prefer_rightmost: bool = True) -> str | None:
+    """Match an official 《星布谷地》 fish name inside `text` (rightmost & longest wins)."""
+    if not text:
+        return None
+    normalized = normalize_fish_lookup_name(text) if len(text) <= 12 else text
+    if normalized in ALL_KNOWN_FISH_NAMES:
+        return normalized
+    best: tuple[int, int, str] | None = None
+    for candidate in ALL_KNOWN_FISH_NAMES:
+        pos = text.rfind(candidate) if prefer_rightmost else text.find(candidate)
+        if pos < 0:
+            continue
+        end_pos = pos + len(candidate)
+        score = (end_pos, len(candidate), candidate) if prefer_rightmost else (len(candidate), -pos, candidate)
+        if best is None or score > best:
+            best = score
+    return best[2] if best is not None else None
+
+
+def extract_catch_info(texts: Iterable[str], *, dialogue_only: bool = False) -> CatchOcrResult:
+    """Extract fish species name and radiant (`焕彩`) flag from dialogue or toast OCR lines."""
     lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
     if not lines:
-        return None
+        return CatchOcrResult()
 
-    joined = " ".join(lines)
-    bracket_match = _BRACKET_NAME_RE.search(joined)
+    is_radiant = is_radiant_catch_text(lines)
+    joined = "".join(lines)
+    joined_spaced = " ".join(lines)
+
+    # Strip trailing radiant phrase so the fish species name sits directly at the tail.
+    core = _RADIANT_SUFFIX_RE.sub("", joined)
+
+    if dialogue_only:
+        # 1. Exact catalog match on real 《星布谷地》 catch dialogues (handles descriptive modifiers
+        #    like "第一次钓到了和海里的鲷鱼有点像的罗非鱼" and "……草鱼的焕彩个体").
+        has_catch_cue = any(
+            cue in joined
+            for cue in ("钓到了", "钓上了", "捕获了", "上钩了", "焕发了新光彩", "焕彩个体", "少见的")
+        )
+        if has_catch_cue or is_radiant:
+            known = _match_known_fish_in_text(core, prefer_rightmost=True)
+            if known:
+                return CatchOcrResult(name=known, is_radiant=is_radiant)
+
+        # 2. Bracketed fallback (e.g. 「红鲤鱼」).
+        bracket_match = _BRACKET_NAME_RE.search(joined_spaced)
+        if bracket_match:
+            candidate = _NON_NAME_CHARS_RE.sub("", bracket_match.group(1))
+            if 2 <= len(candidate) <= 10 and _CJK_RE.search(candidate):
+                if not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS):
+                    return CatchOcrResult(name=candidate, is_radiant=is_radiant)
+
+        # 3. Future-species clause-tail fallback for descriptive sentences not yet in static catalog.
+        tail_match = _DIALOGUE_TAIL_NAME_RE.search(core)
+        if tail_match:
+            candidate = _NON_NAME_CHARS_RE.sub("", tail_match.group(1))
+            if 2 <= len(candidate) <= 10 and _CJK_RE.search(candidate):
+                if not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS):
+                    return CatchOcrResult(name=candidate, is_radiant=is_radiant)
+
+        # 4. Short prefix-stripped fallback.
+        for raw in lines:
+            if _LEADING_PREFIX_RE.search(raw) is None:
+                continue
+            cleaned = _RADIANT_SUFFIX_RE.sub("", raw)
+            cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
+            cleaned = _TRAILING_QTY_RE.sub("", cleaned)
+            cleaned = _NON_NAME_CHARS_RE.sub("", cleaned)
+            if 2 <= len(cleaned) <= 10 and _CJK_RE.search(cleaned):
+                if not any(bad in cleaned for bad in _HARVEST_IGNORE_SUBSTRINGS):
+                    return CatchOcrResult(name=cleaned, is_radiant=is_radiant)
+        return CatchOcrResult(name=None, is_radiant=is_radiant)
+
+    # Non-dialogue (left-side gain toast): bracket -> exact/alias known fish -> cleaned text.
+    bracket_match = _BRACKET_NAME_RE.search(joined_spaced)
     if bracket_match:
         candidate = _NON_NAME_CHARS_RE.sub("", bracket_match.group(1))
         if 2 <= len(candidate) <= 10 and _CJK_RE.search(candidate):
             if not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS):
-                return candidate
+                return CatchOcrResult(name=candidate, is_radiant=is_radiant)
 
     for raw in lines:
-        has_prefix = _LEADING_PREFIX_RE.search(raw) is not None
-        if dialogue_only and not has_prefix:
-            continue
-        cleaned = _LEADING_PREFIX_RE.sub("", raw)
+        cleaned = _RADIANT_SUFFIX_RE.sub("", raw)
+        cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
         cleaned = _TRAILING_QTY_RE.sub("", cleaned)
         cleaned = _NON_NAME_CHARS_RE.sub("", cleaned)
+        if not cleaned:
+            continue
+        norm = normalize_fish_lookup_name(cleaned)
+        if norm in ALL_KNOWN_FISH_NAMES:
+            return CatchOcrResult(name=norm, is_radiant=is_radiant)
         if not (2 <= len(cleaned) <= 10) or not _CJK_RE.search(cleaned):
             continue
         if any(bad in cleaned for bad in _HARVEST_IGNORE_SUBSTRINGS):
             continue
-        return cleaned
-    return None
+        return CatchOcrResult(name=cleaned, is_radiant=is_radiant)
+    return CatchOcrResult(name=None, is_radiant=is_radiant)
+
+
+def extract_catch_name(texts: Iterable[str], *, dialogue_only: bool = False) -> str | None:
+    """Extract a clean fish/item name from catch dialogue or left-HUD gain toast OCR lines."""
+    return extract_catch_info(texts, dialogue_only=dialogue_only).name
 
 
 def score_catch_toast_frame(frame: np.ndarray | None) -> float:
@@ -288,14 +386,16 @@ def filter_catch_ocr_hits(
     return [text for _, text in accepted]
 
 
-def recognize_catch_name(
+def recognize_catch_info(
     runtime,
     *,
     dialogue_frame: np.ndarray | None = None,
     toast_frames: Sequence[np.ndarray] = (),
     live_fallback: bool = True,
-) -> str | None:
-    """Recognize the caught fish name from new-catch dialogue or buffered reel toast frames."""
+) -> CatchOcrResult:
+    """Recognize fish name & radiant (`焕彩`) flag from new-catch dialogue or buffered toast frames."""
+    is_radiant = False
+
     if dialogue_frame is not None:
         d_hits = runtime.ocr(roi=DIALOGUE_TEXT_ROI, frame=dialogue_frame)
         d_texts = filter_catch_ocr_hits(
@@ -304,9 +404,10 @@ def recognize_catch_name(
             min_score=DIALOGUE_CATCH_MIN_OCR_SCORE,
             single_line=False,
         )
-        name = extract_catch_name(d_texts, dialogue_only=True)
-        if name:
-            return name
+        info = extract_catch_info(d_texts, dialogue_only=True)
+        is_radiant = is_radiant or info.is_radiant
+        if info.name:
+            return CatchOcrResult(name=info.name, is_radiant=is_radiant)
 
     for frame in toast_frames:
         if frame is None:
@@ -318,9 +419,10 @@ def recognize_catch_name(
             min_score=CATCH_TOAST_MIN_OCR_SCORE,
             single_line=True,
         )
-        name = extract_catch_name(t_texts)
-        if name:
-            return name
+        info = extract_catch_info(t_texts)
+        is_radiant = is_radiant or info.is_radiant
+        if info.name:
+            return CatchOcrResult(name=info.name, is_radiant=is_radiant)
 
     # Secondary check on wider stacked-toast ROI (top buffered frame only) in case a 2nd item
     # shifted the fish toast upward.
@@ -332,9 +434,10 @@ def recognize_catch_name(
             min_score=CATCH_TOAST_MIN_OCR_SCORE,
             single_line=True,
         )
-        name = extract_catch_name(s_texts)
-        if name:
-            return name
+        info = extract_catch_info(s_texts)
+        is_radiant = is_radiant or info.is_radiant
+        if info.name:
+            return CatchOcrResult(name=info.name, is_radiant=is_radiant)
 
     if live_fallback:
         live = runtime.capture()
@@ -346,10 +449,27 @@ def recognize_catch_name(
                 min_score=CATCH_TOAST_MIN_OCR_SCORE,
                 single_line=True,
             )
-            name = extract_catch_name(l_texts)
-            if name:
-                return name
-    return None
+            info = extract_catch_info(l_texts)
+            is_radiant = is_radiant or info.is_radiant
+            if info.name:
+                return CatchOcrResult(name=info.name, is_radiant=is_radiant)
+    return CatchOcrResult(name=None, is_radiant=is_radiant)
+
+
+def recognize_catch_name(
+    runtime,
+    *,
+    dialogue_frame: np.ndarray | None = None,
+    toast_frames: Sequence[np.ndarray] = (),
+    live_fallback: bool = True,
+) -> str | None:
+    """Recognize the caught fish name from new-catch dialogue or buffered reel toast frames."""
+    return recognize_catch_info(
+        runtime,
+        dialogue_frame=dialogue_frame,
+        toast_frames=toast_frames,
+        live_fallback=live_fallback,
+    ).name
 
 
 def format_harvest_summary(

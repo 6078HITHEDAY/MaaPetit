@@ -25,6 +25,7 @@ import {
   formatDateTime,
   formatDuration,
   MODE_META,
+  RadiantBadge,
   type FishingMode,
   type FishingStatsResponse,
 } from './FishingReportPanel';
@@ -38,7 +39,7 @@ import {
 import { Segmented } from './ui/FeaturePage';
 
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'spot', 'assist'];
-type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple';
+type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
 
 function companionDays(firstIso?: string | null, activeDaysCount = 0): number {
   if (!firstIso) return activeDaysCount;
@@ -118,6 +119,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const totalCatches = totals?.total_catches ?? 0;
   const totalCasts = totals?.total_casts ?? 0;
   const totalGold = totals?.total_gold_catches ?? 0;
+  const totalRadiant = totals?.total_radiant_catches ?? 0;
   const totalNew = totals?.total_new_catches ?? 0;
   const totalDuration = totals?.total_duration_secs ?? 0;
   const totalSessions = totals?.total_sessions ?? 0;
@@ -132,6 +134,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     return Object.entries(totals?.fish ?? {}).map(([name, info]) => ({
       name,
       count: info.count ?? 0,
+      radiantCount: info.radiant_count ?? 0,
       lastCaughtAt: info.last_caught_at ?? null,
       rarity: getFishRarity(name, info.rarity) as FishRarity,
     }));
@@ -165,6 +168,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       if (speciesRarityFilter === 'rare' && item.rarity === 'normal') return false;
       if (speciesRarityFilter === 'gold' && item.rarity !== 'gold') return false;
       if (speciesRarityFilter === 'purple' && item.rarity !== 'purple') return false;
+      if (speciesRarityFilter === 'radiant' && item.radiantCount <= 0) return false;
       if (query && !item.name.toLowerCase().includes(query)) return false;
       return true;
     });
@@ -320,6 +324,14 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
                     紫色 {raritySummary.purpleCount.toLocaleString('zh-CN')}
                   </span>
+                  {totalRadiant > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="font-medium text-fuchsia-700 dark:text-fuchsia-300">
+                        焕彩 {totalRadiant.toLocaleString('zh-CN')}
+                      </span>
+                    </>
+                  )}
                   {totalGold > 0 && (
                     <>
                       <span>·</span>
@@ -427,6 +439,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                         ['rare', '紫·金'],
                         ['gold', '金色'],
                         ['purple', '紫色'],
+                        ['radiant', '焕彩'],
                       ] as const
                     }
                   />
@@ -482,6 +495,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                             >
                               {row.name}
                             </span>
+                            <RadiantBadge count={row.radiantCount} />
                           </div>
                           <div className="flex items-center gap-4 text-xs tabular-nums text-text-secondary">
                             <span>
@@ -566,6 +580,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                         {purpleQuality > 0 && (
                           <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
                             紫色 {purpleQuality.toLocaleString('zh-CN')}
+                          </span>
+                        )}
+                        {(record.radiant_catches ?? 0) > 0 && (
+                          <span className="font-medium text-fuchsia-700 dark:text-fuchsia-300">
+                            焕彩 {record.radiant_catches!.toLocaleString('zh-CN')}
                           </span>
                         )}
                         {record.gold_catches > 0 && (

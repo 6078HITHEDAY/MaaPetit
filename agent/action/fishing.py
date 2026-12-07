@@ -61,6 +61,7 @@ from fishing_vision import (
     is_cast_line_active,
     make_idle_hud_ready_fn,
     make_pre_eat_ready_fn,
+    recognize_catch_info,
     recognize_catch_name,
     retract_cast_and_wait,
     retract_if_line_still_active,
@@ -76,6 +77,25 @@ from task_control import task_time
 class FishingAction(CustomAction):
     """Fixed-spot auto-fishing loop for 《星布谷地》."""
 
+    def _record_catch_info(
+        self,
+        runtime: Runtime,
+        counts: Counter[str],
+        *,
+        dialogue_frame=None,
+        toast_frames=(),
+        live_fallback: bool = True,
+    ):
+        info = recognize_catch_info(
+            runtime,
+            dialogue_frame=dialogue_frame,
+            toast_frames=toast_frames,
+            live_fallback=live_fallback,
+        )
+        if info.name:
+            counts[info.name] += 1
+        return info
+
     def _record_catch_ocr(
         self,
         runtime: Runtime,
@@ -85,16 +105,13 @@ class FishingAction(CustomAction):
         toast_frames=(),
         live_fallback: bool = True,
     ) -> str | None:
-        name = recognize_catch_name(
+        return self._record_catch_info(
             runtime,
+            counts,
             dialogue_frame=dialogue_frame,
             toast_frames=toast_frames,
             live_fallback=live_fallback,
-        )
-        if name:
-            counts[name] += 1
-            return name
-        return None
+        ).name
 
     @staticmethod
     def _is_zero_hunger(food_vision: FoodVision, frame) -> bool:
@@ -623,20 +640,21 @@ class FishingAction(CustomAction):
                     new_catches += 1
                     if cast_is_gold:
                         gold_catches += 1
-                    caught_name = (
-                        self._record_catch_ocr(
+                    caught_radiant = False
+                    if record_harvest:
+                        catch_info = self._record_catch_info(
                             runtime,
                             harvest_counts,
                             dialogue_frame=dialogue_catch_frame,
                             toast_frames=toast_catch_frames,
                             live_fallback=False,
                         )
-                        if record_harvest
-                        else None
-                    )
+                        caught_name = catch_info.name
+                        caught_radiant = catch_info.is_radiant
                     name_tag = f"「{caught_name}」" if caught_name else ""
+                    radiant_tag = "【焕彩】" if caught_radiant else ""
                     runtime.log(
-                        f"第 {idx} 竿触发新图鉴/渔获气泡{name_tag}（红线控线 {red_pauses} 次），自动关闭气泡。",
+                        f"第 {idx} 竿触发新图鉴/渔获气泡{name_tag}{radiant_tag}（红线控线 {red_pauses} 次），自动关闭气泡。",
                         detail=True,
                     )
                     for _ in range(8):
@@ -652,11 +670,13 @@ class FishingAction(CustomAction):
                             if detector.detect(runtime.capture()) is None:
                                 break
                     if record_harvest and caught_name is None:
-                        caught_name = self._record_catch_ocr(
+                        fallback_info = self._record_catch_info(
                             runtime,
                             harvest_counts,
                             live_fallback=True,
                         )
+                        caught_name = fallback_info.name
+                        caught_radiant = caught_radiant or fallback_info.is_radiant
                     _flush_cast_samples(
                         "caught",
                         catch_name=caught_name,
@@ -667,6 +687,7 @@ class FishingAction(CustomAction):
                         caught_name,
                         is_gold=cast_is_gold,
                         rarity=catch_rarity,
+                        is_radiant=caught_radiant,
                         is_new=True,
                         red_pauses=red_pauses,
                         casts=casts,
@@ -677,15 +698,18 @@ class FishingAction(CustomAction):
                     catches += 1
                     if cast_is_gold:
                         gold_catches += 1
+                    caught_radiant = False
                     if record_harvest:
                         if not toast_catch_frames:
                             runtime.sleep(0.25)
-                        caught_name = self._record_catch_ocr(
+                        catch_info = self._record_catch_info(
                             runtime,
                             harvest_counts,
                             toast_frames=toast_catch_frames,
                             live_fallback=not bool(toast_catch_frames),
                         )
+                        caught_name = catch_info.name
+                        caught_radiant = catch_info.is_radiant
                     _flush_cast_samples(
                         "caught",
                         catch_name=caught_name,
@@ -693,11 +717,13 @@ class FishingAction(CustomAction):
                         catch_badge_bgr=catch_badge_bgr,
                     )
                     name_tag = f"（{caught_name}）" if caught_name else ""
-                    runtime.log(f"第 {idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
+                    radiant_tag = "【焕彩】" if caught_radiant else ""
+                    runtime.log(f"第 {idx} 竿成功收竿{name_tag}{radiant_tag}（红线控线 {red_pauses} 次）。", detail=True)
                     stats_tracker.record_catch(
                         caught_name,
                         is_gold=cast_is_gold,
                         rarity=catch_rarity,
+                        is_radiant=caught_radiant,
                         is_new=False,
                         red_pauses=red_pauses,
                         casts=casts,

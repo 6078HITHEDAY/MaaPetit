@@ -94,6 +94,7 @@ def _empty_mode_bucket() -> dict:
         "gold_catches": 0,
         "purple_catches": 0,
         "gold_rarity_catches": 0,
+        "radiant_catches": 0,
         "new_catches": 0,
         "unidentified_catches": 0,
         "eats": 0,
@@ -115,6 +116,7 @@ def _empty_totals() -> dict:
         "total_gold_catches": 0,
         "total_purple_catches": 0,
         "total_gold_rarity_catches": 0,
+        "total_radiant_catches": 0,
         "total_new_catches": 0,
         "total_unidentified_catches": 0,
         "total_eats": 0,
@@ -201,12 +203,14 @@ def _recompute_day(day_doc: dict) -> dict:
 
     merged_fish: dict[str, int] = {}
     merged_fish_rarity: dict[str, str] = {}
+    merged_radiant_fish: dict[str, int] = {}
     by_mode: dict[str, dict] = {}
     total_casts = 0
     total_catches = 0
     total_gold = 0
     total_purple = 0
     total_gold_rarity = 0
+    total_radiant = 0
     total_new = 0
     total_unid = 0
     total_eats = 0
@@ -230,17 +234,24 @@ def _recompute_day(day_doc: dict) -> dict:
         status = str(entry.get("status") or "completed")
 
         fish_map = _sanitize_fish_map(entry.get("fish"))
+        radiant_fish_map = _sanitize_fish_map(entry.get("radiant_fish"))
         fish_rarity, named_purple, named_gold_rarity = _merge_rare_fish_map(
             fish_map,
             entry.get("fish_rarity"),
         )
         purple = max(named_purple, max(0, int(entry.get("purple_catches") or 0)))
         gold_rarity = max(named_gold_rarity, max(0, int(entry.get("gold_rarity_catches") or 0)))
+        radiant = max(sum(radiant_fish_map.values()), max(0, int(entry.get("radiant_catches") or 0)))
         named_total = sum(fish_map.values())
         unid = max(0, catches - named_total)
         entry["fish"] = fish_map
         entry["purple_catches"] = purple
         entry["gold_rarity_catches"] = gold_rarity
+        entry["radiant_catches"] = radiant
+        if radiant_fish_map:
+            entry["radiant_fish"] = radiant_fish_map
+        else:
+            entry.pop("radiant_fish", None)
         if fish_rarity:
             entry["fish_rarity"] = fish_rarity
         else:
@@ -249,6 +260,8 @@ def _recompute_day(day_doc: dict) -> dict:
 
         for fname, qty in fish_map.items():
             merged_fish[fname] = merged_fish.get(fname, 0) + qty
+        for fname, qty in radiant_fish_map.items():
+            merged_radiant_fish[fname] = merged_radiant_fish.get(fname, 0) + qty
         for fname, rarity in fish_rarity.items():
             if rarity == "gold" or fname not in merged_fish_rarity:
                 merged_fish_rarity[fname] = rarity
@@ -258,6 +271,7 @@ def _recompute_day(day_doc: dict) -> dict:
         total_gold += gold
         total_purple += purple
         total_gold_rarity += gold_rarity
+        total_radiant += radiant
         total_new += new_c
         total_unid += unid
         total_eats += eats
@@ -276,6 +290,7 @@ def _recompute_day(day_doc: dict) -> dict:
         bucket["gold_catches"] += gold
         bucket["purple_catches"] += purple
         bucket["gold_rarity_catches"] += gold_rarity
+        bucket["radiant_catches"] += radiant
         bucket["new_catches"] += new_c
         bucket["unidentified_catches"] += unid
         bucket["eats"] += eats
@@ -294,6 +309,7 @@ def _recompute_day(day_doc: dict) -> dict:
         "gold_catches": total_gold,
         "purple_catches": total_purple,
         "gold_rarity_catches": total_gold_rarity,
+        "radiant_catches": total_radiant,
         "new_catches": total_new,
         "unidentified_catches": total_unid,
         "eats": total_eats,
@@ -309,6 +325,8 @@ def _recompute_day(day_doc: dict) -> dict:
     }
     if merged_fish_rarity:
         res["fish_rarity"] = merged_fish_rarity
+    if merged_radiant_fish:
+        res["radiant_fish"] = merged_radiant_fish
     return res
 
 
@@ -346,6 +364,8 @@ def _recompute_totals(days: dict[str, dict]) -> dict:
             )
             purple = max(named_purple, max(0, int(entry.get("purple_catches") or 0)))
             gold_rarity = max(named_gold_rarity, max(0, int(entry.get("gold_rarity_catches") or 0)))
+            entry_radiant_fish = _sanitize_fish_map(entry.get("radiant_fish"))
+            radiant = max(sum(entry_radiant_fish.values()), max(0, int(entry.get("radiant_catches") or 0)))
             new_c = max(0, int(entry.get("new_catches") or 0))
             unid = max(0, int(entry.get("unidentified_catches") or 0))
             eats = max(0, int(entry.get("eats") or 0))
@@ -362,6 +382,7 @@ def _recompute_totals(days: dict[str, dict]) -> dict:
             totals["total_gold_catches"] += gold
             totals["total_purple_catches"] += purple
             totals["total_gold_rarity_catches"] += gold_rarity
+            totals["total_radiant_catches"] += radiant
             totals["total_new_catches"] += new_c
             totals["total_unidentified_catches"] += unid
             totals["total_eats"] += eats
@@ -384,6 +405,7 @@ def _recompute_totals(days: dict[str, dict]) -> dict:
             bucket["gold_catches"] += gold
             bucket["purple_catches"] += purple
             bucket["gold_rarity_catches"] += gold_rarity
+            bucket["radiant_catches"] += radiant
             bucket["new_catches"] += new_c
             bucket["unidentified_catches"] += unid
             bucket["eats"] += eats
@@ -398,6 +420,16 @@ def _recompute_totals(days: dict[str, dict]) -> dict:
                     continue
                 frec = fish_stats.setdefault(fname, {"count": 0, "last_caught_at": None})
                 frec["count"] += qty
+                resolved_rarity = entry_rarity.get(fname) or resolve_fish_rarity(fname)
+                if resolved_rarity == "gold" or (resolved_rarity == "purple" and frec.get("rarity") != "gold"):
+                    frec["rarity"] = resolved_rarity
+                if isinstance(stamp, str) and (frec["last_caught_at"] is None or stamp > frec["last_caught_at"]):
+                    frec["last_caught_at"] = stamp
+            for fname, rqty in entry_radiant_fish.items():
+                if rqty <= 0:
+                    continue
+                frec = fish_stats.setdefault(fname, {"count": 0, "last_caught_at": None})
+                frec["radiant_count"] = int(frec.get("radiant_count") or 0) + rqty
                 resolved_rarity = entry_rarity.get(fname) or resolve_fish_rarity(fname)
                 if resolved_rarity == "gold" or (resolved_rarity == "purple" and frec.get("rarity") != "gold"):
                     frec["rarity"] = resolved_rarity
@@ -423,6 +455,7 @@ def upsert_fishing_session(
     gold_catches: int = 0,
     purple_catches: int = 0,
     gold_rarity_catches: int = 0,
+    radiant_catches: int = 0,
     new_catches: int = 0,
     eats: int = 0,
     escaped: int = 0,
@@ -434,6 +467,7 @@ def upsert_fishing_session(
     record_harvest: bool = True,
     fish: dict[str, int] | Counter[str] | None = None,
     fish_rarity: dict[str, str] | None = None,
+    radiant_fish: dict[str, int] | Counter[str] | None = None,
     meta: dict | None = None,
     ended_at: str | None = None,
     root: Path | None = None,
@@ -446,6 +480,7 @@ def upsert_fishing_session(
     path = stats_path(root, account_key)
     now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
     fish_map = _sanitize_fish_map(fish)
+    radiant_fish_map = _sanitize_fish_map(radiant_fish)
     merged_rarity, named_purple, named_gold_rarity = _merge_rare_fish_map(fish_map, fish_rarity)
     safe_catches = max(0, int(catches or 0))
     entry: dict = {
@@ -463,6 +498,7 @@ def upsert_fishing_session(
         "gold_catches": max(0, int(gold_catches or 0)),
         "purple_catches": max(named_purple, max(0, int(purple_catches or 0))),
         "gold_rarity_catches": max(named_gold_rarity, max(0, int(gold_rarity_catches or 0))),
+        "radiant_catches": max(sum(radiant_fish_map.values()), max(0, int(radiant_catches or 0))),
         "new_catches": max(0, int(new_catches or 0)),
         "unidentified_catches": max(0, safe_catches - sum(fish_map.values())),
         "eats": max(0, int(eats or 0)),
@@ -474,6 +510,8 @@ def upsert_fishing_session(
     }
     if merged_rarity:
         entry["fish_rarity"] = merged_rarity
+    if radiant_fish_map:
+        entry["radiant_fish"] = radiant_fish_map
     clean_meta = _sanitize_meta(meta)
     if clean_meta:
         entry["meta"] = clean_meta
@@ -550,6 +588,7 @@ class FishingSessionTracker:
         self.gold_catches = 0
         self.purple_catches = 0
         self.gold_rarity_catches = 0
+        self.radiant_catches = 0
         self.new_catches = 0
         self.eats = 0
         self.escaped = 0
@@ -557,9 +596,16 @@ class FishingSessionTracker:
         self.red_pauses = 0
         self.fish: Counter[str] = Counter()
         self.fish_rarity: dict[str, str] = {}
+        self.radiant_fish: Counter[str] = Counter()
 
     def _elapsed_secs(self) -> int:
         return max(1, int(round(time.monotonic() - self._start_mono)))
+
+    def note_catch_radiant(self, fish_name: str | None = None) -> None:
+        """Record one radiant (`焕彩`) catch, optionally attributed to `fish_name`."""
+        self.radiant_catches += 1
+        if fish_name:
+            self.radiant_fish[fish_name] += 1
 
     def note_catch_rarity(
         self,
@@ -586,6 +632,7 @@ class FishingSessionTracker:
         gold_catches: int | None = None,
         purple_catches: int | None = None,
         gold_rarity_catches: int | None = None,
+        radiant_catches: int | None = None,
         new_catches: int | None = None,
         eats: int | None = None,
         escaped: int | None = None,
@@ -593,6 +640,7 @@ class FishingSessionTracker:
         red_pauses: int | None = None,
         fish: Counter[str] | dict[str, int] | None = None,
         fish_rarity: dict[str, str] | None = None,
+        radiant_fish: Counter[str] | dict[str, int] | None = None,
         meta: dict | None = None,
     ) -> None:
         if casts is not None:
@@ -605,6 +653,8 @@ class FishingSessionTracker:
             self.purple_catches = max(0, int(purple_catches))
         if gold_rarity_catches is not None:
             self.gold_rarity_catches = max(0, int(gold_rarity_catches))
+        if radiant_catches is not None:
+            self.radiant_catches = max(0, int(radiant_catches))
         if new_catches is not None:
             self.new_catches = max(0, int(new_catches))
         if eats is not None:
@@ -621,6 +671,8 @@ class FishingSessionTracker:
             for k, v in _sanitize_fish_rarity(fish_rarity).items():
                 if v == "gold" or k not in self.fish_rarity:
                     self.fish_rarity[k] = v
+        if radiant_fish is not None:
+            self.radiant_fish = Counter({str(k): int(v) for k, v in radiant_fish.items() if int(v) > 0})
         if meta:
             self.meta.update(meta)
 
@@ -630,6 +682,7 @@ class FishingSessionTracker:
         *,
         is_gold: bool = False,
         rarity: str | None = None,
+        is_radiant: bool = False,
         is_new: bool = False,
         red_pauses: int = 0,
         casts: int | None = None,
@@ -643,6 +696,8 @@ class FishingSessionTracker:
             self.gold_catches += 1
         if is_new:
             self.new_catches += 1
+        if is_radiant:
+            self.note_catch_radiant(fish_name)
         if red_pauses > 0:
             self.red_pauses += int(red_pauses)
         if fish_name:
@@ -667,6 +722,7 @@ class FishingSessionTracker:
             gold_catches=self.gold_catches,
             purple_catches=self.purple_catches,
             gold_rarity_catches=self.gold_rarity_catches,
+            radiant_catches=self.radiant_catches,
             new_catches=self.new_catches,
             eats=self.eats,
             escaped=self.escaped,
@@ -678,6 +734,7 @@ class FishingSessionTracker:
             record_harvest=self.record_harvest,
             fish=self.fish,
             fish_rarity=self.fish_rarity,
+            radiant_fish=self.radiant_fish,
             meta=self.meta,
             ended_at=ended_at,
             root=self.root,
@@ -697,11 +754,13 @@ class FishingSessionTracker:
         gold_catches: int | None = None,
         purple_catches: int | None = None,
         gold_rarity_catches: int | None = None,
+        radiant_catches: int | None = None,
         eats: int | None = None,
         escaped: int | None = None,
         timeouts: int | None = None,
         fish: Counter[str] | dict[str, int] | None = None,
         fish_rarity: dict[str, str] | None = None,
+        radiant_fish: Counter[str] | dict[str, int] | None = None,
         meta: dict | None = None,
     ) -> bool:
         if self._finished:
@@ -713,11 +772,13 @@ class FishingSessionTracker:
             gold_catches=gold_catches,
             purple_catches=purple_catches,
             gold_rarity_catches=gold_rarity_catches,
+            radiant_catches=radiant_catches,
             eats=eats,
             escaped=escaped,
             timeouts=timeouts,
             fish=fish,
             fish_rarity=fish_rarity,
+            radiant_fish=radiant_fish,
             meta=meta,
         )
         ended_iso = datetime.now().astimezone().isoformat(timespec="seconds")

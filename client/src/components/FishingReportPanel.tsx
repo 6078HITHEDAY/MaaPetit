@@ -34,6 +34,7 @@ export interface FishingModeBucket {
   gold_catches: number;
   purple_catches?: number;
   gold_rarity_catches?: number;
+  radiant_catches?: number;
   new_catches: number;
   unidentified_catches: number;
   eats: number;
@@ -58,6 +59,7 @@ export interface FishingSessionEntry {
   gold_catches: number;
   purple_catches?: number;
   gold_rarity_catches?: number;
+  radiant_catches?: number;
   new_catches: number;
   unidentified_catches?: number;
   eats: number;
@@ -67,6 +69,7 @@ export interface FishingSessionEntry {
   record_harvest?: boolean;
   fish?: Record<string, number>;
   fish_rarity?: Record<string, string>;
+  radiant_fish?: Record<string, number>;
   meta?: Record<string, unknown>;
 }
 
@@ -78,6 +81,7 @@ export interface FishingDaySummary {
   gold_catches?: number;
   purple_catches?: number;
   gold_rarity_catches?: number;
+  radiant_catches?: number;
   new_catches?: number;
   unidentified_catches?: number;
   eats?: number;
@@ -91,6 +95,7 @@ export interface FishingDayDoc {
   summary?: FishingDaySummary;
   fish?: Record<string, number>;
   fish_rarity?: Record<string, string>;
+  radiant_fish?: Record<string, number>;
   sessions?: FishingSessionEntry[];
 }
 
@@ -104,6 +109,7 @@ export interface FishingTotals {
   total_gold_catches: number;
   total_purple_catches?: number;
   total_gold_rarity_catches?: number;
+  total_radiant_catches?: number;
   total_new_catches: number;
   total_unidentified_catches: number;
   total_eats: number;
@@ -111,8 +117,28 @@ export interface FishingTotals {
   total_timeouts: number;
   total_duration_secs: number;
   best_catches_per_hour: number;
-  fish?: Record<string, { count: number; last_caught_at?: string | null; rarity?: string | null }>;
+  fish?: Record<
+    string,
+    {
+      count: number;
+      last_caught_at?: string | null;
+      rarity?: string | null;
+      radiant_count?: number;
+    }
+  >;
   by_mode?: Record<string, FishingModeBucket>;
+}
+
+export function RadiantBadge({ count }: { count?: number }) {
+  if (count !== undefined && count <= 0) return null;
+  return (
+    <span
+      title={count && count > 1 ? `焕彩个体 ×${count}` : '焕彩个体'}
+      className="inline-flex shrink-0 items-center rounded border border-fuchsia-400/40 bg-gradient-to-r from-fuchsia-500/18 via-sky-500/18 to-amber-400/18 px-1 py-0.5 text-[10px] font-bold leading-none text-fuchsia-700 dark:text-fuchsia-300"
+    >
+      {count && count > 1 ? `焕彩 ×${count}` : '焕彩'}
+    </span>
+  );
 }
 
 export function FishRarityBadge({
@@ -351,6 +377,7 @@ export function FishingReportPanel({
     let gold = 0;
     let goldQuality = 0;
     let purpleQuality = 0;
+    let radiant = 0;
     let newCatches = 0;
     let eats = 0;
     let escaped = 0;
@@ -371,6 +398,7 @@ export function FishingReportPanel({
       gold += s.gold_catches ?? 0;
       goldQuality += rc.gold;
       purpleQuality += rc.purple;
+      radiant += s.radiant_catches ?? 0;
       newCatches += s.new_catches ?? 0;
       eats += s.eats ?? 0;
       escaped += s.escaped ?? 0;
@@ -393,6 +421,7 @@ export function FishingReportPanel({
       gold,
       goldQuality,
       purpleQuality,
+      radiant,
       newCatches,
       eats,
       escaped,
@@ -591,6 +620,14 @@ export function FishingReportPanel({
               <span className={clsx('font-medium', FISH_RARITY_META.purple.textClass)}>
                 紫色 {monthTotals.purpleQuality.toLocaleString('zh-CN')}
               </span>
+              {monthTotals.radiant > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="font-medium text-fuchsia-700 dark:text-fuchsia-300">
+                    焕彩 {monthTotals.radiant}
+                  </span>
+                </>
+              )}
               {monthTotals.gold > 0 && (
                 <>
                   <span>·</span>
@@ -700,6 +737,7 @@ export function FishingReportPanel({
                 const rc = dayRarityCounts(doc, knownFishRarity);
                 const hasGoldFish = rc.gold > 0;
                 const hasPurpleFish = rc.purple > 0;
+                const hasRadiantFish = (s?.radiant_catches ?? 0) > 0;
                 const hasGoldShadow = (s?.gold_catches ?? 0) > 0;
                 return (
                   <button
@@ -731,8 +769,14 @@ export function FishingReportPanel({
                       >
                         {dayNum}
                       </span>
-                      {(hasGoldFish || hasPurpleFish || hasGoldShadow) && (
+                      {(hasGoldFish || hasPurpleFish || hasRadiantFish || hasGoldShadow) && (
                         <span className="inline-flex items-center gap-0.5">
+                          {hasRadiantFish && (
+                            <span
+                              className="h-1.5 w-1.5 rounded-full bg-fuchsia-400"
+                              title={`当日焕彩个体 ${s!.radiant_catches} 条`}
+                            />
+                          )}
                           {(hasGoldFish || hasGoldShadow) && (
                             <span
                               className="h-1.5 w-1.5 rounded-full bg-amber-400"
@@ -952,8 +996,15 @@ export function FishingReportPanel({
                   <Fish className="h-3.5 w-3.5 text-accent" />
                   <span>当日钓获鱼种汇总（点击可筛选趋势）</span>
                 </div>
-                {(selectedDayRarityCounts.gold > 0 || selectedDayRarityCounts.purple > 0) && (
+                {(selectedDayRarityCounts.gold > 0 ||
+                  selectedDayRarityCounts.purple > 0 ||
+                  (selectedDoc?.summary?.radiant_catches ?? 0) > 0) && (
                   <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
+                    {(selectedDoc?.summary?.radiant_catches ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-fuchsia-400/40 bg-gradient-to-r from-fuchsia-500/18 via-sky-500/18 to-amber-400/18 px-1.5 py-0.5 font-semibold text-fuchsia-700 dark:text-fuchsia-300">
+                        焕彩 {selectedDoc!.summary!.radiant_catches!.toLocaleString('zh-CN')} 条
+                      </span>
+                    )}
                     {selectedDayRarityCounts.gold > 0 && (
                       <span
                         className={clsx(
@@ -1004,6 +1055,7 @@ export function FishingReportPanel({
                     >
                       <FishRarityBadge rarity={rarity} />
                       <span>{name}</span>
+                      <RadiantBadge count={selectedDoc?.radiant_fish?.[name] ?? 0} />
                       <span className={rareMeta ? rareMeta.countClass : 'font-semibold text-accent'}>
                         ×{qty.toLocaleString('zh-CN')}
                       </span>
@@ -1122,6 +1174,11 @@ export function FishingReportPanel({
                               紫色 {sessionPurpleQuality} 条
                             </span>
                           )}
+                          {(session.radiant_catches ?? 0) > 0 && (
+                            <span className="font-medium text-fuchsia-700 dark:text-fuchsia-300">
+                              焕彩 {session.radiant_catches} 条
+                            </span>
+                          )}
                           {session.gold_catches > 0 && (
                             <span className="font-medium text-amber-700 dark:text-amber-300">
                               金边 {session.gold_catches} 条
@@ -1161,6 +1218,7 @@ export function FishingReportPanel({
                             >
                               <FishRarityBadge rarity={rarity} />
                               <span>{name}</span>
+                              <RadiantBadge count={session.radiant_fish?.[name] ?? 0} />
                               <span className={rareMeta ? rareMeta.countClass : 'text-accent'}>
                                 ×{qty.toLocaleString('zh-CN')}
                               </span>
