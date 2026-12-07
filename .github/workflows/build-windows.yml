@@ -187,6 +187,13 @@ jobs:
         with:
           name: MaaPetit-Windows-x64
           path: artifacts
+      - name: Render release announcement card
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          python -m pip install --quiet pillow
+          version=$(python -c 'import json; print(json.load(open("interface.json", encoding="utf-8-sig"))["version"])')
+          python scripts/render_release_card.py --version "$version" --output "artifacts/MaaPetit-v${version}-release-card.png"
       - name: Publish a new project version
         id: publish
         env:

@@ -492,6 +492,10 @@ def publish_release():
 
     packages = verify_packages(version)
     add_incremental_packages(version, packages)
+    upload_assets = dict(packages)
+    card_path = ROOT / "artifacts" / f"MaaPetit-v{version}-release-card.png"
+    if card_path.is_file():
+        upload_assets[card_path.name] = digest(card_path)
     body = release_notes(version, tag, sha)
     ensure_tag(tag, sha)
     if release is None:
@@ -507,13 +511,13 @@ def publish_release():
     # Retry uploads only while this version remains a draft. Published assets are immutable.
     subprocess.run([
         "gh", "release", "upload", tag, "--repo", os.environ["GITHUB_REPOSITORY"],
-        "--clobber", *(str(ROOT / "artifacts" / name) for name in packages),
+        "--clobber", *(str(ROOT / "artifacts" / name) for name in upload_assets),
     ], cwd=ROOT, check=True)
     uploaded = api(f"releases/{release['id']}/assets?per_page=100")
     assets = {asset["name"]: asset for asset in uploaded}
-    if len(uploaded) != len(packages) or set(assets) != set(packages):
+    if len(uploaded) != len(upload_assets) or set(assets) != set(upload_assets):
         raise ValueError("Release attachments do not match the verified packages and update manifest")
-    for name, checksum in packages.items():
+    for name, checksum in upload_assets.items():
         asset = assets[name]
         if asset["state"] != "uploaded" or asset.get("digest") != f"sha256:{checksum}":
             raise ValueError(f"Uploaded asset checksum mismatch: {name}")
