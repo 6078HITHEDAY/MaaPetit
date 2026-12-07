@@ -31,11 +31,16 @@ from ort_ctypes import OrtCtypesSession, create_ort_session
 
 FISH_MODEL_PATH = RESOURCE / "model" / "fish" / "fish_det.onnx"
 COASTAL_SEG_MODEL_PATH = RESOURCE / "model" / "coastal" / "coastal_seg.onnx"
+RETICLE_CLS_MODEL_PATH = RESOURCE / "model" / "coastal" / "reticle_cls.onnx"
 
 _FISH_INPUT_W = 640
 _FISH_INPUT_H = 384
 _SEG_INPUT_W = 320
 _SEG_INPUT_H = 192
+_RETICLE_CROP_W = 192
+_RETICLE_CROP_H = 144
+_RETICLE_INPUT_SIZE = 96
+RETICLE_CLASSES: tuple[str, ...] = ("none", "miss", "solid", "red")
 
 _DEFAULT_PLAYER_XY = (640.0, 420.0)
 
@@ -57,6 +62,13 @@ class CoastalSegResult:
     pier_mask: np.ndarray
     ocean_px: int
     pier_px: int
+
+
+@dataclass(frozen=True)
+class ReticleClassification:
+    label: str  # "none" | "miss" | "solid" | "red"
+    confidence: float
+    probs: tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
@@ -418,11 +430,88 @@ def analyze_pier_obstacle(
     )
 
 
+class ReticleClassifierAI:
+    """Thread-safe ultra-light 4-class reticle crop classifier (none / miss / solid / red)."""
+
+    def __init__(self, model_path: Path = RETICLE_CLS_MODEL_PATH, *, prefer_ort: bool = True) -> None:
+        self._model_path = Path(model_path)
+        self._net = _load_onnx_net(self._model_path, prefer_ort=prefer_ort)
+        self._lock = threading.Lock()
+
+    @property
+    def ready(self) -> bool:
+        return self._net is not None
+
+    @property
+    def backend(self) -> str:
+        return _net_backend_name(self._net)
+
+    def close(self) -> None:
+        with self._lock:
+            net = self._net
+            self._net = None
+        if isinstance(net, OrtCtypesSession):
+            net.close()
+
+    def classify(
+        self,
+        bgr: np.ndarray,
+        cx: int,
+        cy: int,
+        *,
+        vertical_scale: float = 1.0,
+    ) -> ReticleClassification | None:
+        if self._net is None or bgr is None or bgr.ndim != 3:
+            return None
+        h, w = bgr.shape[:2]
+        if h < 32 or w < 32:
+            return None
+        v_scale = max(0.5, min(1.5, float(vertical_scale)))
+        crop_w = _RETICLE_CROP_W
+        crop_h = max(32, int(round(_RETICLE_CROP_H * v_scale)))
+        hw = crop_w // 2
+        hh = crop_h // 2
+        x0, y0 = int(cx) - hw, int(cy) - hh
+        x1, y1 = x0 + crop_w, y0 + crop_h
+        pad_l = max(0, -x0)
+        pad_t = max(0, -y0)
+        pad_r = max(0, x1 - w)
+        pad_b = max(0, y1 - h)
+        sub = bgr[max(0, y0) : min(h, y1), max(0, x0) : min(w, x1)]
+        if sub.size == 0:
+            return None
+        if pad_l or pad_t or pad_r or pad_b:
+            sub = cv2.copyMakeBorder(sub, pad_t, pad_b, pad_l, pad_r, cv2.BORDER_REPLICATE)
+
+        resized = cv2.resize(sub, (_RETICLE_INPUT_SIZE, _RETICLE_INPUT_SIZE), interpolation=cv2.INTER_AREA)
+        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+        blob = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None, ...].astype(np.float32) * (1.0 / 255.0))
+        with self._lock:
+            if self._net is None:
+                return None
+            raw = _infer_net(self._net, blob)
+        logits = np.asarray(raw, dtype=np.float32).reshape(-1)
+        if logits.size < len(RETICLE_CLASSES):
+            return None
+        logits = logits[: len(RETICLE_CLASSES)]
+        shifted = logits - float(np.max(logits))
+        exps = np.exp(shifted)
+        probs = exps / max(float(np.sum(exps)), 1e-8)
+        best_idx = int(np.argmax(probs))
+        return ReticleClassification(
+            label=RETICLE_CLASSES[best_idx],
+            confidence=float(probs[best_idx]),
+            probs=(float(probs[0]), float(probs[1]), float(probs[2]), float(probs[3])),
+        )
+
+
 _SINGLETON_LOCK = threading.Lock()
 _FISH_DETECTOR: FishDetectorAI | None = None
 _FISH_DETECTOR_INIT = False
 _COASTAL_SEG: CoastalSegmenterAI | None = None
 _COASTAL_SEG_INIT = False
+_RETICLE_CLS: ReticleClassifierAI | None = None
+_RETICLE_CLS_INIT = False
 
 
 def get_fish_detector() -> FishDetectorAI | None:
@@ -449,17 +538,35 @@ def get_coastal_segmenter() -> CoastalSegmenterAI | None:
     return _COASTAL_SEG
 
 
+def get_reticle_classifier() -> ReticleClassifierAI | None:
+    global _RETICLE_CLS, _RETICLE_CLS_INIT
+    if _RETICLE_CLS_INIT:
+        return _RETICLE_CLS
+    with _SINGLETON_LOCK:
+        if not _RETICLE_CLS_INIT:
+            clf = ReticleClassifierAI()
+            _RETICLE_CLS = clf if clf.ready else None
+            _RETICLE_CLS_INIT = True
+    return _RETICLE_CLS
+
+
 def reset_ai_models() -> None:
     """Reset lazy singletons (useful in offline unit tests)."""
     global _FISH_DETECTOR, _FISH_DETECTOR_INIT, _COASTAL_SEG, _COASTAL_SEG_INIT
+    global _RETICLE_CLS, _RETICLE_CLS_INIT
     with _SINGLETON_LOCK:
         old_det = _FISH_DETECTOR
         old_seg = _COASTAL_SEG
+        old_ret = _RETICLE_CLS
         _FISH_DETECTOR = None
         _FISH_DETECTOR_INIT = False
         _COASTAL_SEG = None
         _COASTAL_SEG_INIT = False
+        _RETICLE_CLS = None
+        _RETICLE_CLS_INIT = False
     if old_det is not None:
         old_det.close()
     if old_seg is not None:
         old_seg.close()
+    if old_ret is not None:
+        old_ret.close()

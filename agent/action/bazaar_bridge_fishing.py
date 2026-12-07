@@ -68,6 +68,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    inspect_catch_toast_rarity,
     make_idle_hud_ready_fn,
     recognize_catch_name,
     retract_cast_and_wait,
@@ -842,6 +843,7 @@ class BazaarBridgeFishingAction(CustomAction):
             return ("stopped", eats_added)
 
         if reel_outcome == "new_catch":
+            catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = (
                 self._record_catch_ocr(
                     runtime,
@@ -867,10 +869,12 @@ class BazaarBridgeFishingAction(CustomAction):
                     if detector.detect(runtime.capture()) is None:
                         break
             if record_harvest and caught_name is None:
-                self._record_catch_ocr(runtime, harvest_counts, live_fallback=True)
+                caught_name = self._record_catch_ocr(runtime, harvest_counts, live_fallback=True)
+            self._last_catch_info = (caught_name, catch_rarity, catch_badge_bgr)
             return ("caught", eats_added)
 
         if reel_outcome == "caught":
+            catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = None
             if record_harvest:
                 if not toast_catch_frames:
@@ -881,6 +885,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     toast_frames=toast_catch_frames,
                     live_fallback=not bool(toast_catch_frames),
                 )
+            self._last_catch_info = (caught_name, catch_rarity, catch_badge_bgr)
             name_tag = f"（{caught_name}）" if caught_name else ""
             runtime.log(f"第 {cast_idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
             return ("caught", eats_added)
@@ -1191,6 +1196,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 continue
 
             casts_added += 1
+            self._last_catch_info = (None, None, None)
             outcome, eat_inc = self._finish_cast_and_reel(
                 runtime,
                 adapter,
@@ -1213,12 +1219,16 @@ class BazaarBridgeFishingAction(CustomAction):
             eats_added += eat_inc
             if outcome == "stopped" or runtime.stopped:
                 return ("stopped", catches_added, casts_added, eats_added)
+            c_name, c_rarity, c_badge_bgr = getattr(self, "_last_catch_info", (None, None, None))
             submit_aim_samples(
                 sampler,
                 aim_res,
                 pre_aim_frame=target_frame,
                 target=target,
                 bite_outcome=outcome,
+                catch_name=c_name,
+                catch_rarity=c_rarity,
+                catch_badge_bgr=c_badge_bgr,
                 extra_meta=bazaar_extra_meta,
             )
             if outcome == "stop":

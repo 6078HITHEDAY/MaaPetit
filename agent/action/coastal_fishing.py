@@ -74,6 +74,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    inspect_catch_toast_rarity,
     is_cast_line_active,
     is_idle_hud,
     is_map_overlay_frame,
@@ -327,6 +328,7 @@ class CoastalFishingAction(CustomAction):
 
         Returns `(outcome, eats_added)` where outcome is `"caught" | "miss" | "stop" | "stopped"`.
         """
+        self._last_catch_info: tuple[str | None, str | None, tuple[int, int, int] | None] = (None, None, None)
         eats_added = 0
         # 1. Confirm cast entered fishing state (bottom-right Tab disappears).
         cast_confirm_deadline = task_time.monotonic() + 2.2
@@ -503,6 +505,7 @@ class CoastalFishingAction(CustomAction):
 
         # 4. Dismiss new-catch dialogue & record harvest name.
         if reel_outcome == "new_catch":
+            catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = (
                 self._record_catch_ocr(
                     runtime,
@@ -528,10 +531,12 @@ class CoastalFishingAction(CustomAction):
                     if detector.detect(runtime.capture()) is None:
                         break
             if record_harvest and caught_name is None:
-                self._record_catch_ocr(runtime, harvest_counts, live_fallback=True)
+                caught_name = self._record_catch_ocr(runtime, harvest_counts, live_fallback=True)
+            self._last_catch_info = (caught_name, catch_rarity, catch_badge_bgr)
             return ("caught", eats_added)
 
         if reel_outcome == "caught":
+            catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = None
             if record_harvest:
                 if not toast_catch_frames:
@@ -542,6 +547,7 @@ class CoastalFishingAction(CustomAction):
                     toast_frames=toast_catch_frames,
                     live_fallback=not bool(toast_catch_frames),
                 )
+            self._last_catch_info = (caught_name, catch_rarity, catch_badge_bgr)
             name_tag = f"（{caught_name}）" if caught_name else ""
             runtime.log(f"第 {cast_idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
             return ("caught", eats_added)
@@ -1706,12 +1712,16 @@ class CoastalFishingAction(CustomAction):
                             eats += eat_inc
                             if outcome == "stopped" or runtime.stopped:
                                 return False
+                            c_name, c_rarity, c_badge_bgr = getattr(self, "_last_catch_info", (None, None, None))
                             submit_aim_samples(
                                 sampler,
                                 aim_res,
                                 pre_aim_frame=pre_aim_frame,
                                 target=best_fish,
                                 bite_outcome=outcome,
+                                catch_name=c_name,
+                                catch_rarity=c_rarity,
+                                catch_badge_bgr=c_badge_bgr,
                                 extra_meta=aim_extra_meta,
                             )
                             if outcome == "stop":

@@ -513,6 +513,86 @@ class TestStructuredTelemetry(unittest.TestCase):
         self.assertEqual(parsed["ai_conf"], 0.41)
         self.assertEqual(parsed["bite_outcome"], "caught")
 
+    def test_catch_toast_rarity_and_gold_mismatch_telemetry_priority(self) -> None:
+        import cv2
+        import numpy as np
+        import coastal_samples as cs
+        import coastal_vision as cv_mod
+        import fishing_vision as fv_mod
+
+        def _make_badge_frame(bgr: tuple[int, int, int]) -> np.ndarray:
+            frame = np.full((720, 1280, 3), (40, 40, 40), dtype=np.uint8)
+            cv2.circle(frame, (43, 411), 20, bgr, -1)
+            return frame
+
+        r_gold, bgr_gold = fv_mod.classify_catch_toast_rarity(_make_badge_frame((60, 166, 207)))
+        r_purple, _ = fv_mod.classify_catch_toast_rarity(_make_badge_frame((165, 133, 159)))
+        r_blue, _ = fv_mod.classify_catch_toast_rarity(_make_badge_frame((210, 150, 70)))
+        r_green, _ = fv_mod.classify_catch_toast_rarity(_make_badge_frame((90, 175, 85)))
+        r_norm, _ = fv_mod.classify_catch_toast_rarity(_make_badge_frame((198, 203, 203)))
+        self.assertEqual(r_gold, "gold")
+        self.assertEqual(bgr_gold, (60, 166, 207))
+        self.assertEqual(r_purple, "purple")
+        self.assertEqual(r_blue, "blue")
+        self.assertEqual(r_green, "green")
+        self.assertEqual(r_norm, "normal")
+
+        calls: list[tuple[str, dict, bool]] = []
+
+        class _Recorder:
+            def submit(self, frame, event, meta=None, *, priority=False):
+                calls.append((event, dict(meta or {}), bool(priority)))
+                return True
+
+        f_pre = np.zeros((720, 1280, 3), dtype=np.uint8)
+        f_aim = np.zeros((720, 1280, 3), dtype=np.uint8)
+        gold_target = cv_mod.FishShadow(500.0, 260.0, 820, 72.0, (470, 240, 60, 40), 220.0, True, "ai_gold")
+        hit_res = cv_mod.AimResult(
+            "hit_cast",
+            f_aim,
+            (504, 262),
+            target_source="ai_gold",
+            aim_frame=f_aim,
+            ring_diag=(0.95, 2, 190),
+            target_is_gold=True,
+        )
+        # Predicted gold, but actually caught a green/normal fish -> gold_mismatch=True & priority=True on pre_aim!
+        cs.submit_aim_samples(
+            _Recorder(),
+            hit_res,
+            pre_aim_frame=f_pre,
+            target=gold_target,
+            bite_outcome="caught",
+            catch_name="沙丁鱼",
+            catch_rarity="green",
+            catch_badge_bgr=(90, 175, 85),
+        )
+        pre_call = [c for c in calls if c[1].get("frame_kind") == "pre_aim"][0]
+        self.assertEqual(pre_call[1]["catch_name"], "沙丁鱼")
+        self.assertEqual(pre_call[1]["catch_rarity"], "green")
+        self.assertIs(pre_call[1]["catch_is_rare"], False)
+        self.assertIs(pre_call[1]["gold_mismatch"], True)
+        self.assertEqual(pre_call[1]["catch_badge_bgr"], [90, 175, 85])
+        self.assertTrue(pre_call[2])
+        self.assertTrue(cs._is_priority_sample("reticle_hit", "day_bright", meta=pre_call[1], hour=14))
+
+        # Predicted gold and actually caught purple/gold -> no mismatch!
+        calls.clear()
+        cs.submit_aim_samples(
+            _Recorder(),
+            hit_res,
+            pre_aim_frame=f_pre,
+            target=gold_target,
+            bite_outcome="caught",
+            catch_name="大白鲨",
+            catch_rarity="purple",
+            catch_badge_bgr=(165, 133, 159),
+        )
+        pre_ok = [c for c in calls if c[1].get("frame_kind") == "pre_aim"][0]
+        self.assertIs(pre_ok[1]["catch_is_rare"], True)
+        self.assertNotIn("gold_mismatch", pre_ok[1])
+        self.assertFalse(pre_ok[2])
+
 
 if __name__ == "__main__":
     unittest.main()

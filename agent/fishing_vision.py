@@ -158,6 +158,106 @@ def score_catch_toast_frame(frame: np.ndarray | None) -> float:
     return float(min(white_px, 600)) * (1.0 + min(dark_drop, 80.0) / 40.0) + min(edge_px, 250) * 0.5
 
 
+# Circular fish-icon badge in the left-side gain toast (x=22..64, y=390..432 in 1280x720).
+_TOAST_BADGE_CX = 43
+_TOAST_BADGE_CY = 411
+_TOAST_BADGE_R = 21
+_TOAST_BADGE_GY, _TOAST_BADGE_GX = np.ogrid[
+    -_TOAST_BADGE_R : _TOAST_BADGE_R + 1,
+    -_TOAST_BADGE_R : _TOAST_BADGE_R + 1,
+]
+_TOAST_BADGE_DIST = np.hypot(_TOAST_BADGE_GX, _TOAST_BADGE_GY)
+# Sample the outer badge background annulus (r=14..19), avoiding the inner fish sprite and white border.
+_TOAST_BADGE_RING_MASK = (_TOAST_BADGE_DIST >= 14.0) & (_TOAST_BADGE_DIST <= 19.0)
+
+
+def classify_catch_toast_rarity(
+    frame: np.ndarray | None,
+    *,
+    center_y: int = _TOAST_BADGE_CY,
+) -> tuple[str, tuple[int, int, int] | None]:
+    """Classify the left-side fish gain toast badge color into a rarity tier.
+
+    Returns `(rarity, median_bgr)` where `rarity` is one of
+    `"gold" | "purple" | "blue" | "green" | "normal" | "unknown"` (fail-closed)
+    and `median_bgr` is the `(B, G, R)` median of the badge background annulus
+    for offline telemetry verification.
+    """
+    if frame is None or getattr(frame, "ndim", 0) != 3:
+        return ("unknown", None)
+    h, w = frame.shape[:2]
+    if w != 1280 or h != 720:
+        return ("unknown", None)
+    cy = int(center_y)
+    cx = _TOAST_BADGE_CX
+    r = _TOAST_BADGE_R
+    if cy - r < 0 or cy + r >= h or cx - r < 0 or cx + r >= w:
+        return ("unknown", None)
+
+    patch = frame[cy - r : cy + r + 1, cx - r : cx + r + 1]
+    pts = patch[_TOAST_BADGE_RING_MASK].astype(np.float32)
+    if pts.size == 0:
+        return ("unknown", None)
+
+    med_b, med_g, med_r = (
+        int(round(float(np.median(pts[:, 0])))),
+        int(round(float(np.median(pts[:, 1])))),
+        int(round(float(np.median(pts[:, 2])))),
+    )
+    med_bgr = (med_b, med_g, med_r)
+
+    b = pts[:, 0]
+    g = pts[:, 1]
+    red = pts[:, 2]
+    max_c = np.maximum(np.maximum(b, g), red)
+    min_c = np.minimum(np.minimum(b, g), red)
+
+    # Consistent with Petit Planet's circular item rarity palette (see `cooking_vision.py`):
+    # gold (warm amber/yellow), purple (violet/magenta), blue (sky/azure), green (emerald), normal (neutral grey).
+    is_gold = (red - b >= 70.0) & (g - b >= 45.0) & (red >= 150.0) & (g >= 115.0) & (b <= 125.0)
+    is_purple = (b - g >= 16.0) & (red - g >= 14.0) & (max_c >= 95.0) & (max_c <= 235.0)
+    is_blue = (~is_purple) & (b - red >= 35.0) & (b >= 120.0) & (g >= 80.0) & (b - g >= 8.0)
+    is_green = (~is_gold) & (g - red >= 22.0) & (g - b >= 18.0) & (g >= 105.0)
+    is_normal = (
+        (~is_gold)
+        & (~is_purple)
+        & (~is_blue)
+        & (~is_green)
+        & ((max_c - min_c) <= 22.0)
+        & (max_c >= 140.0)
+        & (max_c <= 238.0)
+    )
+
+    ratios = (
+        ("gold", float(is_gold.mean())),
+        ("purple", float(is_purple.mean())),
+        ("blue", float(is_blue.mean())),
+        ("green", float(is_green.mean())),
+        ("normal", float(is_normal.mean())),
+    )
+    best_name, best_ratio = max(ratios, key=lambda item: item[1])
+    min_req = 0.25 if best_name in ("gold", "purple") else 0.35
+    if best_ratio >= min_req:
+        return (best_name, med_bgr)
+    return ("unknown", med_bgr)
+
+
+def inspect_catch_toast_rarity(
+    toast_frames: Sequence[np.ndarray] = (),
+) -> tuple[str | None, tuple[int, int, int] | None]:
+    """Return `(rarity, median_bgr)` from the highest-scoring buffered catch toast frame."""
+    best_frame: np.ndarray | None = None
+    best_score = 0.0
+    for frame in toast_frames:
+        sc = score_catch_toast_frame(frame)
+        if sc > best_score:
+            best_score = sc
+            best_frame = frame
+    if best_frame is None:
+        return (None, None)
+    return classify_catch_toast_rarity(best_frame)
+
+
 def filter_catch_ocr_hits(
     hits: Sequence,
     *,

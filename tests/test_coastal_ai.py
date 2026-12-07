@@ -120,6 +120,17 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 self.assertIsInstance(hits, list)
             finally:
                 det.close()
+        if ai_mod.RETICLE_CLS_MODEL_PATH.is_file():
+            clf = ai_mod.ReticleClassifierAI()
+            try:
+                self.assertTrue(clf.ready)
+                cls = clf.classify(np.zeros((720, 1280, 3), dtype=np.uint8), 640, 360)
+                self.assertIsNotNone(cls)
+                assert cls is not None
+                self.assertIn(cls.label, ai_mod.RETICLE_CLASSES)
+                self.assertAlmostEqual(sum(cls.probs), 1.0, places=4)
+            finally:
+                clf.close()
 
     def test_ort_ctypes_backend_matches_cv2_dnn_and_falls_back_cleanly(self) -> None:
         if not hasattr(cv_mod.cv2, "dnn"):
@@ -191,6 +202,26 @@ class TestCoastalAIHelpers(unittest.TestCase):
             finally:
                 det_ort.close()
                 det_cv.close()
+
+        if ai_mod.RETICLE_CLS_MODEL_PATH.is_file():
+            clf_ort = ai_mod.ReticleClassifierAI(prefer_ort=True)
+            clf_cv = ai_mod.ReticleClassifierAI(prefer_ort=False)
+            try:
+                self.assertEqual(clf_ort.backend, "onnxruntime")
+                self.assertEqual(clf_cv.backend, "opencv_dnn")
+                r_ort = clf_ort.classify(frame, 640, 360)
+                r_cv = clf_cv.classify(frame, 640, 360)
+                self.assertIsNotNone(r_ort)
+                self.assertIsNotNone(r_cv)
+                assert r_ort is not None and r_cv is not None
+                self.assertEqual(r_ort.label, r_cv.label)
+                self.assertLess(
+                    max(abs(a - b) for a, b in zip(r_ort.probs, r_cv.probs)),
+                    5e-4,
+                )
+            finally:
+                clf_ort.close()
+                clf_cv.close()
 
     def test_pier_bypass_detours_inland_and_reacquires_same_ocean_side(self) -> None:
         action = cf_mod.CoastalFishingAction()
@@ -705,18 +736,59 @@ class TestCoastalAIHelpers(unittest.TestCase):
             a0 = k * 20.0
             cv2.ellipse(frame, (cx, cy), (38, 28), 0, a0, a0 + 8.0, (55, 60, 225), 2, cv2.LINE_AA)
         cv2.circle(frame, (cx, cy), 3, (55, 60, 225), -1)
-        ret = coastal.detect_cast_reticle(frame)
-        self.assertIsNotNone(ret)
-        assert ret is not None
-        self.assertEqual(ret.state, "red")
-        self.assertLess(ret.score, 0.08)
-        self.assertLessEqual(abs(ret.cx - cx), 4)
-        self.assertLessEqual(abs(ret.cy - cy), 4)
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=None):
+            ret = coastal.detect_cast_reticle(frame)
+            self.assertIsNotNone(ret)
+            assert ret is not None
+            self.assertEqual(ret.state, "red")
+            self.assertLess(ret.score, 0.08)
+            self.assertLessEqual(abs(ret.cx - cx), 4)
+            self.assertLessEqual(abs(ret.cy - cy), 4)
 
-        # Same red dashed ring WITHOUT center star must be rejected.
-        frame_no_star = frame.copy()
-        cv2.circle(frame_no_star, (cx, cy), 10, (110, 165, 115), -1)
-        self.assertIsNone(coastal.detect_cast_reticle(frame_no_star))
+            # Same red dashed ring WITHOUT center star must be rejected.
+            frame_no_star = frame.copy()
+            cv2.circle(frame_no_star, (cx, cy), 10, (110, 165, 115), -1)
+            self.assertIsNone(coastal.detect_cast_reticle(frame_no_star))
+
+    def test_reticle_ai_refines_solid_miss_red_and_rejects_none_clutter(self) -> None:
+        import coastal_vision as cv_mod
+
+        coastal = cv_mod.CoastalVision()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        base_miss = cv_mod.CastReticle("miss", 500, 320, 0.88, 0.48, 8, 90)
+
+        class _FakeClf:
+            def __init__(self, label: str, conf: float):
+                self._label = label
+                self._conf = conf
+
+            def classify(self, _bgr, _cx, _cy, *, vertical_scale=1.0):
+                return ai_mod.ReticleClassification(self._label, self._conf, (0.0, 0.0, 0.0, 0.0))
+
+        # 1. AI confidently upgrades bright-shallow solid ring from OpenCV "miss" -> "hit".
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=_FakeClf("solid", 0.96)):
+            out = coastal._refine_white_reticle(frame, base_miss, 0.88, 1.0, 500, 312, 1.0)
+            self.assertIsNotNone(out)
+            assert out is not None
+            self.assertEqual(out.state, "hit")
+
+        # 2. AI confidently rejects bright surf foam ("none") -> None.
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=_FakeClf("none", 0.94)):
+            self.assertIsNone(coastal._refine_white_reticle(frame, base_miss, 0.88, 1.0, 500, 312, 1.0))
+
+        # 3. Low-confidence AI preserves OpenCV classification.
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=_FakeClf("solid", 0.55)):
+            out = coastal._refine_white_reticle(frame, base_miss, 0.88, 1.0, 500, 312, 1.0)
+            self.assertIsNotNone(out)
+            assert out is not None
+            self.assertEqual(out.state, "miss")
+
+        # 4. Strong bobber match with dipped ring contrast recovers via high-confidence AI.
+        with patch.object(cv_mod, "get_reticle_classifier", return_value=_FakeClf("solid", 0.95)):
+            out = coastal._refine_white_reticle(frame, None, 0.82, 1.0, 500, 312, 1.0)
+            self.assertIsNotNone(out)
+            assert out is not None
+            self.assertEqual(out.state, "hit")
 
     def test_aim_reticle_center_nudge_skips_distant_target_beyond_single_fish_lock_radius(self) -> None:
         import coastal_vision as cv_mod

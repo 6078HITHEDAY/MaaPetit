@@ -57,6 +57,7 @@ from fishing_vision import (
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
+    inspect_catch_toast_rarity,
     is_cast_line_active,
     make_idle_hud_ready_fn,
     recognize_catch_name,
@@ -287,7 +288,13 @@ class FishingAction(CustomAction):
                 cast_pre_frame = None
                 cast_water_type: str | None = None
 
-                def _flush_cast_samples(bite_outcome: str) -> None:
+                def _flush_cast_samples(
+                    bite_outcome: str,
+                    *,
+                    catch_name: str | None = None,
+                    catch_rarity: str | None = None,
+                    catch_badge_bgr: tuple[int, int, int] | None = None,
+                ) -> None:
                     nonlocal cast_aim_res
                     if cast_aim_res is None:
                         return
@@ -296,6 +303,9 @@ class FishingAction(CustomAction):
                         cast_aim_res,
                         pre_aim_frame=cast_pre_frame,
                         bite_outcome=bite_outcome,
+                        catch_name=catch_name,
+                        catch_rarity=catch_rarity,
+                        catch_badge_bgr=catch_badge_bgr,
                         extra_meta={
                             "water_type": cast_water_type,
                             "target_quality": target_quality,
@@ -580,7 +590,8 @@ class FishingAction(CustomAction):
                     return False
 
                 cast_is_gold = bool(cast_aim_res is not None and getattr(cast_aim_res, "target_is_gold", False))
-                _flush_cast_samples(reel_outcome)
+                catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
+                caught_name: str | None = None
 
                 # ── Stage 4: Settle / dismiss new-catch dialogue & record harvest ──
                 if reel_outcome == "new_catch":
@@ -622,6 +633,12 @@ class FishingAction(CustomAction):
                             harvest_counts,
                             live_fallback=True,
                         )
+                    _flush_cast_samples(
+                        "caught",
+                        catch_name=caught_name,
+                        catch_rarity=catch_rarity,
+                        catch_badge_bgr=catch_badge_bgr,
+                    )
                     stats_tracker.record_catch(
                         caught_name,
                         is_gold=cast_is_gold,
@@ -635,7 +652,6 @@ class FishingAction(CustomAction):
                     catches += 1
                     if cast_is_gold:
                         gold_catches += 1
-                    caught_name = None
                     if record_harvest:
                         if not toast_catch_frames:
                             runtime.sleep(0.25)
@@ -645,6 +661,12 @@ class FishingAction(CustomAction):
                             toast_frames=toast_catch_frames,
                             live_fallback=not bool(toast_catch_frames),
                         )
+                    _flush_cast_samples(
+                        "caught",
+                        catch_name=caught_name,
+                        catch_rarity=catch_rarity,
+                        catch_badge_bgr=catch_badge_bgr,
+                    )
                     name_tag = f"（{caught_name}）" if caught_name else ""
                     runtime.log(f"第 {idx} 竿成功收竿{name_tag}（红线控线 {red_pauses} 次）。", detail=True)
                     stats_tracker.record_catch(
@@ -657,9 +679,11 @@ class FishingAction(CustomAction):
                         timeouts=bite_timeouts + reel_failures,
                     )
                 elif reel_outcome == "focus_lost":
+                    _flush_cast_samples(reel_outcome)
                     reel_failures += 1
                     runtime.log(f"第 {idx} 竿收线期间游戏窗口不可捕获或已最小化，已安全松开左键。", detail=True)
                 else:
+                    _flush_cast_samples(reel_outcome)
                     reel_failures += 1
                     runtime.log(f"第 {idx} 竿收线超过 {reel_timeout:.0f}s，已安全松开左键。", detail=True)
                     runtime.diagnostic("fishing_reel_timeout", f"第 {idx} 竿收线超时（红线控线 {red_pauses} 次）")

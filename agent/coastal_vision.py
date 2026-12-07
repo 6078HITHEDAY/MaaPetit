@@ -23,7 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from coastal_ai import get_coastal_segmenter, get_fish_detector
+from coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from daily.runtime import RESOURCE
 
 
@@ -2604,6 +2604,71 @@ class CoastalVision:
             )
         return None
 
+    def _refine_white_reticle(
+        self,
+        bgr: np.ndarray,
+        hit_ret: CastReticle | None,
+        score: float,
+        scale: float,
+        cx: int,
+        cy: int,
+        vertical_scale: float,
+    ) -> CastReticle | None:
+        """Refine white bobber ring classification with ultra-light 4-class AI crop classifier."""
+        ret_ai = get_reticle_classifier()
+        if ret_ai is None:
+            return hit_ret
+        y_offset = int(round(8.0 * scale * vertical_scale))
+        rcx = hit_ret.cx if hit_ret is not None else cx
+        rcy = hit_ret.cy if hit_ret is not None else (cy + y_offset)
+        if hit_ret is None and score < 0.72:
+            return None
+        cls = ret_ai.classify(bgr, rcx, rcy, vertical_scale=vertical_scale)
+        if cls is None:
+            return hit_ret
+        if cls.label == "none" and cls.confidence >= 0.80:
+            return None
+        if hit_ret is not None:
+            if cls.label == "solid" and cls.confidence >= 0.72:
+                return CastReticle(
+                    state="hit",
+                    cx=hit_ret.cx,
+                    cy=hit_ret.cy,
+                    score=hit_ret.score,
+                    coverage=hit_ret.coverage,
+                    transitions=hit_ret.transitions,
+                    inner_bright=hit_ret.inner_bright,
+                )
+            if cls.label == "miss" and cls.confidence >= 0.72:
+                return CastReticle(
+                    state="miss",
+                    cx=hit_ret.cx,
+                    cy=hit_ret.cy,
+                    score=hit_ret.score,
+                    coverage=hit_ret.coverage,
+                    transitions=hit_ret.transitions,
+                    inner_bright=hit_ret.inner_bright,
+                )
+            if cls.label == "red" and cls.confidence >= 0.78:
+                return CastReticle(
+                    state="red",
+                    cx=hit_ret.cx,
+                    cy=hit_ret.cy,
+                    score=cls.confidence,
+                    coverage=hit_ret.coverage,
+                    transitions=hit_ret.transitions,
+                    inner_bright=hit_ret.inner_bright,
+                )
+            return hit_ret
+        # Recover strong bobber match over extreme bright shallow/snow water when ring contrast dipped.
+        if cls.label == "solid" and cls.confidence >= 0.85:
+            self._last_bobber_scale = scale
+            return CastReticle(state="hit", cx=rcx, cy=rcy, score=score, coverage=cls.confidence, transitions=0, inner_bright=0)
+        if cls.label == "miss" and cls.confidence >= 0.85:
+            self._last_bobber_scale = scale
+            return CastReticle(state="miss", cx=rcx, cy=rcy, score=score, coverage=cls.confidence, transitions=30, inner_bright=0)
+        return None
+
     def detect_cast_reticle(
         self,
         bgr: np.ndarray,
@@ -2643,6 +2708,7 @@ class CoastalVision:
                         rx1, ry1 = min(w, cx + 105), min(h, cy + 105)
                         ring_hsv = cv2.cvtColor(bgr[ry0:ry1, rx0:rx1], cv2.COLOR_BGR2HSV)
                         hit_ret = self._classify_bobber_ring(ring_hsv, rx0, ry0, score, scale, cx, cy)
+                    hit_ret = self._refine_white_reticle(bgr, hit_ret, score, scale, cx, cy, vertical_scale)
                     if hit_ret is not None:
                         return hit_ret
 
@@ -2691,17 +2757,21 @@ class CoastalVision:
                 rx0, ry0 = max(0, cx - 105), max(0, cy - 105)
                 rx1, ry1 = min(w, cx + 105), min(h, cy + 105)
                 hit_ret = self._classify_bobber_ring(hsv[ry0:ry1, rx0:rx1], rx0, ry0, score, scale, cx, cy)
+                hit_ret = self._refine_white_reticle(bgr, hit_ret, score, scale, cx, cy, vertical_scale)
                 if hit_ret is not None:
                     return hit_ret
 
         # 2. Hollow red invalid cast indicator on dry land (rejects solid red lanterns/props).
+        ret_ai = get_reticle_classifier()
+        min_red_px = (90 if ret_ai is not None else 120) * vertical_scale
+        min_red_fill = 0.032 if ret_ai is not None else 0.042
         red = (
             ((hsv[:, :, 0] <= 8) | (hsv[:, :, 0] >= 172))
             & (hsv[:, :, 1] >= 120)
             & (hsv[:, :, 2] >= 150)
         ).astype(np.uint8) * 255
         red[hud > 0] = 0
-        if int(cv2.countNonZero(red)) < 120 * vertical_scale:
+        if int(cv2.countNonZero(red)) < min_red_px:
             return None
         dil_r = cv2.dilate(red, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
         num_r, _, stats_r, _ = cv2.connectedComponentsWithStats(dil_r)
@@ -2715,7 +2785,7 @@ class CoastalVision:
             sub = red[y : y + bh, x : x + bw]
             px = int(cv2.countNonZero(sub))
             fill_ratio = px / float(bw * bh)
-            if not (120 * vertical_scale <= px <= 2200 * vertical_scale and 0.042 <= fill_ratio <= 0.34):
+            if not (min_red_px <= px <= 2200 * vertical_scale and min_red_fill <= fill_ratio <= 0.34):
                 continue
             rcx = x + bw / 2.0
             rcy = y + bh / 2.0
@@ -2740,6 +2810,21 @@ class CoastalVision:
                     red[max(0, cy_i - cy_pad) : min(h, cy_i + cy_pad + 1), max(0, cx_i - 12) : min(w, cx_i + 13)]
                 )
             )
+            if ret_ai is not None:
+                if ring_hits >= 11 and mid_hits <= 9 and center_px >= 6 * vertical_scale:
+                    cls = ret_ai.classify(bgr, cx_i, cy_i, vertical_scale=vertical_scale)
+                    if cls is not None:
+                        if cls.label == "red" and cls.confidence >= 0.70:
+                            return CastReticle(
+                                state="red",
+                                cx=cx_i,
+                                cy=cy_i,
+                                score=cls.confidence,
+                                coverage=ring_hits / 36.0,
+                                transitions=mid_hits,
+                                inner_bright=px,
+                            )
+                        continue
             if ring_hits >= 16 and mid_hits <= 6 and center_px >= 12 * vertical_scale:
                 return CastReticle(
                     state="red",

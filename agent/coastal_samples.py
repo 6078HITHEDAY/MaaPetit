@@ -433,6 +433,8 @@ def _is_priority_sample(
             return True
         if meta.get("bite_outcome") in ("miss", "escaped", "timeout", "bite_timeout", "reel_timeout"):
             return True
+        if meta.get("gold_mismatch") is True:
+            return True
     return False
 
 
@@ -658,6 +660,9 @@ def submit_aim_samples(
     pre_aim_frame: np.ndarray | None = None,
     target=None,
     bite_outcome: str | None = None,
+    catch_name: str | None = None,
+    catch_rarity: str | None = None,
+    catch_badge_bgr: tuple[int, int, int] | list[int] | None = None,
     extra_meta: dict | None = None,
 ) -> None:
     """Submit paired pre-aim & reticle-state samples from an `AimResult` with unified metadata."""
@@ -697,6 +702,22 @@ def submit_aim_samples(
         }
     if bite_outcome is not None:
         meta["bite_outcome"] = str(bite_outcome)
+    if catch_name:
+        meta["catch_name"] = str(catch_name)
+    if catch_rarity:
+        meta["catch_rarity"] = str(catch_rarity)
+        if catch_rarity in ("purple", "gold"):
+            meta["catch_is_rare"] = True
+        elif catch_rarity in ("normal", "green", "blue"):
+            meta["catch_is_rare"] = False
+    if catch_badge_bgr is not None and len(catch_badge_bgr) >= 3:
+        meta["catch_badge_bgr"] = [int(catch_badge_bgr[0]), int(catch_badge_bgr[1]), int(catch_badge_bgr[2])]
+    if (
+        bite_outcome in ("caught", "new_catch")
+        and isinstance(meta.get("catch_is_rare"), bool)
+        and bool(meta.get("is_gold")) != bool(meta["catch_is_rare"])
+    ):
+        meta["gold_mismatch"] = True
     if extra_meta:
         for k, v in extra_meta.items():
             if v is not None:
@@ -704,7 +725,12 @@ def submit_aim_samples(
 
     if aim_res.status == "hit_cast":
         if pre_aim_frame is not None:
-            sampler.submit(pre_aim_frame, "reticle_hit", meta={**meta, "frame_kind": "pre_aim"})
+            sampler.submit(
+                pre_aim_frame,
+                "reticle_hit",
+                meta={**meta, "frame_kind": "pre_aim"},
+                priority=bool(meta.get("gold_mismatch")),
+            )
         if aim_res.aim_frame is not None and aim_res.drop_xy is not None:
             ret_info: dict = {
                 "state": "hit",
