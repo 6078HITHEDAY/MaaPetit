@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from maa.custom_action import CustomAction
 
 from client_config import parse_custom_param
-from cooking_vision import CookingVision
+from cooking_vision import CookingSkipController, CookingVision
 from daily.runtime import Runtime
 from registration import agent_action
 from task_control import task_time
@@ -33,13 +33,14 @@ VK_ESCAPE = 27
 POST_RETURN_SETTLE_SEC = 0.35
 DOUBLE_CHECK_INTERVAL_SEC = 0.14
 POST_CLICK_POLL_INTERVAL_SEC = 0.10
+STAGE2_POLL_INTERVAL_SEC = 0.05
 POST_CLICK_MODAL_WAIT_SEC = 4.5
 POST_CLICK_RETRY_AFTER_SEC = 1.8
 ROUND_CLEAR_TIMEOUT_SEC = 22.0
 START_UI_WAIT_TIMEOUT_SEC = 3.0
-SKIP_COOLDOWN_SEC = 0.35
-REWARD_COOLDOWN_SEC = 0.35
-SHOWCASE_COOLDOWN_SEC = 0.22
+SKIP_COOLDOWN_SEC = 0.18
+REWARD_COOLDOWN_SEC = 0.40
+STAGE2_COOLDOWN_SEC = 0.06
 
 
 @dataclass(frozen=True)
@@ -103,7 +104,13 @@ def run_auto_cook_loop(
 
     # Wait briefly for the cooking screen (or clear a leftover cutscene/reward if started mid-cook).
     start_deadline = task_time.monotonic() + max(0.2, start_wait_sec)
-    last_esc_at = -10.0
+    preflight_ctrl = CookingSkipController(
+        vision,
+        skip_cooldown=SKIP_COOLDOWN_SEC,
+        stage2_cooldown=STAGE2_COOLDOWN_SEC,
+        reward_cooldown=REWARD_COOLDOWN_SEC,
+    )
+    next_esc_at = 0.0
     while not runtime.stopped:
         frame = runtime.capture()
         hq = vision.detect_high_quality_warning(frame, allow_structural_fallback=False)
@@ -117,16 +124,29 @@ def run_auto_cook_loop(
         if btn is not None:
             break
 
-        hit = vision.detect(frame, allow_reward=True, allow_showcase=True)
         now = task_time.monotonic()
-        if hit is not None:
-            cd = SHOWCASE_COOLDOWN_SEC if hit.kind == "showcase" else SKIP_COOLDOWN_SEC
-            if now - last_esc_at >= cd:
-                runtime.press_key(VK_ESCAPE, post_delay=0.08)
+        decision = preflight_ctrl.step(
+            frame,
+            now,
+            tab_visible=False,
+            foreground=True,
+            allow_standalone_reward=True,
+            check_menu_guards=False,
+        )
+        if decision.action == "esc":
+            if now >= next_esc_at:
+                post_delay = 0.02 if decision.kind == "stage2" else 0.08
+                runtime.press_key(VK_ESCAPE, post_delay=post_delay)
                 esc_presses += 1
-                last_esc_at = task_time.monotonic()
-                start_deadline = max(start_deadline, last_esc_at + 4.0)
-            runtime.sleep(poll_sec)
+                now_done = task_time.monotonic()
+                preflight_ctrl.on_acted(decision, now_done)
+                next_esc_at = now_done + decision.cooldown
+                if decision.kind != "stage2":
+                    start_deadline = max(start_deadline, now_done + 4.0)
+            runtime.sleep(min(poll_sec, STAGE2_POLL_INTERVAL_SEC) if preflight_ctrl.phase == "stage2" else poll_sec)
+            continue
+        if decision.kind in ("reward_fade", "reward_closing"):
+            runtime.sleep(min(poll_sec, STAGE2_POLL_INTERVAL_SEC) if decision.kind == "reward_fade" else poll_sec)
             continue
 
         if now >= start_deadline:
@@ -210,7 +230,13 @@ def run_auto_cook_loop(
         click_retries = 0
         left_main_screen = False
         seen_cook_overlay = False
-        last_esc_at = -10.0
+        skip_ctrl = CookingSkipController(
+            vision,
+            skip_cooldown=SKIP_COOLDOWN_SEC,
+            stage2_cooldown=STAGE2_COOLDOWN_SEC,
+            reward_cooldown=REWARD_COOLDOWN_SEC,
+        )
+        next_esc_at = 0.0
         round_finished = False
         aborted = False
 
@@ -241,23 +267,43 @@ def run_auto_cook_loop(
                 round_finished = True
                 break
 
-            # Handle cutscene skip / reward / proficiency showcase via Esc (only when main button is absent).
+            # Stage 1 skip -> Stage 2 unconditional rapid Esc -> Stage 3 single-close reward.
             if btn is None:
                 left_main_screen = True
-                hit = vision.detect(frame, allow_reward=True, allow_showcase=True)
-                if hit is not None:
+                decision = skip_ctrl.step(
+                    frame,
+                    now,
+                    tab_visible=False,
+                    foreground=True,
+                    allow_standalone_reward=True,
+                    check_menu_guards=False,
+                )
+                if decision.action == "esc":
                     seen_cook_overlay = True
-                    cd = (
-                        SHOWCASE_COOLDOWN_SEC
-                        if hit.kind == "showcase"
-                        else (REWARD_COOLDOWN_SEC if hit.kind == "reward" else SKIP_COOLDOWN_SEC)
-                    )
-                    if now - last_esc_at >= cd:
-                        runtime.press_key(VK_ESCAPE, post_delay=0.08)
+                    if now >= next_esc_at:
+                        post_delay = 0.02 if decision.kind == "stage2" else 0.08
+                        runtime.press_key(VK_ESCAPE, post_delay=post_delay)
                         esc_presses += 1
-                        last_esc_at = task_time.monotonic()
-                        round_deadline = max(round_deadline, last_esc_at + 10.0)
-                    runtime.sleep(poll_sec)
+                        now_done = task_time.monotonic()
+                        skip_ctrl.on_acted(decision, now_done)
+                        next_esc_at = now_done + decision.cooldown
+                        if decision.kind != "stage2":
+                            round_deadline = max(round_deadline, now_done + 10.0)
+                    step_sleep = (
+                        min(poll_sec, STAGE2_POLL_INTERVAL_SEC)
+                        if skip_ctrl.phase == "stage2"
+                        else poll_sec
+                    )
+                    runtime.sleep(step_sleep)
+                    continue
+                if decision.kind in ("reward_fade", "reward_closing"):
+                    seen_cook_overlay = True
+                    step_sleep = (
+                        min(poll_sec, STAGE2_POLL_INTERVAL_SEC)
+                        if decision.kind == "reward_fade"
+                        else poll_sec
+                    )
+                    runtime.sleep(step_sleep)
                     continue
             else:
                 # Still sitting on the main screen without leaving.
@@ -321,7 +367,7 @@ class AutoCookAction(CustomAction):
     """Standalone safe auto-cooking loop for 《星布谷地》."""
 
     def run(self, context, argv):
-        params = parse_custom_param(argv)
+        params = parse_custom_param(getattr(argv, "custom_action_param", None), "自动做菜参数")
         max_rounds = max(0, int(params.get("max_rounds", 0) or 0))
         runtime = Runtime(context)
         vision = CookingVision()

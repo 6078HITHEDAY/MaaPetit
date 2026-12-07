@@ -659,10 +659,12 @@ class Exploration(Runtime):
     RHYTHM_INTERVAL = 0.10
     RHYTHM_COOLDOWN = 2.0
     COOKING_INTERVAL = 0.20
-    COOKING_ARMED_INTERVAL = 0.10
+    COOKING_ARMED_INTERVAL = 0.05
     COOKING_COOLDOWN = 0.40
-    COOKING_SHOWCASE_COOLDOWN = 0.22
-    COOKING_POST_SKIP_WINDOW = 15.0
+    COOKING_SKIP_COOLDOWN = 0.18
+    COOKING_STAGE2_COOLDOWN = 0.06
+    COOKING_STAGE2_BG_COOLDOWN = 0.25
+    COOKING_POST_SKIP_WINDOW = 10.0
     FOOTPRINTS_INTERVAL = 0.60
     FOOTPRINTS_COOLDOWN = 1.60
     ENCYCLOPEDIA_INTERVAL = 0.60
@@ -1109,12 +1111,22 @@ class Exploration(Runtime):
                 rhythm_on = False
         else:
             run_rhythm_session = None
+        cook_ctrl = None
         if cooking_on:
-            from cooking_vision import CookingVision
+            from cooking_vision import CookingSkipController, CookingVision
             self._cooking_vision = CookingVision()
             if not self._cooking_vision.ready:
                 self.log("缺少辅助做菜识别模板（resource/image/exploration/cook_*.png），辅助做菜将跳过。")
                 cooking_on = False
+            else:
+                cook_ctrl = CookingSkipController(
+                    self._cooking_vision,
+                    post_skip_window=self.COOKING_POST_SKIP_WINDOW,
+                    skip_cooldown=self.COOKING_SKIP_COOLDOWN,
+                    stage2_cooldown=self.COOKING_STAGE2_COOLDOWN,
+                    stage2_bg_cooldown=self.COOKING_STAGE2_BG_COOLDOWN,
+                    reward_cooldown=self.COOKING_COOLDOWN,
+                )
         claim_helpers = None
         if footprints_on or encyclopedia_on:
             import claim_assist as claim_helpers
@@ -1192,7 +1204,7 @@ class Exploration(Runtime):
         if rhythm_on:
             enabled_desc.append("自动节奏挑战（阿莱舞台对局中纯视觉识别动作并按节拍按键）")
         if cooking_on:
-            enabled_desc.append("辅助做菜（烹饪过场与获得物品页自动按 Esc，不抢鼠标）")
+            enabled_desc.append("辅助做菜（跳过烹饪过场、连按 Esc 加速展示与熟练度结算并关闭获得物品页，不抢鼠标）")
         if footprints_on:
             enabled_desc.append("足迹手册自动领取（打开足迹手册时自动领取常驻与每日绕圈奖励）")
         if encyclopedia_on:
@@ -1254,13 +1266,6 @@ class Exploration(Runtime):
         footprints_claims = 0
         encyclopedia_claims = 0
         assist_started = wall_time.monotonic()
-        cook_armed_until = 0.0
-        cook_reward_seen = False
-        cook_reward_done = False
-        cook_reward_miss = 0
-        cook_showcase_seen = False
-        cook_showcase_done = False
-        cook_showcase_miss = 0
         eat_stall_streak = 0
         last_eat_at = 0.0
         eat_cooldown_until = 0.0
@@ -1298,8 +1303,7 @@ class Exploration(Runtime):
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, cooking_clicks
             nonlocal assist_bg_reels, assist_fishing_timeouts, assist_fishing_tracker
             nonlocal footprints_claims, encyclopedia_claims
-            nonlocal cook_armed_until, cook_reward_seen, cook_reward_done, cook_reward_miss
-            nonlocal cook_showcase_seen, cook_showcase_done, cook_showcase_miss, eat_stall_streak
+            nonlocal eat_stall_streak
             nonlocal last_eat_at, eat_cooldown_until, last_dialogue_seen_at
             nonlocal dialogue_burst_active, dialogue_miss_since
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
@@ -1312,6 +1316,8 @@ class Exploration(Runtime):
                 if adapter.minimized():
                     dialogue_burst_active = False
                     dialogue_miss_since = None
+                    if cook_ctrl is not None:
+                        cook_ctrl.reset()
                     if not self._assist_pause(0.25):
                         break
                     continue
@@ -1348,7 +1354,9 @@ class Exploration(Runtime):
                     )
                 if cooking_on:
                     cook_fg_interval = (
-                        self.COOKING_ARMED_INTERVAL if now <= cook_armed_until else self.COOKING_INTERVAL
+                        self.COOKING_ARMED_INTERVAL
+                        if (cook_ctrl is not None and cook_ctrl.active)
+                        else self.COOKING_INTERVAL
                     )
                     schedule.intervals["cooking"] = (
                         cook_fg_interval if foreground else (0.50 if can_bg_capture else 1.00)
@@ -1864,77 +1872,36 @@ class Exploration(Runtime):
                                     )
                     schedule.checked("auto_bug", wall_time.monotonic(), acted=bug_acted)
 
-                if "cooking" in due and self._cooking_vision is not None:
+                if "cooking" in due and cook_ctrl is not None:
                     cook_acted = False
                     can_cook_now = adapter.foreground() or (
                         not adapter.capture_requires_foreground and adapter.capturable()
                     )
-                    if (
-                        not dialogue_active_now
-                        and frame is not None
-                        and can_cook_now
-                        and not self.stopped
-                        and _get_tab_visible() is not True
-                    ):
-                        now_k = wall_time.monotonic()
-                        armed = now_k <= cook_armed_until
-                        if not armed:
-                            cook_armed_until = 0.0
-                            cook_reward_seen = cook_reward_done = False
-                            cook_showcase_seen = cook_showcase_done = False
-                            cook_reward_miss = cook_showcase_miss = 0
-                        allow_reward = armed and not cook_reward_done
-                        allow_showcase = armed and not cook_showcase_done
-                        c_hit = self._cooking_vision.detect(
+                    if frame is not None and can_cook_now and not self.stopped:
+                        is_fg = adapter.foreground()
+                        decision = cook_ctrl.step(
                             frame,
-                            allow_reward=allow_reward,
-                            allow_showcase=allow_showcase,
+                            wall_time.monotonic(),
+                            tab_visible=(_get_tab_visible() is True),
+                            foreground=is_fg,
+                            dialogue_active=dialogue_active_now,
                         )
-                        if c_hit is None:
-                            if cook_reward_seen and not cook_reward_done:
-                                cook_reward_miss += 1
-                                if cook_reward_miss >= 2:
-                                    cook_reward_done = True
-                            if cook_showcase_seen and not cook_showcase_done:
-                                cook_showcase_miss += 1
-                                if cook_showcase_miss >= 2:
-                                    cook_showcase_done = True
-                            if cook_reward_done and cook_showcase_done:
-                                cook_armed_until = 0.0
-                        elif not self.stopped and adapter.window_alive():
-                            cook_acted = self._press_escape(adapter, adapter.foreground())
+                        if decision.action == "esc" and not self.stopped and adapter.window_alive():
+                            cook_acted = self._press_escape(adapter, is_fg)
                             if cook_acted:
                                 cooking_clicks += 1
                                 now_done = wall_time.monotonic()
-                                if c_hit.kind == "skip":
-                                    cook_armed_until = now_done + self.COOKING_POST_SKIP_WINDOW
-                                    cook_reward_seen = cook_reward_done = False
-                                    cook_showcase_seen = cook_showcase_done = False
-                                    cook_reward_miss = cook_showcase_miss = 0
-                                    schedule.cooldowns["cooking"] = self.COOKING_COOLDOWN
-                                elif c_hit.kind == "reward":
-                                    cook_reward_seen = True
-                                    cook_reward_miss = 0
-                                    if cook_showcase_seen:
-                                        cook_showcase_done = True
-                                    cook_armed_until = max(cook_armed_until, now_done + 8.0)
-                                    schedule.cooldowns["cooking"] = self.COOKING_COOLDOWN
-                                else:
-                                    cook_showcase_seen = True
-                                    cook_showcase_miss = 0
-                                    if cook_reward_seen:
-                                        cook_reward_done = True
-                                    cook_armed_until = max(cook_armed_until, now_done + 8.0)
-                                    schedule.cooldowns["cooking"] = self.COOKING_SHOWCASE_COOLDOWN
+                                cook_ctrl.on_acted(decision, now_done)
+                                schedule.cooldowns["cooking"] = decision.cooldown
                                 if cooking_clicks == 1 or cooking_clicks % 10 == 0:
                                     stage_labels = {
                                         "skip": "按 Esc 跳过烹饪过场",
+                                        "stage2": "连按 Esc 加速第二阶段结算展示",
                                         "reward": "按 Esc 关闭获得物品页",
-                                        "showcase": "按 Esc 加速菜品熟练度展示",
                                     }
-                                    stage = stage_labels.get(c_hit.kind, c_hit.kind)
+                                    stage = stage_labels.get(decision.kind, decision.kind)
                                     self.log(
-                                        f"辅助做菜已触发 {cooking_clicks} 次（最近状态：{stage}，score={c_hit.primary_score:.2f}/{c_hit.secondary_score:.2f}）。",
+                                        f"辅助做菜已触发 {cooking_clicks} 次（最近状态：{stage}，score={decision.primary_score:.2f}/{decision.secondary_score:.2f}）。",
                                         detail=True,
                                     )
                     schedule.checked("cooking", wall_time.monotonic(), acted=cook_acted)

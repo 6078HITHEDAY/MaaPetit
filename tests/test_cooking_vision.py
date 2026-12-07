@@ -16,6 +16,7 @@ except ImportError:
 ensure_paths()
 from action.cooking import run_auto_cook_loop
 from cooking_vision import (
+    CookingSkipController,
     CookingVision,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
@@ -371,6 +372,177 @@ class TestCookingVision(unittest.TestCase):
         self.assertIn("AutoCook_MaxRounds", cooking_cfg["option"])
         self.assertIn("MaaPetit_AutoCook", common)
         self.assertEqual(common["MaaPetit_AutoCook"]["custom_action"], "maapetit.auto_cook")
+
+    def test_auto_cook_action_parses_custom_action_param_from_argv(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from action.cooking import AutoCookAction, AutoCookResult
+
+        captured: dict[str, int] = {}
+
+        def _fake_loop(runtime, vision, *, max_rounds=0, **kwargs):
+            del runtime, vision, kwargs
+            captured["max_rounds"] = max_rounds
+            return AutoCookResult(True, 0, "max_rounds_reached", 0, 0)
+
+        argv = SimpleNamespace(custom_action_param='{"max_rounds": 10}', node_name="MaaPetit_AutoCook")
+        action = AutoCookAction()
+        with (
+            patch("action.cooking.Runtime", return_value=SimpleNamespace()),
+            patch("action.cooking.CookingVision", return_value=self.vision),
+            patch("action.cooking.run_auto_cook_loop", side_effect=_fake_loop),
+            patch("telemetry.record_task_metrics"),
+        ):
+            ok = AutoCookAction.run.__wrapped__(action, SimpleNamespace(), argv)
+        self.assertTrue(ok)
+        self.assertEqual(captured["max_rounds"], 10)
+
+    def test_skip_controller_spams_any_stage2_and_stops_cleanly_at_reward(self) -> None:
+        ctrl = CookingSkipController(self.vision)
+        f_skip = self._make_skip_screen()
+        f_stage2_unknown = np.full((720, 1280, 3), (88, 145, 92), dtype=np.uint8)
+        f_reward_fade = np.full((720, 1280, 3), (55, 78, 84), dtype=np.uint8)
+        th, tw = self.title_bgr.shape[:2]
+        f_reward_fade[158 : 158 + th, 615 : 615 + tw] = self.title_bgr
+        f_reward = self._make_reward_screen()
+
+        # Idle must ignore non-skip frames and standalone reward popups.
+        self.assertEqual(ctrl.step(f_stage2_unknown, 1.0).action, "none")
+        self.assertEqual(ctrl.step(f_reward, 1.1).action, "none")
+        self.assertFalse(ctrl.active)
+
+        # Stage 1 skip arms Stage 2.
+        d_skip = ctrl.step(f_skip, 2.0)
+        self.assertEqual((d_skip.action, d_skip.kind), ("esc", "skip"))
+        ctrl.on_acted(d_skip, 2.05)
+        self.assertEqual(ctrl.phase, "stage2")
+
+        # Stage 2 spams Esc unconditionally on ANY unrecognized frame (failure / great success / any lighting).
+        d_s2_fg = ctrl.step(f_stage2_unknown, 2.3, foreground=True)
+        self.assertEqual((d_s2_fg.action, d_s2_fg.kind), ("esc", "stage2"))
+        self.assertAlmostEqual(d_s2_fg.cooldown, ctrl.stage2_cooldown)
+        ctrl.on_acted(d_s2_fg, 2.36)
+        self.assertEqual(ctrl.phase, "stage2")
+
+        d_s2_bg = ctrl.step(f_stage2_unknown, 2.6, foreground=False)
+        self.assertEqual((d_s2_bg.action, d_s2_bg.kind), ("esc", "stage2"))
+        self.assertAlmostEqual(d_s2_bg.cooldown, ctrl.stage2_bg_cooldown)
+
+        # Golden `获得物品` banner fading in pauses blind Esc before `点击屏幕继续` arrives.
+        d_fade = ctrl.step(f_reward_fade, 2.8)
+        self.assertEqual((d_fade.action, d_fade.kind), ("none", "reward_fade"))
+
+        # Full Stage 3 reward presses Esc once and transitions to reward_closing.
+        d_rew = ctrl.step(f_reward, 3.0)
+        self.assertEqual((d_rew.action, d_rew.kind), ("esc", "reward"))
+        ctrl.on_acted(d_rew, 3.05)
+        self.assertEqual(ctrl.phase, "reward_closing")
+
+        # After reward closes, never revert to blind Stage 2 Esc spam, and disarm after 2 misses.
+        d_after1 = ctrl.step(f_stage2_unknown, 3.5)
+        self.assertEqual((d_after1.action, d_after1.kind), ("none", "reward_closing"))
+        d_after2 = ctrl.step(f_stage2_unknown, 3.6)
+        self.assertEqual((d_after2.action, d_after2.kind), ("none", "done"))
+        self.assertFalse(ctrl.active)
+
+    def test_skip_controller_safety_guards_disarm_stage2_without_esc(self) -> None:
+        f_skip = self._make_skip_screen()
+        f_stage2 = np.full((720, 1280, 3), (70, 90, 110), dtype=np.uint8)
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        f_menu_enabled = self._make_main_screen([normal_bgr, normal_bgr], enabled=True)
+        f_menu_disabled = self._make_main_screen([normal_bgr, normal_bgr], enabled=False)
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+
+        # 1. Cooking recipe menu (enabled or disabled) disarms immediately without pressing Esc.
+        for menu_frame in (f_menu_enabled, f_menu_disabled):
+            ctrl = CookingSkipController(self.vision)
+            d = ctrl.step(f_skip, 1.0)
+            ctrl.on_acted(d, 1.05)
+            d_menu = ctrl.step(menu_frame, 1.3)
+            self.assertEqual((d_menu.action, d_menu.kind), ("none", "done"))
+            self.assertFalse(ctrl.active)
+
+        # 2. Returning to 3D HUD (Tab visible) disarms immediately.
+        ctrl = CookingSkipController(self.vision)
+        ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
+        d_tab = ctrl.step(f_stage2, 1.3, tab_visible=True)
+        self.assertEqual((d_tab.action, d_tab.kind), ("none", "done"))
+        self.assertFalse(ctrl.active)
+
+        # 3. HQ warning modal disarms immediately.
+        ctrl = CookingSkipController(self.vision)
+        ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
+        d_hq = ctrl.step(f_modal, 1.3)
+        self.assertEqual((d_hq.action, d_hq.kind), ("none", "done"))
+        self.assertFalse(ctrl.active)
+
+        # 4. Active dialogue suppresses Esc.
+        ctrl = CookingSkipController(self.vision)
+        ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.05)
+        d_dlg = ctrl.step(f_stage2, 1.3, dialogue_active=True)
+        self.assertEqual(d_dlg.action, "none")
+
+        # 5. Stage 2 blind Esc does not extend the post-skip timeout window.
+        ctrl = CookingSkipController(self.vision, post_skip_window=2.0)
+        ctrl.on_acted(ctrl.step(f_skip, 10.0), 10.0)
+        d_mid = ctrl.step(f_stage2, 11.5)
+        self.assertEqual((d_mid.action, d_mid.kind), ("esc", "stage2"))
+        ctrl.on_acted(d_mid, 11.5)
+        d_exp = ctrl.step(f_stage2, 12.1)
+        self.assertEqual((d_exp.action, d_exp.kind), ("none", "done"))
+        self.assertFalse(ctrl.active)
+
+        # 6. Reward retry cap stops cleanly instead of looping forever.
+        ctrl = CookingSkipController(self.vision, max_reward_presses=2)
+        f_reward = self._make_reward_screen()
+        ctrl.on_acted(ctrl.step(f_skip, 1.0), 1.0)
+        for t in (1.5, 2.0):
+            dr = ctrl.step(f_reward, t)
+            self.assertEqual((dr.action, dr.kind), ("esc", "reward"))
+            ctrl.on_acted(dr, t)
+        d_cap = ctrl.step(f_reward, 2.5)
+        self.assertEqual((d_cap.action, d_cap.kind), ("none", "done"))
+        self.assertFalse(ctrl.active)
+
+    def test_auto_cook_loop_accelerates_arbitrary_stage2_frame(self) -> None:
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_normal = self._make_main_screen([normal_bgr, normal_bgr])
+        f_purple = self._make_main_screen([normal_bgr, purple_bgr])
+        f_skip = self._make_skip_screen()
+        f_stage2_any = np.full((720, 1280, 3), (110, 95, 80), dtype=np.uint8)
+        f_reward = self._make_reward_screen()
+
+        # Advance time via sleep_sec=0.07? Keep fast by passing zero-cooldown runtime check:
+        # Use a short real poll_sec only on the stage2 frame via a custom runtime double.
+        class _TimedFakeRuntime(_FakeAutoCookRuntime):
+            def __init__(self, frames: list[np.ndarray]):
+                super().__init__(frames)
+                self.clock = 100.0
+
+        from unittest.mock import patch
+
+        rt = _TimedFakeRuntime([f_normal, f_normal, f_normal, f_skip, f_stage2_any, f_stage2_any, f_reward, f_purple, f_purple])
+
+        def _fake_monotonic() -> float:
+            rt.clock += 0.25
+            return rt.clock
+
+        with patch("action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
+            res = run_auto_cook_loop(
+                rt,
+                self.vision,
+                settle_sec=0.0,
+                double_check_sec=0.0,
+                poll_sec=0.0,
+            )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "purple_slot")
+        # 1 skip + 2 stage2 + 1 reward = 4 Esc presses!
+        self.assertEqual(res.esc_presses, 4)
 
 
 if __name__ == "__main__":

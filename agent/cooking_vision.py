@@ -108,6 +108,15 @@ class CookingHit:
 
 
 @dataclass(frozen=True)
+class CookingStepDecision:
+    action: str  # "none" | "esc"
+    kind: str  # "idle" | "skip" | "stage2" | "reward" | "reward_fade" | "reward_closing" | "done"
+    cooldown: float = 0.0
+    primary_score: float = 0.0
+    secondary_score: float = 0.0
+
+
+@dataclass(frozen=True)
 class CookStartButton:
     click_point: tuple[int, int]
     box: tuple[int, int, int, int]
@@ -363,6 +372,16 @@ class CookingVision:
                         if self._has_gold_title_ink(patch):
                             return (min(sc_i, sc_j), (est_x, est_y, tw, th))
         return None
+
+    def detect_reward_title(self, frame: np.ndarray | None) -> float | None:
+        """Detect the golden `获得物品` banner alone (e.g., while `点击屏幕继续` is fading in)."""
+        if self._title_gray is None or frame is None or frame.ndim != 3:
+            return None
+        tx0, ty0, tw, th = REWARD_TITLE_ROI
+        if frame.shape[0] < ty0 + th or frame.shape[1] < tx0 + tw:
+            return None
+        title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw])
+        return title_match[0] if title_match is not None else None
 
     def detect_reward(self, frame: np.ndarray | None) -> CookingHit | None:
         """Detect `获得物品` + `点击屏幕继续` cooking result screen."""
@@ -661,3 +680,185 @@ class CookingVision:
             cancel_score=cancel_cc,
             structural_match=structural,
         )
+
+
+class CookingSkipController:
+    """Shared 3-stage post-skip cooking accelerator (Stage 1 skip -> Stage 2 rapid Esc -> Stage 3 reward close).
+
+    After Stage 1 (`[Esc] 跳过 ⏭`) triggers, Stage 2 can display multiple variants (normal dish &
+    proficiency showcase, great success, cooking failure, level-up) whose translucent overlays vary
+    by scene and lighting. Instead of template-matching Stage 2 visuals, this controller spams Esc
+    unconditionally after Stage 1 while checking safety exit guards (`Tab` 3D HUD, `开始烹饪` menu
+    button, high-quality modal, dialogue) and transitions to single-press `reward_closing` as soon as
+    Stage 3 (`获得物品`) appears so it never presses Esc back inside the cooking menu.
+    """
+
+    def __init__(
+        self,
+        vision: CookingVision,
+        *,
+        post_skip_window: float = 10.0,
+        reward_close_window: float = 4.0,
+        reward_fade_hold: float = 0.70,
+        skip_cooldown: float = 0.18,
+        stage2_cooldown: float = 0.06,
+        stage2_bg_cooldown: float = 0.25,
+        reward_cooldown: float = 0.40,
+        max_reward_presses: int = 5,
+    ):
+        self._vision = vision
+        self.post_skip_window = float(post_skip_window)
+        self.reward_close_window = float(reward_close_window)
+        self.reward_fade_hold = float(reward_fade_hold)
+        self.skip_cooldown = float(skip_cooldown)
+        self.stage2_cooldown = float(stage2_cooldown)
+        self.stage2_bg_cooldown = float(stage2_bg_cooldown)
+        self.reward_cooldown = float(reward_cooldown)
+        self.max_reward_presses = int(max_reward_presses)
+        self.phase: str = "idle"  # "idle" | "stage2" | "reward_closing"
+        self._armed_until: float = 0.0
+        self._reward_miss: int = 0
+        self._reward_presses: int = 0
+        self._reward_fade_since: float | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.phase != "idle"
+
+    def reset(self) -> None:
+        self.phase = "idle"
+        self._armed_until = 0.0
+        self._reward_miss = 0
+        self._reward_presses = 0
+        self._reward_fade_since = None
+
+    def step(
+        self,
+        frame: np.ndarray | None,
+        now: float,
+        *,
+        tab_visible: bool = False,
+        foreground: bool = True,
+        dialogue_active: bool = False,
+        allow_standalone_reward: bool = False,
+        check_menu_guards: bool = True,
+    ) -> CookingStepDecision:
+        if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return CookingStepDecision("none", self.phase)
+
+        if dialogue_active:
+            if self.phase != "idle" and now > self._armed_until:
+                self.reset()
+            return CookingStepDecision("none", self.phase)
+
+        if tab_visible:
+            was_active = self.phase != "idle"
+            self.reset()
+            return CookingStepDecision("none", "done" if was_active else "idle")
+
+        if self.phase != "idle" and check_menu_guards:
+            if (
+                self._vision.detect_cook_button(frame) is not None
+                or self._vision.detect_high_quality_warning(frame) is not None
+            ):
+                self.reset()
+                return CookingStepDecision("none", "done")
+
+        # Stage 1: cutscene `[Esc] 跳过 ⏭` always starts/re-arms the sequence.
+        skip_hit = self._vision.detect_skip(frame)
+        if skip_hit is not None:
+            return CookingStepDecision(
+                "esc",
+                "skip",
+                cooldown=self.skip_cooldown,
+                primary_score=skip_hit.primary_score,
+                secondary_score=skip_hit.secondary_score,
+            )
+
+        if self.phase == "idle":
+            if allow_standalone_reward:
+                rew_hit = self._vision.detect_reward(frame)
+                if rew_hit is not None:
+                    return CookingStepDecision(
+                        "esc",
+                        "reward",
+                        cooldown=self.reward_cooldown,
+                        primary_score=rew_hit.primary_score,
+                        secondary_score=rew_hit.secondary_score,
+                    )
+            return CookingStepDecision("none", "idle")
+
+        if now > self._armed_until:
+            self.reset()
+            return CookingStepDecision("none", "done")
+
+        # Stage 3: full `获得物品` + `点击屏幕继续` screen.
+        rew_hit = self._vision.detect_reward(frame)
+        if rew_hit is not None:
+            if self.phase == "reward_closing" and self._reward_presses >= self.max_reward_presses:
+                self.reset()
+                return CookingStepDecision("none", "done")
+            return CookingStepDecision(
+                "esc",
+                "reward",
+                cooldown=self.reward_cooldown,
+                primary_score=rew_hit.primary_score,
+                secondary_score=rew_hit.secondary_score,
+            )
+
+        # Once Stage 3 has been pressed, never revert to blind Stage 2 Esc spam.
+        if self.phase == "reward_closing":
+            self._reward_miss += 1
+            if self._reward_miss >= 2:
+                self.reset()
+                return CookingStepDecision("none", "done")
+            return CookingStepDecision("none", "reward_closing")
+
+        # Stage 2 (`post_skip`): pause briefly if the golden `获得物品` banner is already fading in,
+        # so blind Esc does not accidentally dismiss Stage 3 before transitioning to `reward_closing`.
+        title_score = self._vision.detect_reward_title(frame)
+        if title_score is not None:
+            if self._reward_fade_since is None:
+                self._reward_fade_since = now
+            if (now - self._reward_fade_since) < self.reward_fade_hold:
+                return CookingStepDecision("none", "reward_fade", primary_score=title_score)
+            return CookingStepDecision(
+                "esc",
+                "reward",
+                cooldown=self.reward_cooldown,
+                primary_score=title_score,
+                secondary_score=0.0,
+            )
+        self._reward_fade_since = None
+
+        # Unconditional Stage 2 rapid Esc acceleration (normal showcase / 大成功 / 烹饪失败 / 升级).
+        cd = self.stage2_cooldown if foreground else self.stage2_bg_cooldown
+        return CookingStepDecision(
+            "esc",
+            "stage2",
+            cooldown=cd,
+            primary_score=1.0,
+            secondary_score=1.0,
+        )
+
+    def on_acted(self, decision: CookingStepDecision, now: float) -> None:
+        if decision.action != "esc":
+            return
+        if decision.kind == "skip":
+            self.phase = "stage2"
+            self._armed_until = now + self.post_skip_window
+            self._reward_miss = 0
+            self._reward_presses = 0
+            self._reward_fade_since = None
+        elif decision.kind == "reward":
+            if self.phase != "reward_closing":
+                self.phase = "reward_closing"
+                self._armed_until = now + self.reward_close_window
+                self._reward_presses = 1
+            else:
+                self._reward_presses += 1
+            self._reward_miss = 0
+            self._reward_fade_since = None
+        elif decision.kind == "stage2":
+            self.phase = "stage2"
+            self._reward_fade_since = None
