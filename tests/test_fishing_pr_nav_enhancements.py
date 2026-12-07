@@ -521,6 +521,7 @@ class TestSmoothTurnUnwindAndVerify(unittest.TestCase):
             ("no_ahead_coast", good_oc, SimpleNamespace(has_ahead_coast=False, steer_err_x=10.0, inland_ocean_ratio=0.0)),
             ("high_inland_ratio", good_oc, SimpleNamespace(has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=cfg.max_inland_ocean_ratio)),
             ("high_ahead_water", wide_ahead_oc, SimpleNamespace(has_ahead_coast=True, steer_err_x=10.0, inland_ocean_ratio=0.0)),
+            ("far_inland_err", good_oc, SimpleNamespace(has_ahead_coast=True, steer_err_x=-302.0, inland_ocean_ratio=0.0, ocean_ratio=0.045)),
         )
         for tag, post_oc, post_coast in bad_cases:
             yaw_log: list[int] = []

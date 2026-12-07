@@ -2524,32 +2524,51 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
 
     def test_inland_edge_nudge_returns_false_when_forward_step_stalls_at_dead_end(self) -> None:
         action = cf_mod.CoastalFishingAction()
-        # Case A: ocean_lost on Stage-1 forward immediately aborts without escalating.
-        results_lost = iter(["done", "done", "ocean_lost"])
+        # Case A: ocean_lost on Stage-1 forward aborts, unwinds inland yaw, and returns seaward.
+        calls_lost: list[tuple[str, ...]] = []
+        results_lost = iter(["done", "done", "ocean_lost", "ocean"])
         yaws_lost: list[tuple[int, int]] = []
         runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
         adapter = SimpleNamespace(release=lambda: None)
+
+        def _fake_walk_lost(_rt, _ad, keys, _dur, **kw):
+            del _rt, _ad, _dur
+            calls_lost.append((tuple(keys), bool(kw.get("stop_on_ocean")), bool(kw.get("stop_on_shore_lane"))))
+            return next(results_lost)
+
         with (
-            patch.object(action, "_walk_guarded", side_effect=lambda *_a, **_kw: next(results_lost)),
+            patch.object(action, "_walk_guarded", side_effect=_fake_walk_lost),
             patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws_lost.append((dx, dy))),
         ):
             self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right"), 0)
-        self.assertEqual(yaws_lost, [(-55, 0)])
+        # Unwinds the Stage-1 inland yaw (-55 -> +55) and steps seaward ("right") back onto the shore lane
+        # without premature stop_on_ocean=True (which exits on tick 0 when ocean_ratio ~ 0.075).
+        self.assertEqual(yaws_lost, [(-55, 0), (55, 0)])
+        self.assertEqual(calls_lost[-1], (("right",), False, True))
 
-        # Case B: flat boundary AirWall stalls forward on all 3 stages -> returns 0 cleanly.
+        # Case B: flat boundary AirWall stalls forward on all 3 stages -> unwinds full yaw & returns seaward.
+        calls_wall: list[tuple[str, ...]] = []
         results_wall = iter([
             "done", "done", "stalled",        # stage 0: back+in, in, fwd(stalled)
             "done", "done", "stalled",        # stage 1: back+in, in, fwd(stalled)
             "done", "done", "stalled",        # stage 2: back+in, in, fwd(stalled)
+            "ocean",                          # abort recovery step back seaward
         ])
         yaws_wall: list[tuple[int, int]] = []
+
+        def _fake_walk_wall(_rt, _ad, keys, _dur, **kw):
+            del _rt, _ad, _dur, kw
+            calls_wall.append(tuple(keys))
+            return next(results_wall)
+
         with (
-            patch.object(action, "_walk_guarded", side_effect=lambda *_a, **_kw: next(results_wall)),
+            patch.object(action, "_walk_guarded", side_effect=_fake_walk_wall),
             patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: yaws_wall.append((dx, dy))),
         ):
             self.assertEqual(action._try_inland_edge_nudge(runtime, adapter, "right"), 0)
-        # Yaw is capped at 2 inland nudges (never spins endlessly across stages).
-        self.assertEqual(yaws_wall, [(-55, 0), (-55, 0)])
+        # Yaw is capped at 2 inland nudges (-55, -55) and unwound (+110) before seaward return.
+        self.assertEqual(yaws_wall, [(-55, 0), (-55, 0), (110, 0)])
+        self.assertEqual(calls_wall[-1], ("right",))
 
     def test_inland_edge_nudge_escalates_around_deep_concave_cove_and_returns_seaward(self) -> None:
         action = cf_mod.CoastalFishingAction()

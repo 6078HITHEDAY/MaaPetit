@@ -847,6 +847,8 @@ class CoastalFishingAction(CustomAction):
         tracker: CoastalAdaptiveTracker | None = None,
         stop_on_ocean: bool = False,
         stop_on_front_ocean: bool = False,
+        stop_on_shore_lane: bool = False,
+        desired_offset_px: float = 45.0,
         stop_if_ocean_lost: bool = False,
         min_ocean_ratio: float = 0.06,
         stall_confirm_ticks: int = 4,
@@ -876,12 +878,29 @@ class CoastalFishingAction(CustomAction):
                     return "stopped"
                 cur_f = runtime.capture()
                 oc = None
-                if stop_on_ocean or stop_on_front_ocean:
-                    oc, _ = segment_coastal_scene(cur_f, tracker=tracker)
+                if stop_on_ocean or stop_on_front_ocean or stop_on_shore_lane:
+                    oc, pier_m = segment_coastal_scene(cur_f, tracker=tracker)
                     oh, ow = oc.shape[:2]
                     front_corridor = oc[: int(oh * 0.58), int(ow * 0.25) : int(ow * 0.75)]
                     if stop_on_front_ocean and float(np.mean(front_corridor > 0)) >= 0.22:
                         return "ocean"
+                    if stop_on_shore_lane and ocean_side in ("left", "right"):
+                        steer_oc = extend_ocean_with_surf(cur_f, oc, pier_mask=pier_m)
+                        coast_g = analyze_coastline(
+                            cur_f,
+                            ocean_side,
+                            desired_offset_px=desired_offset_px,
+                            ocean_mask=steer_oc,
+                        )
+                        on_lane = (
+                            coast_g.steer_err_x is not None
+                            and (
+                                (ocean_side == "left" and coast_g.steer_err_x >= -85.0)
+                                or (ocean_side == "right" and coast_g.steer_err_x <= 85.0)
+                            )
+                        )
+                        if coast_g.ocean_ratio >= 0.14 and on_lane:
+                            return "ocean"
                     if stop_on_ocean:
                         if ocean_side in ("left", "right"):
                             side_half = oc[:, : ow // 2] if ocean_side == "left" else oc[:, ow // 2 :]
@@ -1253,8 +1272,13 @@ class CoastalFishingAction(CustomAction):
                         )
                         post_has_ahead = bool(c_post.has_ahead_coast)
                         post_inland_ratio = float(c_post.inland_ocean_ratio)
+                        post_steer_err = c_post.steer_err_x
+                        post_patrol_ratio = getattr(c_post, "ocean_ratio", None)
                         if (
                             post_has_ahead
+                            and post_steer_err is not None
+                            and abs(float(post_steer_err)) <= 215.0
+                            and (post_patrol_ratio is None or float(post_patrol_ratio) >= 0.06)
                             and post_inland_ratio < float(cfg.max_inland_ocean_ratio)
                             and post_ahead_water <= float(cfg.max_ahead_water)
                         ):
@@ -1602,6 +1626,7 @@ class CoastalFishingAction(CustomAction):
                     ocean_side=old_ocean_side,
                     tracker=tracker,
                     stop_if_ocean_lost=True,
+                    min_ocean_ratio=0.12,
                 )
             min_steps = 4
         elif recovery_level == 1:
@@ -1890,14 +1915,45 @@ class CoastalFishingAction(CustomAction):
           inland clearance (`+0.65s`, `+0.75s`) and verifies a full unobstructed forward push
           (`1.40s`, `1.70s`) past the apex, followed by a zero-rotation diagonal seaward return
           back onto the shoreline lane.
+        - Abort coastline recovery: if escalation fails after moving inland (dead-end AirWall
+          or scarce ocean), unwinds any applied inland yaw and steps back seaward so the player
+          is never stranded deep inland before `_turn_around` runs.
 
         Returns the cleared stage number (`1`, `2`, or `3` — truthy) on success, or `0` (falsy)
         if blocked so the caller falls back cleanly to `_turn_around`.
         """
         adapter.release()
         inland_key = "right" if ocean_side == "left" else "left"
+        seaward_key = "left" if ocean_side == "left" else "right"
         inland_yaw = 55 if ocean_side == "left" else -55
-        min_ocean_ratio = 0.035
+        min_ocean_ratio = 0.075
+        applied_yaw = 0
+        inland_steps = 0
+        inland_walked_s = 0.0
+
+        def _abort_and_recover(reason: str) -> int:
+            if runtime.stopped:
+                return 0
+            if applied_yaw != 0:
+                self._unwind_yaw(runtime, applied_yaw)
+            if runtime.stopped:
+                return 0
+            if inland_steps >= 1:
+                ret_dur = min(1.6, max(0.55 * inland_steps, inland_walked_s))
+                self._walk_guarded(
+                    runtime,
+                    adapter,
+                    (seaward_key,),
+                    ret_dur,
+                    ocean_side=ocean_side,
+                    tracker=tracker,
+                    stop_on_front_ocean=True,
+                    stop_on_shore_lane=True,
+                    desired_offset_px=desired_offset_px,
+                    step_s=0.10,
+                    stall_confirm_ticks=3,
+                )
+            return 0
 
         # Initial unhook from the collider before testing inland clearance.
         res = self._walk_guarded(
@@ -1914,6 +1970,7 @@ class CoastalFishingAction(CustomAction):
         )
         if runtime.stopped or res != "done":
             return 0
+        inland_walked_s += 0.30
 
         stage_specs = (
             (0.50, 0.90),
@@ -1922,6 +1979,7 @@ class CoastalFishingAction(CustomAction):
         )
         for stage_idx, (inland_dur, fwd_dur) in enumerate(stage_specs):
             if stage_idx > 0:
+                t_back0 = task_time.monotonic()
                 res_back = self._walk_guarded(
                     runtime,
                     adapter,
@@ -1934,9 +1992,14 @@ class CoastalFishingAction(CustomAction):
                     step_s=0.10,
                     stall_confirm_ticks=3,
                 )
+                if res_back == "done":
+                    inland_walked_s += 0.25
+                elif res_back == "ocean_lost":
+                    inland_walked_s += min(0.25, max(0.10, task_time.monotonic() - t_back0))
                 if runtime.stopped or res_back == "ocean_lost":
-                    return 0
+                    return _abort_and_recover("ocean_lost")
 
+            t_in0 = task_time.monotonic()
             res_in = self._walk_guarded(
                 runtime,
                 adapter,
@@ -1949,19 +2012,25 @@ class CoastalFishingAction(CustomAction):
                 step_s=0.10,
                 stall_confirm_ticks=3,
             )
+            if res_in == "ocean_lost":
+                inland_walked_s += min(inland_dur, max(0.35 * inland_dur, task_time.monotonic() - t_in0))
             if runtime.stopped or res_in == "ocean_lost":
-                return 0
+                return _abort_and_recover("ocean_lost")
             inland_blocked_deep = False
             if res_in != "done":
                 if stage_idx == 0:
                     # Blocked immediately on inland side (e.g. cliff/boulder coast end) -> abort fast.
-                    return 0
+                    return _abort_and_recover("stalled")
                 # Already moved inland on earlier stage(s) and bumped an inland rock/tree beside
                 # the cove apex: test whether the forward gap right here is already open before aborting.
                 inland_blocked_deep = True
+            else:
+                inland_steps += 1
+                inland_walked_s += inland_dur
 
             if stage_idx <= 1:
                 relative_camera(runtime.controller, inland_yaw, 0)
+                applied_yaw += inland_yaw
                 runtime.sleep(0.06)
                 if runtime.stopped:
                     return 0
@@ -1980,7 +2049,7 @@ class CoastalFishingAction(CustomAction):
                 stall_confirm_ticks=3,
             )
             if runtime.stopped or res_fwd == "ocean_lost":
-                return 0
+                return _abort_and_recover("ocean_lost")
             if res_fwd == "done":
                 if stage_idx >= 1:
                     # Deep cove/boulder cleared: unwind the extra Stage-2 yaw and glide diagonally
@@ -2000,9 +2069,9 @@ class CoastalFishingAction(CustomAction):
                         return 0
                 return stage_idx + 1
             if inland_blocked_deep:
-                return 0
+                return _abort_and_recover("stalled")
 
-        return 0
+        return _abort_and_recover("stalled")
 
     def run(self, context, argv):
         runtime = Runtime(context)
