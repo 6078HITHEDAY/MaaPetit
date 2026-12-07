@@ -520,7 +520,11 @@
           "pipeline_override": {
             "MaaPetit_CoastalPatrolTest": {
               "custom_action_param": {
-                "patrol_profile": "current"
+                "patrol_only": true,
+                "patrol_profile": "current",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
               }
             }
           }
@@ -531,7 +535,11 @@
           "pipeline_override": {
             "MaaPetit_CoastalPatrolTest": {
               "custom_action_param": {
-                "patrol_profile": "no_sprint"
+                "patrol_only": true,
+                "patrol_profile": "no_sprint",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
               }
             }
           }
@@ -542,7 +550,11 @@
           "pipeline_override": {
             "MaaPetit_CoastalPatrolTest": {
               "custom_action_param": {
-                "patrol_profile": "v0118"
+                "patrol_only": true,
+                "patrol_profile": "v0118",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
               }
             }
           }
@@ -553,7 +565,11 @@
           "pipeline_override": {
             "MaaPetit_CoastalPatrolTest": {
               "custom_action_param": {
-                "patrol_profile": "v0117"
+                "patrol_only": true,
+                "patrol_profile": "v0117",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
               }
             }
           }

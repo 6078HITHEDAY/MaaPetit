@@ -3163,7 +3163,10 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
             )
             ticks = {"n": 0}
 
-            def _fake_analyze(_f, _side, **_kw):
+            offsets_seen: list[float] = []
+
+            def _fake_analyze(_f, _side, **kw):
+                offsets_seen.append(float(kw.get("desired_offset_px", -1.0)))
                 ticks["n"] += 1
                 if ticks["n"] >= 4:
                     rt.stopped = True
@@ -3175,9 +3178,11 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                     inland_ocean_ratio=0.0,
                 )
 
+            # Simulate MaaFramework pipeline_override replacing custom_action_param with only patrol_profile:
+            # MaaPetit_CoastalPatrolTest must STILL stay patrol_only=True (no rod/fish) and use 45px offset.
             argv = SimpleNamespace(
                 node_name="MaaPetit_CoastalPatrolTest",
-                custom_action_param=f'{{"patrol_only": true, "patrol_profile": "{profile}", "coast_offset_px": 140}}',
+                custom_action_param=f'{{"patrol_profile": "{profile}"}}',
             )
             with (
                 patch.object(cf_mod, "Runtime", return_value=rt),
@@ -3194,6 +3199,8 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                     "CoastalSampleCollector",
                     return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda _f: None),
                 ),
+                patch.object(cf_mod, "ensure_fishing_rod_equipped", side_effect=AssertionError("must not equip rod")),
+                patch.object(cf_mod, "detect_fish_shadows", side_effect=AssertionError("must not scan fish")),
                 patch.object(cf_mod, "_ensure_patrol_sprint", side_effect=AssertionError("sprint must stay disabled")),
                 patch.object(cf_mod, "segment_open_ocean", return_value=ocean),
                 patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean, empty)),
@@ -3206,6 +3213,7 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
                 ok = action.run(object(), argv)
             self.assertTrue(ok)
             self.assertGreaterEqual(len(downs), 1)
+            self.assertTrue(all(abs(x - 45.0) < 1e-6 for x in offsets_seen), offsets_seen)
             self.assertTrue(any(expected_tag in m for m in logs), f"missing {expected_tag} in {logs}")
 
 

@@ -221,7 +221,7 @@
       "auto_eat": true,
       "target_quality": "all",
       "record_harvest": true,
-      "coast_offset_px": 140
+      "coast_offset_px": 45
     },
     "timeout": 7200000
   },
@@ -234,7 +234,7 @@
       "patrol_profile": "current",
       "auto_eat": false,
       "record_harvest": false,
-      "coast_offset_px": 140
+      "coast_offset_px": 45
     },
     "timeout": 7200000
   },

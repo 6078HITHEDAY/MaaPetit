@@ -2317,7 +2317,8 @@ class CoastalFishingAction(CustomAction):
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)
-        patrol_only = bool(params.get("patrol_only", False))
+        node_name = str(getattr(argv, "node_name", "") or "")
+        patrol_only = bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
         patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "current"))
         legacy_v0117 = patrol_profile == "v0117"
         legacy_steering = patrol_profile in ("v0117", "v0118")
