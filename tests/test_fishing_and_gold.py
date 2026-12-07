@@ -3317,7 +3317,16 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         assert p_pier is not None
         self.assertLess(p_pier.bearing_deg, -12.0)
 
-        # 5. Profile normalization includes both contour_2d profiles.
+        # 5. Isolated inland false-positive ocean puddle near the player must be ignored (does not touch
+        #    screen border), preventing backward reversal onto an inland ring!
+        with_puddle = straight_r.copy()
+        cv_mod.cv2.circle(with_puddle, (460, 460), 65, 255, -1)
+        p_pud = cv_mod.plan_coastal_contour_2d(with_puddle, "right", desired_offset_px=55.0)
+        self.assertIsNotNone(p_pud)
+        assert p_pud is not None
+        self.assertLess(abs(p_pud.bearing_deg), 12.0)
+
+        # 6. Profile normalization includes both contour_2d profiles.
         self.assertEqual(cf_mod._normalize_patrol_profile("contour_2d"), "contour_2d")
         self.assertEqual(cf_mod._normalize_patrol_profile("contour_2d_walk"), "contour_2d_walk")
 

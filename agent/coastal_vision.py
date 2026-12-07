@@ -1498,14 +1498,24 @@ def plan_coastal_contour_2d(
     sw = max(32, int(round(w * scale)))
     sh = max(24, int(round(h * scale)))
 
-    # 1. 去噪：剔除孤立的小水洼/蓝礁碎块（< 4000 全分辨率像素），仅保留真实深海主体。
+    # 1. 去噪：仅保留接触画面外缘且面积足够的真实深海连通域（自动剔除内陆孤立水洼/发蓝礁石假海面），
+    #    防止孤立假海面在陆地内部形成闭合等高环把巡逻箭头反向拉偏。
     oc_s = cv2.resize((ocean_mask > 0).astype(np.uint8) * 255, (sw, sh), interpolation=cv2.INTER_NEAREST)
     num_o, lbl_o, stats_o, _ = cv2.connectedComponentsWithStats(oc_s)
     min_oc_s = max(20, int(round(4000.0 * scale * scale)))
-    blocked_s = np.zeros((sh, sw), dtype=np.uint8)
+    border_s = np.zeros((sh, sw), dtype=np.uint8)
+    fallback_s = np.zeros((sh, sw), dtype=np.uint8)
     for lbl in range(1, num_o):
-        if int(stats_o[lbl, cv2.CC_STAT_AREA]) >= min_oc_s:
-            blocked_s[lbl_o == lbl] = 255
+        if int(stats_o[lbl, cv2.CC_STAT_AREA]) < min_oc_s:
+            continue
+        x0 = int(stats_o[lbl, cv2.CC_STAT_LEFT])
+        y0 = int(stats_o[lbl, cv2.CC_STAT_TOP])
+        bw = int(stats_o[lbl, cv2.CC_STAT_WIDTH])
+        bh = int(stats_o[lbl, cv2.CC_STAT_HEIGHT])
+        fallback_s[lbl_o == lbl] = 255
+        if x0 <= 1 or y0 <= 1 or (x0 + bw) >= (sw - 1) or (y0 + bh) >= (sh - 1):
+            border_s[lbl_o == lbl] = 255
+    blocked_s = border_s if int(np.count_nonzero(border_s)) >= min_oc_s else fallback_s
     if int(np.count_nonzero(blocked_s)) < min_oc_s:
         return None
 

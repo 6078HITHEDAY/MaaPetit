@@ -2489,6 +2489,7 @@ class CoastalFishingAction(CustomAction):
         last_fish_seen_at = last_pitch_keep_at
         last_no_fish_hint_at = last_pitch_keep_at
         last_err_x = 0.0
+        contour_bump_boost_until = 0.0
         retract_attempts = 0
         rejected_verify_count = 0
 
@@ -3235,12 +3236,15 @@ class CoastalFishingAction(CustomAction):
                 else:
                     pier_seen_ticks = 0
 
+                contour_offset_px = max(55.0, desired_offset_px) + (
+                    65.0 if now < contour_bump_boost_until else 0.0
+                )
                 contour_plan = (
                     plan_coastal_contour_2d(
                         steer_ocean,
                         ocean_side,
                         pier_mask=pier_mask,
-                        desired_offset_px=max(45.0, desired_offset_px),
+                        desired_offset_px=contour_offset_px,
                     )
                     if (use_contour_2d and coast.ocean_ratio >= 0.03)
                     else None
@@ -3686,6 +3690,8 @@ class CoastalFishingAction(CustomAction):
                             place_warned = False
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + (1.6 if bypass_stage == 1 else 1.8)
+                            if use_contour_2d:
+                                contour_bump_boost_until = task_time.monotonic() + 3.5
                             if bypass_stage == 1:
                                 runtime.log(
                                     "贴海前行轻微受阻，已向内陆轻绕一小步越过障碍并继续同向巡逻。",
