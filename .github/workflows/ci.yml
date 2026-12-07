@@ -47,7 +47,7 @@ jobs:
 
           def git_diff(spec: str) -> list[str] | None:
               res = subprocess.run(
-                  ["git", "diff", "--name-only", spec],
+                  ["git", "-c", "core.quotepath=false", "diff", "--name-only", spec],
                   capture_output=True,
                   text=True,
               )
@@ -91,7 +91,10 @@ jobs:
               r"|^client/(index\.html|package\.json|pnpm-lock\.yaml|tsconfig.*\.json|vite\.config\..*)$"
               r"|^\.node-version$"
           )
-          rust_re = re.compile(r"^client/src-tauri/|^rust-toolchain\.toml$")
+          rust_re = re.compile(
+              r"^client/src-tauri/|^rust-toolchain\.toml$"
+              r"|^build/update-mirrors\.json$|^resource/data/diagnostic_images\.json$"
+          )
           docs_re = re.compile(
               r"^(docs|ai|licenses)/"
               r"|^(README(\.en)?\.md|CHANGELOG\.md|LICENSE|THIRD_PARTY_NOTICES\.md)$"
