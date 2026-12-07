@@ -225,6 +225,18 @@
     },
     "timeout": 7200000
   },
+  "MaaPetit_CoastalPatrolTest": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.coastal_fishing",
+    "custom_action_param": {
+      "patrol_only": true,
+      "auto_eat": false,
+      "record_harvest": false,
+      "coast_offset_px": 140
+    },
+    "timeout": 7200000
+  },
   "MaaPetit_BazaarBridgeFishing": {
     "recognition": "DirectHit",
     "action": "Custom",

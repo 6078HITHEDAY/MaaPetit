@@ -589,6 +589,21 @@
       ]
     },
     {
+      "name": "coastal_patrol_test",
+      "label": "$task.coastal_patrol_test.label",
+      "description": "$task.coastal_patrol_test.description",
+      "group": [
+        "developer"
+      ],
+      "developer_only": true,
+      "default_check": false,
+      "entry": "MaaPetit_CoastalPatrolTest",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": []
+    },
+    {
       "name": "inspect_daily_ui",
       "label": "$task.inspect_daily_ui.label",
       "description": "$task.inspect_daily_ui.description",

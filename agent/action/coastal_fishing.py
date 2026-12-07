@@ -2084,30 +2084,35 @@ class CoastalFishingAction(CustomAction):
         adapter = runtime._foreground_input()
 
         params = parse_custom_param(argv.custom_action_param)
-        max_catches = max(0, min(500, int(params.get("max_catches", 0))))
+        patrol_only = bool(params.get("patrol_only", False))
+        max_catches = 0 if patrol_only else max(0, min(500, int(params.get("max_catches", 0))))
         bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 18.0))))
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
-        auto_eat = bool(params.get("auto_eat", True))
-        record_harvest = bool(params.get("record_harvest", True))
+        auto_eat = False if patrol_only else bool(params.get("auto_eat", True))
+        record_harvest = False if patrol_only else bool(params.get("record_harvest", True))
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         allow_start_map_return = bool(params.get("allow_start_map_return", False))
 
-        if not fishing_vision.bite_ready:
-            runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动海岸巡逻钓鱼。")
-            return False
-        if not coastal_vision.reticle_ready:
-            runtime.log("缺少抛竿落点模板 resource/image/fishing/cast_bobber_*.png，无法启动海岸巡逻钓鱼。")
-            return False
+        if not patrol_only:
+            if not fishing_vision.bite_ready:
+                runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动海岸巡逻钓鱼。")
+                return False
+            if not coastal_vision.reticle_ready:
+                runtime.log("缺少抛竿落点模板 resource/image/fishing/cast_bobber_*.png，无法启动海岸巡逻钓鱼。")
+                return False
 
-        target_note = "无限巡逻" if max_catches == 0 else f"目标 {max_catches} 条"
-        quality_note = (
-            " + 仅钓金边高品质鱼"
-            if target_quality == "gold_only"
-            else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
-        )
-        eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
-        runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}）……")
+        if patrol_only:
+            runtime.log("开始海岸巡逻跑图测试（仅绕海跑图、不钓鱼：最俯视循海岸线 + 绕障 + 平滑掉头 + 偏航返海）……")
+        else:
+            target_note = "无限巡逻" if max_catches == 0 else f"目标 {max_catches} 条"
+            quality_note = (
+                " + 仅钓金边高品质鱼"
+                if target_quality == "gold_only"
+                else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
+            )
+            eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
+            runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}）……")
 
         fwd_b = adapter.bindings.get("forward")
 
@@ -2129,10 +2134,14 @@ class CoastalFishingAction(CustomAction):
         misses = 0
         stop_reason = ""
         harvest_counts: Counter[str] = Counter()
-        stats_tracker = FishingSessionTracker(
-            "coastal",
-            record_harvest=record_harvest,
-            meta={"target_quality": target_quality},
+        stats_tracker = (
+            None
+            if patrol_only
+            else FishingSessionTracker(
+                "coastal",
+                record_harvest=record_harvest,
+                meta={"target_quality": target_quality},
+            )
         )
 
         walking = False
@@ -2175,7 +2184,7 @@ class CoastalFishingAction(CustomAction):
 
         try:
             # Auto-equip fishing rod via Tab tool wheel if holding another tool at startup.
-            if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+            if not patrol_only and not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
                 return False
             if runtime.stopped:
                 return False
@@ -2249,7 +2258,7 @@ class CoastalFishingAction(CustomAction):
                     walk_time += dt_loop
 
                 # 1. Periodic bag full / rod durability stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
-                if now - last_bag_check_at >= 3.0:
+                if (not patrol_only) and now - last_bag_check_at >= 3.0:
                     last_bag_check_at = now
                     if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None:
                         runtime.log("检测到背包已满或钓具状态提示，海岸巡逻钓鱼安全停止。")
@@ -2293,42 +2302,45 @@ class CoastalFishingAction(CustomAction):
                         continue
 
                 # 3. Pre-patrol zero-hunger check.
-                can_cont, eat_inc, frame = self._ensure_stamina(
-                    runtime,
-                    adapter,
-                    food_vision,
-                    frame,
-                    auto_eat=auto_eat,
-                    fishing_vision=fishing_vision,
-                    dialogue_detector=detector,
-                )
-                # `_ensure_stamina` 内部一旦调用过 `adapter.release()`（即便取消「还不是很饿」返回 eat_inc==0），
-                # 必须同步将 `walking` 置 False，防止外层误以为仍在按住前进键导致状态失步。
-                if getattr(self, "_last_ensure_stamina_released", False):
-                    walking = False
-                eats += eat_inc
-                if not can_cont:
-                    break
-                if eat_inc > 0:
-                    walking = False
-                    prev_motion_frame = None
-                    place_history.clear()
-                    place_warned = False
-                    stall_ticks = 0
-                    # Allow eating animation to finish (it temporarily hides Tab) before
-                    # checking for lingering casts or walking stall.
-                    stall_grace_until = task_time.monotonic() + 3.2
-                    if fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready:
-                        eat_settle_until = task_time.monotonic() + 1.8
-                        while task_time.monotonic() < eat_settle_until and not runtime.stopped:
-                            if is_idle_hud(fishing_vision, frame):
-                                break
-                            runtime.sleep(0.15)
-                            frame = runtime.capture()
-                    continue
+                if not patrol_only:
+                    can_cont, eat_inc, frame = self._ensure_stamina(
+                        runtime,
+                        adapter,
+                        food_vision,
+                        frame,
+                        auto_eat=auto_eat,
+                        fishing_vision=fishing_vision,
+                        dialogue_detector=detector,
+                    )
+                    # `_ensure_stamina` 内部一旦调用过 `adapter.release()`（即便取消「还不是很饿」返回 eat_inc==0），
+                    # 必须同步将 `walking` 置 False，防止外层误以为仍在按住前进键导致状态失步。
+                    if getattr(self, "_last_ensure_stamina_released", False):
+                        walking = False
+                    eats += eat_inc
+                    if not can_cont:
+                        break
+                    if eat_inc > 0:
+                        walking = False
+                        prev_motion_frame = None
+                        place_history.clear()
+                        place_warned = False
+                        stall_ticks = 0
+                        # Allow eating animation to finish (it temporarily hides Tab) before
+                        # checking for lingering casts or walking stall.
+                        stall_grace_until = task_time.monotonic() + 3.2
+                        if fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready:
+                            eat_settle_until = task_time.monotonic() + 1.8
+                            while task_time.monotonic() < eat_settle_until and not runtime.stopped:
+                                if is_idle_hud(fishing_vision, frame):
+                                    break
+                                runtime.sleep(0.15)
+                                frame = runtime.capture()
+                        continue
 
                 # 4. Guard against blocking popups (06:00 monthly card / overeat confirm) or lingering cast line.
-                hud_checkable = bool(fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready)
+                hud_checkable = bool(
+                    fishing_vision.tool_tab_ready if patrol_only else (fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready)
+                )
                 if hud_checkable and not is_idle_hud(fishing_vision, frame):
                     if walking:
                         adapter._up(fwd_b)
@@ -2353,6 +2365,8 @@ class CoastalFishingAction(CustomAction):
                             place_history.clear()
                             place_warned = False
                             stall_grace_until = task_time.monotonic() + 2.5
+                            continue
+                        if patrol_only:
                             continue
                         # Only click LMB to retract when the shifted active-cast rod icon confirms
                         # the line is actually in the water; never click during eating/UI fade animations
@@ -2393,7 +2407,7 @@ class CoastalFishingAction(CustomAction):
                     )
                 sampler.maybe_capture_lighting_shift(frame)
 
-                # 6. Scan open ocean for castable fish shadows.
+                # 6. Scan open ocean for castable fish shadows (skipped in patrol-only test mode).
                 raw_fishes = (
                     detect_fish_shadows(
                         frame,
@@ -2401,7 +2415,7 @@ class CoastalFishingAction(CustomAction):
                         tracker=adaptive_tracker,
                         pier_mask=pier_mask,
                     )
-                    if now >= skip_fish_until
+                    if (not patrol_only) and now >= skip_fish_until
                     else []
                 )
                 fishes = select_fish_shadows(raw_fishes, target_quality=target_quality)
@@ -2652,7 +2666,7 @@ class CoastalFishingAction(CustomAction):
                     runtime.log(patrol_adapt_note, detail=True)
 
                 # Periodic actionable diagnostic hint if patrolling for a long stretch without confirming fish.
-                if (now - last_fish_seen_at) >= 45.0 and (now - last_no_fish_hint_at) >= 60.0:
+                if (not patrol_only) and (now - last_fish_seen_at) >= 45.0 and (now - last_no_fish_hint_at) >= 60.0:
                     last_no_fish_hint_at = now
                     quality_label = {
                         "all": "全部鱼影",
@@ -3168,40 +3182,48 @@ class CoastalFishingAction(CustomAction):
             if not runtime.stopped and last_patrol_frame is not None:
                 _brake_live_sprint()
             sprint_sync.last_toggled_frame = None
-            stats_tracker.finish(
-                status="stopped" if runtime.stopped else "completed",
-                stop_reason=stop_reason or ("手动停止" if runtime.stopped else ""),
-                casts=casts,
-                catches=catches,
-                gold_catches=gold_catches,
-                eats=eats,
-                escaped=escaped,
-                timeouts=misses,
-                fish=harvest_counts,
-                meta={
-                    "target_quality": target_quality,
-                    "turnarounds": turnarounds,
-                    "pier_bypasses": pier_bypasses,
-                },
-            )
-            from telemetry import record_task_metrics
+            if stats_tracker is not None:
+                stats_tracker.finish(
+                    status="stopped" if runtime.stopped else "completed",
+                    stop_reason=stop_reason or ("手动停止" if runtime.stopped else ""),
+                    casts=casts,
+                    catches=catches,
+                    gold_catches=gold_catches,
+                    eats=eats,
+                    escaped=escaped,
+                    timeouts=misses,
+                    fish=harvest_counts,
+                    meta={
+                        "target_quality": target_quality,
+                        "turnarounds": turnarounds,
+                        "pier_bypasses": pier_bypasses,
+                    },
+                )
+            if not patrol_only:
+                from telemetry import record_task_metrics
 
-            record_task_metrics(
-                mode="coastal",
-                casts=casts,
-                catches=catches,
-                gold_catches=gold_catches,
-                eats=eats,
-                turnarounds=turnarounds,
-                pier_bypasses=pier_bypasses,
-                target_quality=target_quality,
-                walk_s=round(walk_time, 1),
-                aim_cancels=aim_cancels,
-                cancel_reasons=dict(cancel_reasons),
-                escaped=escaped,
-                misses=misses,
-            )
+                record_task_metrics(
+                    mode="coastal",
+                    casts=casts,
+                    catches=catches,
+                    gold_catches=gold_catches,
+                    eats=eats,
+                    turnarounds=turnarounds,
+                    pier_bypasses=pier_bypasses,
+                    target_quality=target_quality,
+                    walk_s=round(walk_time, 1),
+                    aim_cancels=aim_cancels,
+                    cancel_reasons=dict(cancel_reasons),
+                    escaped=escaped,
+                    misses=misses,
+                )
             adapter.release()
+
+        if patrol_only:
+            runtime.log(
+                f"海岸巡逻跑图测试结束：累计步行 {walk_time:.1f}s，折返 {turnarounds} 次，绕过码头 {pier_bypasses} 次。"
+            )
+            return True
 
         gold_note_end = f"（含金边 {gold_catches} 次）" if gold_catches > 0 else ""
         eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""

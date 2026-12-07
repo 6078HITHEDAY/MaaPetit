@@ -2748,6 +2748,89 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertEqual(res, "ocean")
         self.assertEqual(captured[0], 3)
 
+    def test_coastal_patrol_only_skips_rod_fish_scan_and_stats(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        ocean = np.zeros((720, 1280), dtype=np.uint8)
+        ocean[:, :420] = 255
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        logs: list[str] = []
+        downs: list[object] = []
+        ticks = {"n": 0}
+
+        class _FakeAdapter:
+            bindings = {"forward": Binding("key", ord("W"))}
+
+            def check(self) -> None:
+                pass
+
+            def foreground(self) -> bool:
+                return True
+
+            def _down(self, b: object) -> None:
+                downs.append(b)
+
+            def _up(self, _b: object) -> None:
+                pass
+
+            def release(self) -> None:
+                pass
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda msg, **_kw: logs.append(str(msg)),
+            find_text=lambda *_a, **_kw: None,
+            _foreground_input=lambda: _FakeAdapter(),
+        )
+
+        def _fake_analyze(_f, _side, **_kw):
+            ticks["n"] += 1
+            if ticks["n"] >= 2:
+                rt.stopped = True
+            return SimpleNamespace(
+                ocean_ratio=0.30,
+                front_ocean_ratio=0.05,
+                steer_err_x=10.0,
+                has_ahead_coast=True,
+                inland_ocean_ratio=0.0,
+            )
+
+        argv = SimpleNamespace(
+            node_name="MaaPetit_CoastalPatrolTest",
+            custom_action_param='{"patrol_only": true, "coast_offset_px": 140}',
+        )
+        with (
+            patch.object(cf_mod, "Runtime", return_value=rt),
+            patch.object(
+                cf_mod,
+                "FishingVision",
+                return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False, rod_action_ready=False),
+            ),
+            patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=False)),
+            patch.object(cf_mod, "DialogueDetector", return_value=SimpleNamespace(detect=lambda _f: None)),
+            patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda _f: None)),
+            patch.object(cf_mod, "ensure_fishing_rod_equipped", side_effect=AssertionError("should not equip rod")),
+            patch.object(cf_mod, "detect_fish_shadows", side_effect=AssertionError("should not scan fish")),
+            patch.object(cf_mod, "FishingSessionTracker", side_effect=AssertionError("should not record fishing stats")),
+            patch.object(cf_mod, "segment_open_ocean", return_value=ocean),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(ocean, empty)),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "analyze_coastline", side_effect=_fake_analyze),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(action, "_pitch_to_top_down"),
+        ):
+            ok = action.run(object(), argv)
+
+        self.assertTrue(ok)
+        self.assertGreaterEqual(len(downs), 1)
+        self.assertTrue(any("跑图测试" in m for m in logs))
+
 
 if __name__ == "__main__":
     unittest.main()
