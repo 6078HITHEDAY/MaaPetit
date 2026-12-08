@@ -804,6 +804,9 @@ class Exploration(Runtime):
     FISHING_COOLDOWN = 0.80
     AUTO_EAT_INTERVAL = 0.60
     AUTO_EAT_COOLDOWN = 4.20
+    AUTO_EAT_VERIFY_DELAY = 0.55
+    AUTO_EAT_RETRY_COOLDOWN = 1.00
+    AUTO_EAT_BACKOFF_STREAK = 4
     AUTO_EAT_GUARD = 2.40
     AUTO_JUMP_INTERVAL = 0.10
     AUTO_JUMP_COOLDOWN = 0.55
@@ -1502,6 +1505,8 @@ class Exploration(Runtime):
         assist_started = wall_time.monotonic()
         eat_stall_streak = 0
         last_eat_at = 0.0
+        eat_confirmed_at = 0.0
+        eat_pending_verify = False
         eat_cooldown_until = 0.0
         last_dialogue_seen_at = 0.0
         dialogue_burst_active = False
@@ -1537,8 +1542,8 @@ class Exploration(Runtime):
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, catches, bugs, rhythm_runs, cooking_clicks
             nonlocal assist_bg_reels, assist_fishing_timeouts, assist_fishing_tracker
             nonlocal footprints_claims, encyclopedia_claims
-            nonlocal eat_stall_streak
-            nonlocal last_eat_at, eat_cooldown_until, last_dialogue_seen_at
+            nonlocal eat_stall_streak, eat_pending_verify
+            nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until, last_dialogue_seen_at
             nonlocal dialogue_burst_active, dialogue_miss_since
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig, typing_acted_at
             nonlocal last_choice_sig, last_choice_at
@@ -1867,14 +1872,25 @@ class Exploration(Runtime):
                 # Priority: check zero-stamina auto-eat on its own 0.80s cadence OR lazily
                 # right before a stamina tool fires (avoiding 10 Hz redundant checks).
                 eat_checked_this_frame = False
+                now_eat_guard = wall_time.monotonic()
                 eat_blocks_stamina_tools = (
                     self._food_vision is not None
-                    and last_eat_at > 0.0
-                    and (wall_time.monotonic() - last_eat_at) < self.AUTO_EAT_GUARD
+                    and (
+                        (
+                            eat_pending_verify
+                            and last_eat_at > 0.0
+                            and (now_eat_guard - last_eat_at) < self.AUTO_EAT_GUARD
+                        )
+                        or (
+                            eat_confirmed_at > 0.0
+                            and (now_eat_guard - eat_confirmed_at) < self.AUTO_EAT_GUARD
+                        )
+                    )
                 )
 
                 def _check_auto_eat(*, force_schedule_mark: bool = False) -> bool:
-                    nonlocal eats, eat_stall_streak, last_eat_at, eat_cooldown_until
+                    nonlocal eats, eat_stall_streak, eat_pending_verify
+                    nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until
                     nonlocal eat_checked_this_frame, eat_blocks_stamina_tools
                     if self._food_vision is None or eat_checked_this_frame:
                         return eat_blocks_stamina_tools
@@ -1882,7 +1898,10 @@ class Exploration(Runtime):
                     eat_acted = False
                     now_e = wall_time.monotonic()
                     in_dialogue_guard = dialogue_active_now or (now_e - last_dialogue_seen_at) < 0.60
-                    in_eat_anim = last_eat_at > 0.0 and (now_e - last_eat_at) < self.AUTO_EAT_GUARD
+                    in_eat_anim = (
+                        (eat_pending_verify and last_eat_at > 0.0 and (now_e - last_eat_at) < self.AUTO_EAT_GUARD)
+                        or (eat_confirmed_at > 0.0 and (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD)
+                    )
                     if in_eat_anim:
                         eat_blocks_stamina_tools = True
                     if frame is not None and adapter.foreground() and not self.stopped:
@@ -1898,28 +1917,64 @@ class Exploration(Runtime):
                             and dismiss_overeat_confirm(self, frame)
                         ):
                             eat_acted = True
+                            eat_pending_verify = False
+                            eat_confirmed_at = wall_time.monotonic()
                             eat_stall_streak = 0
-                            eat_cooldown_until = wall_time.monotonic() + self.AUTO_EAT_COOLDOWN
+                            eat_cooldown_until = eat_confirmed_at + self.AUTO_EAT_COOLDOWN
                             schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
                             eat_blocks_stamina_tools = True
-                        elif not in_dialogue_guard:
+                        elif in_dialogue_guard:
+                            if eat_pending_verify:
+                                # 刚按 Z 后切入对话或提示界面，说明该次 Z 已生效。
+                                eat_pending_verify = False
+                                eat_confirmed_at = last_eat_at
+                                eat_stall_streak = 0
+                                eat_cooldown_until = last_eat_at + self.AUTO_EAT_COOLDOWN
+                                schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
+                        else:
                             food_st = self._food_vision.inspect(frame)
+                            hud_clear = self._is_auto_eat_hud_clear(frame, tab_visible=_get_tab_visible())
+                            if eat_pending_verify:
+                                # 非阻塞验效：HUD 隐藏或饥饿已恢复说明进入进食动画，施加完整 4.2s 防过饱冷却；
+                                # 超过确认窗口后 HUD 仍清晰且仍需进食，说明被动作后摇/「当前状态无法打开界面」拒键，
+                                # 立即解除阻塞并改走短重试，连续多次无效再逐级退避。
+                                if (not food_st.should_eat) or (not food_st.hud_visible) or (not hud_clear):
+                                    eat_pending_verify = False
+                                    eat_confirmed_at = last_eat_at
+                                    eat_stall_streak = 0
+                                    eat_cooldown_until = last_eat_at + self.AUTO_EAT_COOLDOWN
+                                    schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
+                                    in_eat_anim = (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD
+                                    eat_blocks_stamina_tools = in_eat_anim
+                                elif (now_e - last_eat_at) >= self.AUTO_EAT_VERIFY_DELAY:
+                                    eat_pending_verify = False
+                                    eat_stall_streak += 1
+                                    if eat_stall_streak < self.AUTO_EAT_BACKOFF_STREAK:
+                                        retry_cd = self.AUTO_EAT_RETRY_COOLDOWN
+                                    elif eat_stall_streak == self.AUTO_EAT_BACKOFF_STREAK:
+                                        retry_cd = self.AUTO_EAT_COOLDOWN
+                                    else:
+                                        retry_cd = 8.0
+                                    eat_cooldown_until = last_eat_at + retry_cd
+                                    schedule.cooldowns["auto_eat"] = retry_cd
+                                    in_eat_anim = (
+                                        eat_confirmed_at > 0.0
+                                        and (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD
+                                    )
+                                    eat_blocks_stamina_tools = in_eat_anim
                             if food_st.should_eat:
                                 # 使用工具（浇水/挥网/抛竿/做菜）或打开任意界面（Tab 隐藏/地图/来电）时
-                                # 直接跳过，既不盲按 Z 也不累加 eat_stall_streak 落入 8.0s 长冷却。
-                                if not self._is_auto_eat_hud_clear(frame, tab_visible=_get_tab_visible()):
+                                # 直接跳过，既不盲按 Z 也不累加 eat_stall_streak 落入长冷却。
+                                if not hud_clear or eat_pending_verify:
                                     pass
                                 elif now_e >= eat_cooldown_until:
                                     eat_acted = bool(self.controller.post_click_key(VK_Z).wait().succeeded)
                                     if eat_acted:
                                         eats += 1
-                                        eat_stall_streak += 1
                                         last_eat_at = wall_time.monotonic()
-                                        cooldown = (
-                                            8.0 if eat_stall_streak >= 2 else self.AUTO_EAT_COOLDOWN
-                                        )
-                                        eat_cooldown_until = last_eat_at + cooldown
-                                        schedule.cooldowns["auto_eat"] = cooldown
+                                        eat_pending_verify = True
+                                        eat_cooldown_until = last_eat_at + self.AUTO_EAT_RETRY_COOLDOWN
+                                        schedule.cooldowns["auto_eat"] = self.AUTO_EAT_INTERVAL
                                         eat_blocks_stamina_tools = True
                                         if eats == 1 or eats % 10 == 0 or food_st.low_stamina_toast:
                                             trigger_reason = (
@@ -1931,7 +1986,7 @@ class Exploration(Runtime):
                                                 f"自动吃食物已触发 {eats} 次（{trigger_reason}，已按 Z）。",
                                                 detail=True,
                                             )
-                                elif eat_stall_streak < 2:
+                                elif eat_stall_streak < self.AUTO_EAT_BACKOFF_STREAK and in_eat_anim:
                                     eat_blocks_stamina_tools = True
                             elif not in_eat_anim:
                                 eat_stall_streak = 0
