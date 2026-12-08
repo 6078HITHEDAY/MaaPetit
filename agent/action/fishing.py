@@ -29,6 +29,11 @@ from bazaar_fishing_vision import (
     is_bazaar_canal_water,
     segment_bazaar_canal,
 )
+from claim_assist import (
+    CollectionAssistVision,
+    HudFootprintsClaimState,
+    maybe_claim_hud_footprints,
+)
 from client_config import parse_custom_param
 from coastal_samples import CoastalSampleCollector, submit_aim_samples
 from coastal_vision import (
@@ -199,6 +204,9 @@ class FishingAction(CustomAction):
         auto_eat = bool(params.get("auto_eat", True))
         auto_aim = bool(params.get("auto_aim", True))
         record_harvest = bool(params.get("record_harvest", True))
+        auto_claim_footprints = bool(params.get("auto_claim_footprints", False))
+        footprints_vision = CollectionAssistVision() if auto_claim_footprints else None
+        footprints_state = HudFootprintsClaimState()
         raw_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         # Stationary fishing supports gold prioritization without stalling at freshwater ponds.
         target_quality = "gold_priority" if raw_quality in ("gold_priority", "gold_only") else "all"
@@ -214,8 +222,13 @@ class FishingAction(CustomAction):
         aim_suffix = "（优先金边）" if (aim_enabled and target_quality == "gold_priority") else ""
         aim_note = f" + 抛竿落点自动瞄准鱼影{aim_suffix}" if aim_enabled else ""
         eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
+        fp_note = (
+            " + 自动领足迹"
+            if (auto_claim_footprints and footprints_vision is not None and footprints_vision.ready)
+            else ""
+        )
         runtime.log(
-            f"开始定点自动钓鱼（{stop_policy.startup_target_note()}，抛竿蓄力 {cast_hold:.2f}s{aim_note}，咬钩图标 + 红线防断线{eat_note}）……"
+            f"开始定点自动钓鱼（{stop_policy.startup_target_note()}，抛竿蓄力 {cast_hold:.2f}s{aim_note}，咬钩图标 + 红线防断线{eat_note}{fp_note}）……"
         )
         casts = 0
         catches = 0
@@ -244,11 +257,12 @@ class FishingAction(CustomAction):
         def _summary(ending: str) -> str:
             reason_tag = "" if ending == "已停止" else format_stop_reason_tag(stop_reason)
             eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
+            fp_note_end = f"，顺手领足迹 {footprints_state.total_claimed} 项" if footprints_state.total_claimed > 0 else ""
             harvest_summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
             harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
             return (
                 f"定点自动钓鱼{ending}{reason_tag}：共抛竿 {casts} 次，完成收竿 {catches} 次"
-                f"{eat_note_end}{harvest_note}。"
+                f"{eat_note_end}{fp_note_end}{harvest_note}。"
             )
 
         try:
@@ -301,6 +315,17 @@ class FishingAction(CustomAction):
                     if not ensure_fishing_rod_equipped(runtime, adapter, vision, frame=pre_frame):
                         return False
                     pre_frame = runtime.capture()
+                    if auto_claim_footprints and footprints_vision is not None and not runtime.stopped:
+                        fp_res = maybe_claim_hud_footprints(
+                            runtime,
+                            pre_frame,
+                            footprints_vision,
+                            footprints_state,
+                            adapter=adapter,
+                            now_fn=task_time.monotonic,
+                        )
+                        if fp_res.triggered and not runtime.stopped:
+                            pre_frame = runtime.capture()
 
                 # Pre-cast zero-hunger check via FoodVision: auto-eat if configured, else stop safely.
                 if food_vision.ready:
@@ -827,6 +852,20 @@ class FishingAction(CustomAction):
                     break
 
                 runtime.sleep(0.55 if (reel_outcome == "caught" and record_harvest) else 0.65)
+                if (
+                    reel_outcome == "caught"
+                    and auto_claim_footprints
+                    and footprints_vision is not None
+                    and not runtime.stopped
+                ):
+                    maybe_claim_hud_footprints(
+                        runtime,
+                        runtime.capture(),
+                        footprints_vision,
+                        footprints_state,
+                        adapter=adapter,
+                        now_fn=task_time.monotonic,
+                    )
         finally:
             adapter.release()
             stats_tracker.finish(

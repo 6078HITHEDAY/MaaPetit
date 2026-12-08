@@ -35,6 +35,11 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
+from claim_assist import (
+    CollectionAssistVision,
+    HudFootprintsClaimState,
+    maybe_claim_hud_footprints,
+)
 from client_config import parse_custom_param
 from coastal_ai import analyze_pier_obstacle
 from coastal_pier_pose import (
@@ -3124,6 +3129,9 @@ class CoastalFishingAction(CustomAction):
         reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
         auto_eat = False if patrol_only else bool(params.get("auto_eat", True))
         record_harvest = False if patrol_only else bool(params.get("record_harvest", True))
+        auto_claim_footprints = False if patrol_only else bool(params.get("auto_claim_footprints", False))
+        footprints_vision = CollectionAssistVision() if auto_claim_footprints else None
+        footprints_state = HudFootprintsClaimState()
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         allow_start_map_return = False if legacy_steering else bool(params.get("allow_start_map_return", False))
@@ -3161,7 +3169,8 @@ class CoastalFishingAction(CustomAction):
                 else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
             )
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
-            runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}）……")
+            fp_note = " + 自动领足迹" if (auto_claim_footprints and footprints_vision is not None and footprints_vision.ready) else ""
+            runtime.log(f"开始海岸巡逻自动钓鱼（{target_note}，最俯视循海岸线 + 落点闭环瞄准{quality_note}{eat_note}{fp_note}）……")
 
         fwd_b = adapter.bindings.get("forward")
 
@@ -3265,12 +3274,13 @@ class CoastalFishingAction(CustomAction):
             reason_tag = "" if ending == "已停止" else format_stop_reason_tag(stop_reason)
             gold_note_end = f"（含金边 {gold_catches} 次）" if gold_catches > 0 else ""
             eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
+            fp_note_end = f"，顺手领足迹 {footprints_state.total_claimed} 项" if footprints_state.total_claimed > 0 else ""
             turn_note_end = f"，折返 {turnarounds} 次" if turnarounds > 0 else ""
             harvest_summary = format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
             harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
             return (
                 f"海岸巡逻自动钓鱼{ending}{reason_tag}：共抛竿 {casts} 次，完成收竿 {catches} 次"
-                f"{gold_note_end}{turn_note_end}{eat_note_end}{harvest_note}。"
+                f"{gold_note_end}{turn_note_end}{eat_note_end}{fp_note_end}{harvest_note}。"
             )
 
         try:
@@ -3279,6 +3289,18 @@ class CoastalFishingAction(CustomAction):
                 return False
             if runtime.stopped:
                 return False
+
+            if auto_claim_footprints and footprints_vision is not None:
+                maybe_claim_hud_footprints(
+                    runtime,
+                    runtime.capture(),
+                    footprints_vision,
+                    footprints_state,
+                    adapter=adapter,
+                    now_fn=task_time.monotonic,
+                )
+                if runtime.stopped:
+                    return False
 
             # Lock camera down to full top-down angle (generous stroke for low-DPI mice) and detect initial ocean side.
             self._pitch_to_top_down(runtime, adapter, steps=12, dy_step=240)
@@ -3830,6 +3852,25 @@ class CoastalFishingAction(CustomAction):
                                 relative_camera(runtime.controller, -verify_yaw, 0)
                                 runtime.sleep(0.08)
                             self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=160)
+                            if (
+                                outcome == "caught"
+                                and auto_claim_footprints
+                                and footprints_vision is not None
+                                and not runtime.stopped
+                            ):
+                                fp_res = maybe_claim_hud_footprints(
+                                    runtime,
+                                    runtime.capture(),
+                                    footprints_vision,
+                                    footprints_state,
+                                    adapter=adapter,
+                                    now_fn=task_time.monotonic,
+                                )
+                                if fp_res.triggered and not runtime.stopped:
+                                    self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=160)
+                                    prev_motion_frame = None
+                                    last_loop_at = task_time.monotonic()
+                                    last_pitch_keep_at = last_loop_at
                             stall_grace_until = task_time.monotonic() + 2.5
                             continue
                 else:

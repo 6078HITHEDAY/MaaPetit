@@ -8,6 +8,7 @@ without re-running `@agent_action`.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 import time as wall_time
 
@@ -25,6 +26,13 @@ FOOTPRINTS_DAILY_HINT_ROI = (20, 175, 920, 115)
 FOOTPRINTS_DAILY_ANIM_ROI = (40, 180, 1180, 460)
 FOOTPRINTS_DAILY_REWARD_ROI = (860, 400, 400, 240)
 FOOTPRINTS_HUD_ENTRY_ROI = (900, 0, 380, 100)
+FOOTPRINTS_HUD_BADGE_ROI = (880, 0, 400, 44)
+FOOTPRINTS_HUD_BADGE_THRESHOLD = 0.68
+FOOTPRINTS_HUD_ENTRY_KEYWORDS = ("络米足迹", "足迹", "足跡", "Footprints", "Loomi")
+FOOTPRINTS_HUD_FORBID_KEYWORDS = ("街市导览", "导览", "活动中心", "活动", "星海唤舟", "星湾", "星球建设", "背包")
+FOOTPRINTS_HUD_MAIN_KEYWORDS = ("星湾", "络米足迹", "背包", "街市导览", "Footprints", "Backpack")
+FOOTPRINTS_HUD_CLOSE_X_ROI = (1150, 0, 130, 100)
+FOOTPRINTS_HUD_CLOSE_X_FALLBACK = (1222, 40)
 FOOTPRINTS_SIDEBAR_ROI = (40, 68, 105, 632)
 FOOTPRINTS_CARDS_ROI = (140, 100, 1030, 610)
 FOOTPRINTS_JUMP_UP_ROI = (1135, 145, 115, 105)
@@ -1002,3 +1010,222 @@ def claim_encyclopedia_main_page(
                 is_stopped=stopped,
             )
     return claimed
+
+
+@dataclass
+class HudFootprintsClaimState:
+    """Mutable per-session state & anti-loop cooldown for HUD-triggered Footprints auto-claim."""
+
+    cooldown_until: float = 0.0
+    attempts: int = 0
+    total_claimed_perm: int = 0
+    total_claimed_daily: int = 0
+
+    @property
+    def total_claimed(self) -> int:
+        return self.total_claimed_perm + self.total_claimed_daily
+
+
+@dataclass(frozen=True)
+class HudFootprintsClaimResult:
+    """Outcome of a single `maybe_claim_hud_footprints` check/execution."""
+
+    triggered: bool = False
+    claimed_perm: int = 0
+    claimed_daily: int = 0
+    returned_to_hud: bool = True
+    reason: str = ""
+
+    @property
+    def total_claimed(self) -> int:
+        return self.claimed_perm + self.claimed_daily
+
+
+def _right_anchored_roi(frame: np.ndarray, roi: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """Anchor a 1280x720 right-edge ROI to the live frame's right edge (supports 16:9 / 16:10 / 21:9)."""
+    fh, fw = frame.shape[:2]
+    rx, ry, rw, rh = roi
+    right_margin = max(0, 1280 - (rx + rw))
+    nx = max(0, fw - right_margin - rw)
+    nw = min(rw, fw - nx)
+    nh = min(rh, max(0, fh - ry))
+    return (nx, ry, nw, nh)
+
+
+def find_hud_footprints_badge(
+    runtime,
+    frame: np.ndarray | None,
+    badge_tpl: np.ndarray | None,
+    *,
+    threshold: float = FOOTPRINTS_HUD_BADGE_THRESHOLD,
+) -> tuple[int, int] | None:
+    """Detect a claimable orange gift badge specifically on the top-right 「络米足迹」 HUD button.
+
+    Two-stage detection:
+    1. Zero-OCR fast path: scan only the narrow top-right HUD badge strip (`y=0..44`) for
+       `gift_badge.png`. Returns `None` in <1ms with zero OCR whenever no gift badge is shown.
+    2. Label verification: only when a gift badge is found, OCR the tight label region directly
+       beneath that badge to confirm it belongs to 「络米足迹」 (works regardless of whether
+       「星球建设」 shifted the slot left, and strictly rejects 「活动中心」 or Bazaar 「街市导览」).
+
+    Returns the safe button click center `(cx, cy)` when confirmed, else `None`.
+    """
+    if frame is None or badge_tpl is None or frame.ndim != 3:
+        return None
+    fh, fw = frame.shape[:2]
+    if fh < 90 or fw < 420:
+        return None
+    badge_roi = _right_anchored_roi(frame, FOOTPRINTS_HUD_BADGE_ROI)
+    badges = find_gift_badges_roi(frame, badge_tpl, badge_roi, threshold=threshold)
+    if not badges:
+        return None
+
+    for bx, by in badges:
+        lx = max(0, bx - 60)
+        ly = max(0, by + 24)
+        lw = min(76, fw - lx)
+        lh = min(44, fh - ly)
+        if lw < 24 or lh < 16:
+            continue
+        hit = runtime.find_text(FOOTPRINTS_HUD_ENTRY_KEYWORDS, roi=(lx, ly, lw, lh), frame=frame)
+        if hit is None:
+            continue
+        matched_text = str(getattr(hit, "text", "") or "")
+        if any(bad in matched_text for bad in FOOTPRINTS_HUD_FORBID_KEYWORDS):
+            continue
+        click_x = max(20, min(fw - 20, bx - 24))
+        click_y = max(20, min(fh - 20, by + 22))
+        return (click_x, click_y)
+    return None
+
+
+def _is_footprints_main_hud(runtime, frame: np.ndarray | None) -> bool:
+    if frame is None or frame.ndim != 3:
+        return False
+    if runtime.find_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, frame=frame) is not None:
+        return False
+    hud_roi = _right_anchored_roi(frame, FOOTPRINTS_HUD_ENTRY_ROI)
+    return runtime.find_text(FOOTPRINTS_HUD_MAIN_KEYWORDS, roi=hud_roi, frame=frame) is not None
+
+
+def _close_footprints_to_main_hud(runtime) -> bool:
+    """Close 足迹手册 (and any trailing reward popup) and confirm return to main HUD."""
+    for attempt in range(5):
+        if runtime.stopped:
+            return False
+        frame = runtime.capture()
+        if frame is None:
+            return False
+        if has_reward_popup(runtime, frame):
+            runtime.click(640, 675, post_delay=0.55)
+            continue
+        if _is_footprints_main_hud(runtime, frame):
+            return True
+        if attempt < 3:
+            runtime.press_key(27, post_delay=0.65)
+        else:
+            fh, fw = frame.shape[:2]
+            cx = max(20, fw - (1280 - FOOTPRINTS_HUD_CLOSE_X_FALLBACK[0]))
+            runtime.click(cx, FOOTPRINTS_HUD_CLOSE_X_FALLBACK[1], post_delay=0.7)
+    return _is_footprints_main_hud(runtime, runtime.capture())
+
+
+def maybe_claim_hud_footprints(
+    runtime,
+    frame: np.ndarray | None,
+    vision: CollectionAssistVision | None,
+    state: HudFootprintsClaimState,
+    *,
+    adapter=None,
+    now_fn: Callable[[], float] = wall_time.monotonic,
+    after_claim_cooldown_s: float = 25.0,
+    zero_claim_cooldown_s: float = 300.0,
+    open_fail_cooldown_s: float = 180.0,
+) -> HudFootprintsClaimResult:
+    """Check the top-right HUD for a claimable 「络米足迹」 badge and claim rewards at a safe idle boundary.
+
+    Designed for auto-fishing idle checkpoints (after finishing a catch and dismissing popups):
+    - Zero OCR cost when no gift badge is present in the top-right HUD.
+    - Respects anti-loop cooldowns after claiming, 0-claim checks, or failed opens.
+    - Reuses `claim_footprints_current_page` (permanent milestones + daily orbit rewards) and
+      closes cleanly back to the main HUD before returning.
+    """
+    if runtime.stopped or vision is None or not vision.ready or frame is None:
+        return HudFootprintsClaimResult(triggered=False, reason="not_ready")
+
+    now = float(now_fn())
+    if now < state.cooldown_until:
+        return HudFootprintsClaimResult(triggered=False, reason="cooldown")
+
+    entry_pt = find_hud_footprints_badge(runtime, frame, vision.badge_template)
+    if entry_pt is None:
+        return HudFootprintsClaimResult(triggered=False, reason="no_badge")
+
+    if adapter is not None:
+        try:
+            adapter.release()
+        except Exception:
+            pass
+
+    state.attempts += 1
+    opened = False
+    use_bg = bool(getattr(runtime, "_use_background_input", lambda: False)())
+    if not use_bg:
+        runtime.press_key(ord("L"), post_delay=0.9)
+        opened = (
+            runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.0)
+            is not None
+        )
+    if not opened and not runtime.stopped:
+        runtime.click(entry_pt[0], entry_pt[1], post_delay=1.0)
+        opened = (
+            runtime.wait_for_text(FOOTPRINTS_HEADER_KEYWORDS, roi=FOOTPRINTS_HEADER_ROI, timeout=2.5)
+            is not None
+        )
+
+    if not opened:
+        returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
+        state.cooldown_until = float(now_fn()) + open_fail_cooldown_s
+        runtime.log("检测到右上角「络米足迹」角标但未能打开界面，已跳过并暂缓检测。", detail=True)
+        return HudFootprintsClaimResult(
+            triggered=True,
+            returned_to_hud=returned,
+            reason="open_failed",
+        )
+
+    claimed_perm, claimed_daily = claim_footprints_current_page(
+        runtime,
+        vision.badge_template,
+        resident_mode=False,
+    )
+    returned = _close_footprints_to_main_hud(runtime) if not runtime.stopped else False
+
+    total = claimed_perm + claimed_daily
+    state.total_claimed_perm += claimed_perm
+    state.total_claimed_daily += claimed_daily
+
+    if total > 0:
+        state.cooldown_until = float(now_fn()) + after_claim_cooldown_s
+        if claimed_daily > 0:
+            runtime.log(
+                f"检测到右上角「络米足迹」可领奖，已顺手领取 {total} 项（常驻 {claimed_perm}，每日 {claimed_daily}），继续钓鱼。"
+            )
+        else:
+            runtime.log(f"检测到右上角「络米足迹」可领奖，已顺手领取 {total} 项奖励，继续钓鱼。")
+        return HudFootprintsClaimResult(
+            triggered=True,
+            claimed_perm=claimed_perm,
+            claimed_daily=claimed_daily,
+            returned_to_hud=returned,
+            reason="claimed",
+        )
+
+    state.cooldown_until = float(now_fn()) + zero_claim_cooldown_s
+    runtime.log("打开「络米足迹」后未检测到可领奖励，5 分钟内暂停重复检测。", detail=True)
+    return HudFootprintsClaimResult(
+        triggered=True,
+        claimed_perm=0,
+        claimed_daily=0,
+        returned_to_hud=returned,
+        reason="nothing_claimed",
+    )

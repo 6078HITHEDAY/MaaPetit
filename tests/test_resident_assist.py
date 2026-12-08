@@ -1131,5 +1131,185 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
             )
 
 
+class TestHudFootprintsAutoClaim(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vision = CollectionAssistVision()
+
+    def _frame_with_hud_badge(self, bx: int, by: int, *, width: int = 1280) -> np.ndarray:
+        frame = np.full((720, width, 3), (95, 75, 45), dtype=np.uint8)
+        tpl = self.vision.badge_template
+        assert tpl is not None
+        th, tw = tpl.shape[:2]
+        x0 = bx - tw // 2
+        y0 = by - th // 2
+        frame[y0 : y0 + th, x0 : x0 + tw] = tpl
+        return frame
+
+    def test_hud_badge_zero_ocr_when_absent_and_rejects_non_footprints(self) -> None:
+        from claim_assist import find_hud_footprints_badge
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        ocr_calls = 0
+
+        class _FakeRuntime:
+            def find_text(self, keywords, roi=None, frame=None, exact=False):
+                nonlocal ocr_calls
+                ocr_calls += 1
+                if roi and roi[0] >= 1100:
+                    return SimpleNamespace(text="街市导览", box=(roi[0], roi[1], 60, 20))
+                return SimpleNamespace(text="活动中心", box=(roi[0], roi[1], 60, 20))
+
+        # 1. No badge on HUD -> zero OCR calls!
+        blank = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        self.assertIsNone(find_hud_footprints_badge(_FakeRuntime(), blank, self.vision.badge_template))
+        self.assertEqual(ocr_calls, 0)
+
+        # 2. Badge on Bazaar 「街市导览」 (x=1180) or 「活动中心」 (x=965) -> strictly rejected.
+        bazaar_frame = self._frame_with_hud_badge(1180, 17)
+        self.assertIsNone(find_hud_footprints_badge(_FakeRuntime(), bazaar_frame, self.vision.badge_template))
+        self.assertGreaterEqual(ocr_calls, 1)
+
+        activity_frame = self._frame_with_hud_badge(965, 17)
+        self.assertIsNone(find_hud_footprints_badge(_FakeRuntime(), activity_frame, self.vision.badge_template))
+
+    def test_hud_badge_detects_standard_and_shifted_footprints_slot(self) -> None:
+        from claim_assist import find_hud_footprints_badge
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        class _FootprintsRuntime:
+            def __init__(self, target_x: int) -> None:
+                self.target_x = target_x
+
+            def find_text(self, keywords, roi=None, frame=None, exact=False):
+                if roi is None:
+                    return None
+                cx = roi[0] + roi[2] // 2
+                if abs(cx - (self.target_x - 22)) <= 24:
+                    return SimpleNamespace(text="络米足迹", box=(roi[0], roi[1], 60, 20))
+                return None
+
+        # Standard island layout (x=1180) and shifted layout with 星球建设 unlocked (x=1108).
+        for badge_x in (1180, 1108):
+            frame = self._frame_with_hud_badge(badge_x, 17)
+            pt = find_hud_footprints_badge(_FootprintsRuntime(badge_x), frame, self.vision.badge_template)
+            self.assertIsNotNone(pt, f"expected match for badge_x={badge_x}")
+            assert pt is not None
+            self.assertAlmostEqual(pt[0], badge_x - 24, delta=4)
+            self.assertAlmostEqual(pt[1], 39, delta=4)
+
+    def test_maybe_claim_hud_footprints_claims_closes_and_respects_cooldowns(self) -> None:
+        from claim_assist import HudFootprintsClaimState, maybe_claim_hud_footprints
+
+        if not self.vision.ready:
+            self.skipTest("gift_badge.png template missing")
+
+        hud_badged = self._frame_with_hud_badge(1108, 17)
+        hud_clean = np.full((720, 1280, 3), (95, 75, 45), dtype=np.uint8)
+        fp_screen = np.full((720, 1280, 3), (230, 235, 240), dtype=np.uint8)
+
+        class _StubAdapter:
+            def __init__(self) -> None:
+                self.released = 0
+
+            def release(self) -> None:
+                self.released += 1
+
+        class _StubRuntime:
+            def __init__(self) -> None:
+                self.stopped = False
+                self.in_fp = False
+                self.keys: list[int] = []
+                self.clicks: list[tuple[int, int]] = []
+                self.logs: list[str] = []
+
+            def _use_background_input(self) -> bool:
+                return False
+
+            def capture(self):
+                return fp_screen if self.in_fp else hud_clean
+
+            def press_key(self, vk, post_delay=0.0):
+                self.keys.append(vk)
+                if vk == ord("L"):
+                    self.in_fp = True
+                elif vk == 27:
+                    self.in_fp = False
+                return True
+
+            def click(self, x, y, post_delay=0.0):
+                self.clicks.append((x, y))
+                return True
+
+            def find_text(self, keywords, roi=None, frame=None, exact=False):
+                kws = (keywords,) if isinstance(keywords, str) else tuple(keywords)
+                if frame is fp_screen:
+                    if any("足迹手册" in k for k in kws):
+                        return SimpleNamespace(text="足迹手册", box=(40, 25, 120, 35))
+                    return None
+                if any("络米足迹" in k or "足迹" in k for k in kws) and roi and roi[0] >= 880:
+                    return SimpleNamespace(text="络米足迹", box=(roi[0], roi[1], 60, 20))
+                return None
+
+            def wait_for_text(self, keywords, roi=None, timeout=2.0):
+                return self.find_text(keywords, roi=roi, frame=self.capture())
+
+            def log(self, msg: str, detail: bool = False):
+                self.logs.append(msg)
+
+        now = [100.0]
+        state = HudFootprintsClaimState()
+        rt = _StubRuntime()
+        adapter = _StubAdapter()
+
+        # 1. Happy path: opens with L, claims 2 perm + 1 daily, closes with Esc, enters 25s cooldown.
+        with patch("claim_assist.claim_footprints_current_page", return_value=(2, 1)):
+            res = maybe_claim_hud_footprints(
+                rt,
+                hud_badged,
+                self.vision,
+                state,
+                adapter=adapter,
+                now_fn=lambda: now[0],
+            )
+        self.assertTrue(res.triggered)
+        self.assertEqual(res.claimed_perm, 2)
+        self.assertEqual(res.claimed_daily, 1)
+        self.assertTrue(res.returned_to_hud)
+        self.assertEqual(adapter.released, 1)
+        self.assertIn(ord("L"), rt.keys)
+        self.assertIn(27, rt.keys)
+        self.assertEqual(state.total_claimed, 3)
+
+        # 2. Immediate re-check inside cooldown is skipped without opening UI.
+        now[0] = 110.0
+        res_cd = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, now_fn=lambda: now[0])
+        self.assertFalse(res_cd.triggered)
+        self.assertEqual(res_cd.reason, "cooldown")
+
+        # 3. After cooldown expires, 0-claim result sets a long 300s anti-loop cooldown.
+        now[0] = 130.0
+        with patch("claim_assist.claim_footprints_current_page", return_value=(0, 0)):
+            res_zero = maybe_claim_hud_footprints(rt, hud_badged, self.vision, state, now_fn=lambda: now[0])
+        self.assertTrue(res_zero.triggered)
+        self.assertEqual(res_zero.reason, "nothing_claimed")
+        self.assertGreaterEqual(state.cooldown_until, 429.0)
+
+    def test_fishing_task_options_default_auto_claim_footprints_off(self) -> None:
+        cfg = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        opts = cfg["option"]
+        for opt_name in ("Fishing_AutoClaimFootprints", "CoastalFishing_AutoClaimFootprints"):
+            self.assertIn(opt_name, opts)
+            self.assertEqual(opts[opt_name]["type"], "switch")
+            self.assertEqual(opts[opt_name]["default_case"], "No")
+        tasks = {t["name"]: t for t in cfg["task"]}
+        self.assertIn("Fishing_AutoClaimFootprints", tasks["fishing_spot"]["option"])
+        self.assertIn("CoastalFishing_AutoClaimFootprints", tasks["fishing_coastal"]["option"])
+
+
 if __name__ == "__main__":
     unittest.main()

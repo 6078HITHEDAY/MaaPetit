@@ -283,6 +283,36 @@
         }
       ]
     },
+    "Fishing_AutoClaimFootprints": {
+      "type": "switch",
+      "label": "$option.Fishing_AutoClaimFootprints.label",
+      "description": "$option.Fishing_AutoClaimFootprints.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "auto_claim_footprints": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_Fishing": {
+              "custom_action_param": {
+                "auto_claim_footprints": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "CoastalFishing_MaxCatches": {
       "type": "select",
       "label": "$option.CoastalFishing_MaxCatches.label",
@@ -459,6 +489,36 @@
             "MaaPetit_CoastalFishing": {
               "custom_action_param": {
                 "record_harvest": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFishing_AutoClaimFootprints": {
+      "type": "switch",
+      "label": "$option.Fishing_AutoClaimFootprints.label",
+      "description": "$option.CoastalFishing_AutoClaimFootprints.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_claim_footprints": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_claim_footprints": false
               }
             }
           }
@@ -845,7 +905,8 @@
         "Fishing_AutoAim",
         "Fishing_TargetQuality",
         "Fishing_AutoEat",
-        "Fishing_RecordHarvest"
+        "Fishing_RecordHarvest",
+        "Fishing_AutoClaimFootprints"
       ]
     },
     {
@@ -865,7 +926,8 @@
         "CoastalFishing_CustomStop",
         "CoastalFishing_TargetQuality",
         "CoastalFishing_AutoEat",
-        "CoastalFishing_RecordHarvest"
+        "CoastalFishing_RecordHarvest",
+        "CoastalFishing_AutoClaimFootprints"
       ]
     },
     {
