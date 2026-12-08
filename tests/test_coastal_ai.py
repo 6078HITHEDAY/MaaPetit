@@ -1231,6 +1231,73 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(pitch_restores[0], 1)  # restored full top-down before walking
         self.assertEqual(walks_b, [("forward",)])
 
+        # 4. Case C (startup inland): `run()` with patrol_only=True triggers the same raised-horizon
+        #    360° scan at startup when top-down sees 0% ocean, walks straight to sea, and enters patrol.
+        import json
+
+        seg_c_calls = [0]
+        cam_c: list[tuple[int, int]] = []
+        walks_c: list[tuple[str, ...]] = []
+        logs_c: list[str] = []
+
+        def _seg_open_c(_f, **_kw):
+            seg_c_calls[0] += 1
+            # Call 1 = init_frame, calls 2..13 = top-down 12 steps (all empty),
+            # call 14 = raised step 1 (empty), call 15 = raised step 2 (distant horizon ocean!),
+            # call 16+ = post-walk close ocean.
+            if seg_c_calls[0] <= 14:
+                return empty
+            if seg_c_calls[0] == 15:
+                return lower_patch
+            return close_oc
+
+        class _StartupRt:
+            stopped = False
+            controller = object()
+            display_profile = cf_mod.DisplayProfile.WINDOWED
+
+            def capture(self):
+                return deep_sea_bgr
+
+            def sleep(self, _s):
+                pass
+
+            def log(self, m, **_kw):
+                logs_c.append(str(m))
+                if "开始沿海岸线巡逻" in str(m):
+                    self.stopped = True
+
+            def _foreground_input(self):
+                return SimpleNamespace(
+                    bindings={"forward": "W"},
+                    release=lambda: None,
+                    check=lambda: None,
+                )
+
+        fake_argv = SimpleNamespace(
+            node_name="MaaPetit_CoastalPatrolTest",
+            custom_action_param=json.dumps({"patrol_only": True}),
+        )
+        with (
+            patch.object(cf_mod, "Runtime", return_value=_StartupRt()),
+            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=True)),
+            patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=True)),
+            patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None)),
+            patch.object(cf_mod, "FishingSessionTracker", return_value=SimpleNamespace(finish=lambda *a, **kw: None, fish_rarity={})),
+            patch.object(action, "_pitch_to_top_down"),
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (cam_c.append((dx, dy)), True)[1]),
+            patch.object(cf_mod, "segment_open_ocean", side_effect=_seg_open_c),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", side_effect=lambda _f, ocean_mask=None: "right" if (ocean_mask is close_oc) else None),
+            patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks_c.append(tuple(keys)) or "ocean"),
+            patch("telemetry.record_task_metrics"),
+        ):
+            action.run(object(), fake_argv)
+        self.assertTrue(any(dy < 0 for _, dy in cam_c))
+        self.assertEqual(walks_c, [("forward",)])
+        self.assertTrue(any("开始沿海岸线巡逻" in m for m in logs_c))
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
