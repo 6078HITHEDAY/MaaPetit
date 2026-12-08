@@ -2365,6 +2365,143 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(res_2, "lost")
         self.assertLessEqual(len(held_history_2), 2, f"wall-clock cap must bound lag coasting: {held_history_2}")
 
+    def test_pier_localizer_vo_does_not_burn_hops_on_moderate_inlier_small_steps(self) -> None:
+        import coastal_pier_pose as pp
+
+        loc = pp.CoastalPierLocalizer()
+        if not loc.ready:
+            self.skipTest("pier atlas missing")
+
+        p0 = pp.PierPose(x=300.0, y=-400.0, yaw_deg=-12.0, inliers=13, keyframe="tl_nt_r3")
+        pts = np.zeros((32, 2), dtype=np.float32)
+        desc = np.zeros((32, 128), dtype=np.float32)
+        anchor0 = pp.PierVoAnchor(pose=p0, pts=pts, desc=desc, hops=0)
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        loc._keyframes = [("dummy_far", (999.0, 999.0, 0.0), pts[:12], desc[:12])]
+
+        # Small 30px step with night-typical 17 inliers must NOT burn a VO hop.
+        p_small = pp.PierPose(x=275.0, y=-385.0, yaw_deg=-10.0, inliers=17, keyframe="live_vo")
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_match_keyframe", return_value=None),
+            patch.object(loc, "_match_live_vo_anchor", return_value=p_small),
+        ):
+            pose_s, anchor_s = loc.estimate_pose_tracked(
+                dummy_frame,
+                hint_xy=(p0.x, p0.y),
+                ocean_side="right",
+                vo_anchor=anchor0,
+            )
+        self.assertIsNotNone(pose_s)
+        self.assertIs(anchor_s, anchor0)
+        self.assertEqual(anchor_s.hops, 0)
+
+        # Low inliers (13 < 15) with real displacement (30px >= 25px) DOES promote cleanly.
+        p_low = pp.PierPose(x=275.0, y=-385.0, yaw_deg=-10.0, inliers=13, keyframe="live_vo")
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_match_keyframe", return_value=None),
+            patch.object(loc, "_match_live_vo_anchor", return_value=p_low),
+        ):
+            pose_l, anchor_l = loc.estimate_pose_tracked(
+                dummy_frame,
+                hint_xy=(p0.x, p0.y),
+                ocean_side="right",
+                vo_anchor=anchor0,
+            )
+        self.assertIsNotNone(pose_l)
+        assert anchor_l is not None
+        self.assertEqual(anchor_l.hops, 1)
+
+        # Large >= 65px step with strong inliers DOES promote cleanly.
+        p_far = pp.PierPose(x=240.0, y=-350.0, yaw_deg=-10.0, inliers=28, keyframe="live_vo")
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_match_keyframe", return_value=None),
+            patch.object(loc, "_match_live_vo_anchor", return_value=p_far),
+        ):
+            pose_f, anchor_f = loc.estimate_pose_tracked(
+                dummy_frame,
+                hint_xy=(p0.x, p0.y),
+                ocean_side="right",
+                vo_anchor=anchor0,
+            )
+        self.assertIsNotNone(pose_f)
+        assert anchor_f is not None
+        self.assertEqual(anchor_f.hops, 1)
+
+    def test_pier_bypass_reprobes_3dof_on_closer_approach_after_frame0_miss(self) -> None:
+        import coastal_pier_pose as pp
+
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        # Pier prominently in front (`ahead_px >= 40000`) on right-ocean approach.
+        p_front = np.zeros((720, 1280), dtype=np.uint8)
+        p_front[150:390, 560:860] = 255
+
+        probe_calls = [0]
+        locked_pose = pp.PierPose(x=288.0, y=-410.0, yaw_deg=-10.0, inliers=16, keyframe="tl_nt_r3")
+
+        def _fake_probe(_bgr, **_kw):
+            probe_calls[0] += 1
+            # Frame 0 misses at range; tick after approaching closer locks cleanly!
+            if probe_calls[0] == 1:
+                return (None, None)
+            return (locked_pose, None)
+
+        fake_loc = SimpleNamespace(ready=True, estimate_pose_tracked=_fake_probe)
+
+        class _Bindings:
+            def get(self, k, default=None):
+                return k if k in ("forward", "backward", "left", "right") else default
+
+        class _Adapter:
+            bindings = _Bindings()
+            released = 0
+
+            def release(self):
+                self.released += 1
+
+            def _down(self, _k):
+                pass
+
+            def _up(self, _k):
+                pass
+
+        t_now = [0.0]
+
+        def _mono():
+            t_now[0] += 0.14
+            return t_now[0]
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(cf_mod, "get_coastal_pier_localizer", return_value=fake_loc),
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_front)),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_mono),
+            patch.object(action, "_bypass_pier_with_pose", return_value="ok") as mock_3dof,
+        ):
+            ok = action._bypass_pier_obstacle(
+                rt,
+                _Adapter(),
+                "right",
+                desired_offset_px=45.0,
+                init_frame=frame,
+                init_ocean=empty,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(action._last_pier_bypass_mode, "3dof")
+        self.assertEqual(probe_calls[0], 2)
+        mock_3dof.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

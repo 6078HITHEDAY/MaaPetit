@@ -365,7 +365,7 @@ class CoastalPierLocalizer:
         vo_anchor: PierVoAnchor | None = None,
         min_inliers: int = 10,
         vo_min_inliers: int = 12,
-        max_vo_hops: int = 12,
+        max_vo_hops: int = 18,
         vo_promote_dist_px: float = 65.0,
         vo_promote_yaw_deg: float = 15.0,
     ) -> tuple[PierPose | None, PierVoAnchor | None]:
@@ -420,7 +420,11 @@ class CoastalPierLocalizer:
                     dyaw = abs(wrap_angle_deg(vo_pose.yaw_deg - vo_anchor.pose.yaw_deg))
                     should_promote = (
                         len(qpts) >= 24
-                        and (moved >= vo_promote_dist_px or dyaw >= vo_promote_yaw_deg or vo_pose.inliers < 22)
+                        and (
+                            moved >= vo_promote_dist_px
+                            or dyaw >= vo_promote_yaw_deg
+                            or (vo_pose.inliers < 15 and moved >= 25.0)
+                        )
                     )
                     next_anchor = (
                         PierVoAnchor(pose=vo_pose, pts=qpts, desc=qdesc, hops=vo_anchor.hops + 1)

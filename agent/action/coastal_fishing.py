@@ -2268,17 +2268,24 @@ class CoastalFishingAction(CustomAction):
         self._last_pier_bypass_mode = "blocked"
         pose_lost_midway = False
         pier_loc = get_coastal_pier_localizer()
-        if pier_loc is not None and pier_loc.ready and not runtime.stopped:
-            probe_f = init_frame if init_frame is not None else runtime.capture()
-            init_vo_anchor = None
+
+        def _probe_pier_pose(frame: np.ndarray, ocean_mask: np.ndarray | None):
+            if pier_loc is None or not pier_loc.ready:
+                return (None, None)
             if callable(getattr(pier_loc, "estimate_pose_tracked", None)):
-                init_pose, init_vo_anchor = pier_loc.estimate_pose_tracked(
-                    probe_f,
-                    ocean_mask=init_ocean,
+                return pier_loc.estimate_pose_tracked(
+                    frame,
+                    ocean_mask=ocean_mask,
                     ocean_side=ocean_side,
                 )
-            else:
-                init_pose = pier_loc.estimate_pose(probe_f, ocean_mask=init_ocean, ocean_side=ocean_side)
+            return (
+                pier_loc.estimate_pose(frame, ocean_mask=ocean_mask, ocean_side=ocean_side),
+                None,
+            )
+
+        if pier_loc is not None and pier_loc.ready and not runtime.stopped:
+            probe_f = init_frame if init_frame is not None else runtime.capture()
+            init_pose, init_vo_anchor = _probe_pier_pose(probe_f, init_ocean)
             if init_pose is not None:
                 pose_outcome = self._bypass_pier_with_pose(
                     runtime,
@@ -2370,6 +2377,11 @@ class CoastalFishingAction(CustomAction):
         stall_ticks = 0
         t_last = task_time.monotonic()
         t_start = t_last
+        # If frame 0 triggered slightly far away (e.g. 38k-48k px at night on ocean_side="right")
+        # and missed the atlas threshold by a few inliers, re-probe 3-DOF up to twice while
+        # gliding closer so we still lock on and finish with deterministic waypoint guidance.
+        reprobe_attempts = 0
+        next_reprobe_at = t_start + 0.22
 
         try:
             while not runtime.stopped:
@@ -2407,6 +2419,47 @@ class CoastalFishingAction(CustomAction):
                 if trailing_passed or exited_after_pass:
                     cleared_pier = True
                     break
+
+                if (
+                    (not pose_lost_midway)
+                    and pier_loc is not None
+                    and pier_loc.ready
+                    and reprobe_attempts < 2
+                    and has_pier
+                    and p_st.ahead_px >= 35000
+                    and now_t >= next_reprobe_at
+                    and (now_t - t_start) <= 0.90
+                ):
+                    reprobe_attempts += 1
+                    next_reprobe_at = now_t + 0.28
+                    re_pose, re_vo_anchor = _probe_pier_pose(cur_f, oc_c)
+                    if re_pose is not None:
+                        _set_keys(set())
+                        pose_outcome = self._bypass_pier_with_pose(
+                            runtime,
+                            adapter,
+                            ocean_side,
+                            re_pose,
+                            pier_loc,
+                            desired_offset_px=desired_offset_px,
+                            tracker=tracker,
+                            init_vo_anchor=re_vo_anchor,
+                        )
+                        if pose_outcome == "ok":
+                            self._last_pier_bypass_mode = "3dof"
+                            return True
+                        if pose_outcome in ("blocked", "stopped"):
+                            self._last_pier_bypass_mode = "blocked"
+                            return False
+                        pose_lost_midway = True
+                        seen_pier_beside = True
+                        inland_moved_s = max(inland_moved_s, 1.0)
+                        stall_ticks = 0
+                        runtime.log("码头 3-DOF 位姿中途丢失，平滑切回分割轮廓绕行兜底。", detail=True)
+                        t_last = task_time.monotonic()
+                        t_start = t_last
+                        prev_f = runtime.capture()
+                        continue
 
                 # Stop early before marching deep into an inland village/forest behind a wide pier.
                 # Only trigger while still actively moving inland (never once we already cleared the
