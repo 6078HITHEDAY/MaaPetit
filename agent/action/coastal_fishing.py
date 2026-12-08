@@ -344,6 +344,36 @@ def _is_pier_in_side_front(
     return top_y is not None and float(top_y) < float(player_feet_y) + _PIER_RETURN_CLEAR_FOOT_MARGIN_PX
 
 
+def _pier_return_shoreline_reacquired(
+    coast,
+    ocean_side: str,
+    *,
+    pier_in_side_front: bool,
+    pier_total_px: int,
+    lane_tol_px: float = 65.0,
+) -> bool:
+    """判定绕码头归岸段是否已回到可交回海岸巡逻的岸线位置。
+
+    在晴天浅水透明区，深海分割掩码边界可能位于白浪线外侧 200~300 px，导致角色脚已贴浪时
+    `steer_err_x` 仍大于 `lane_tol_px`。当木码头已彻底离开视野（`pier_total_px < 3500`）
+    且深海占比已达 `>= 0.18` 时直接交回正常跟岸巡逻，避免继续顶着海边空气墙斜走。
+    """
+    if pier_in_side_front:
+        return False
+    if float(coast.front_ocean_ratio) >= 0.28:
+        return True
+    on_lane = (
+        coast.steer_err_x is not None
+        and (
+            (ocean_side == "left" and float(coast.steer_err_x) >= -float(lane_tol_px))
+            or (ocean_side == "right" and float(coast.steer_err_x) <= float(lane_tol_px))
+        )
+    )
+    if float(coast.ocean_ratio) >= 0.14 and on_lane:
+        return True
+    return int(pier_total_px) < 3500 and float(coast.ocean_ratio) >= 0.18
+
+
 def _select_inland_nudge_budget(
     *,
     use_contour_2d: bool,
@@ -1733,12 +1763,11 @@ class CoastalFishingAction(CustomAction):
                 prev_f = cur_f
 
                 pier_in_side_front = _is_pier_in_side_front(p_st, player_feet_y=player_feet_y)
-                on_lane = (
-                    coast_c.steer_err_x is not None
-                    and (
-                        (ocean_side == "left" and coast_c.steer_err_x >= -65.0)
-                        or (ocean_side == "right" and coast_c.steer_err_x <= 65.0)
-                    )
+                shore_reacquired = _pier_return_shoreline_reacquired(
+                    coast_c,
+                    ocean_side,
+                    pier_in_side_front=pier_in_side_front,
+                    pier_total_px=p_st.total_px,
                 )
 
                 pose = pier_loc.estimate_pose(
@@ -1792,13 +1821,7 @@ class CoastalFishingAction(CustomAction):
 
                     on_return_leg = wp_idx == len(wps) - 1
                     if on_return_leg and not is_pose_on_pier_deck(pose):
-                        if (
-                            (
-                                (coast_c.ocean_ratio >= 0.14 and on_lane)
-                                or coast_c.front_ocean_ratio >= 0.28
-                            )
-                            and not pier_in_side_front
-                        ):
+                        if shore_reacquired:
                             reacquired = True
                             break
                         if (
@@ -1840,10 +1863,7 @@ class CoastalFishingAction(CustomAction):
                         wp_idx = len(wps) - 1
                     on_return_leg = wp_idx == len(wps) - 1
                     if on_return_leg:
-                        if (
-                            (coast_c.ocean_ratio >= 0.14 and on_lane)
-                            or coast_c.front_ocean_ratio >= 0.28
-                        ) and not pier_in_side_front:
+                        if shore_reacquired:
                             reacquired = True
                             break
                         # Pier naturally scrolled off screen after clearing ramp -> hold diagonal return!
@@ -1862,10 +1882,8 @@ class CoastalFishingAction(CustomAction):
                     blocked = True
                     break
         finally:
-            try:
-                _set_keys(set())
-            finally:
-                adapter.release()
+            held_set.clear()
+            adapter.release()
 
         if runtime.stopped:
             return "stopped"
@@ -2084,7 +2102,8 @@ class CoastalFishingAction(CustomAction):
                 runtime.sleep(0.10)
 
             if runtime.stopped or stalled or not cleared_pier:
-                _set_keys(set())
+                held_set.clear()
+                adapter.release()
                 if (not runtime.stopped) and inland_moved_s >= 0.45:
                     # Retrace diagonally (`backward + seaward`) back onto the approach sand rather than
                     # stepping pure sideways from the ramp tip (which walks straight up onto the pier deck),
@@ -2115,28 +2134,29 @@ class CoastalFishingAction(CustomAction):
                 cur_f = runtime.capture()
                 now_t = task_time.monotonic()
                 oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                p_st = analyze_pier_obstacle(pr_c)
+                coast_oc = (
+                    extend_ocean_with_surf(cur_f, oc_c, pier_mask=pr_c)
+                    if p_st.total_px < 3500
+                    else oc_c
+                )
                 coast_c = analyze_coastline(
                     cur_f,
                     ocean_side,
                     desired_offset_px=desired_offset_px,
-                    ocean_mask=oc_c,
+                    ocean_mask=coast_oc,
                 )
-                p_st = analyze_pier_obstacle(pr_c)
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
 
                 pier_in_side_front = _is_pier_in_side_front(p_st, player_feet_y=player_feet_y)
-                on_lane = (
-                    coast_c.steer_err_x is not None
-                    and (
-                        (ocean_side == "left" and coast_c.steer_err_x >= -65.0)
-                        or (ocean_side == "right" and coast_c.steer_err_x <= 65.0)
-                    )
+                shore_reacquired = _pier_return_shoreline_reacquired(
+                    coast_c,
+                    ocean_side,
+                    pier_in_side_front=pier_in_side_front,
+                    pier_total_px=p_st.total_px,
                 )
-                if (
-                    (coast_c.ocean_ratio >= 0.14 and on_lane)
-                    or coast_c.front_ocean_ratio >= 0.28
-                ) and not pier_in_side_front:
+                if shore_reacquired:
                     reacquired = True
                     break
 
@@ -2157,10 +2177,8 @@ class CoastalFishingAction(CustomAction):
                     break
                 runtime.sleep(0.10)
         finally:
-            try:
-                _set_keys(set())
-            finally:
-                adapter.release()
+            held_set.clear()
+            adapter.release()
 
         if runtime.stopped:
             return False
@@ -2450,14 +2468,13 @@ class CoastalFishingAction(CustomAction):
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
 
-                on_lane = (
-                    coast_c.steer_err_x is not None
-                    and (
-                        (ocean_side == "left" and coast_c.steer_err_x >= -85.0)
-                        or (ocean_side == "right" and coast_c.steer_err_x <= 85.0)
-                    )
-                )
-                if (coast_c.ocean_ratio >= 0.14 and on_lane) or coast_c.front_ocean_ratio >= 0.28:
+                if _pier_return_shoreline_reacquired(
+                    coast_c,
+                    ocean_side,
+                    pier_in_side_front=False,
+                    pier_total_px=int(np.count_nonzero(pr_c)),
+                    lane_tol_px=85.0,
+                ):
                     break
 
                 _set_keys({seaward_b} if coast_c.ocean_ratio < 0.05 else {fwd_b, seaward_b})
@@ -2474,10 +2491,8 @@ class CoastalFishingAction(CustomAction):
                 if elapsed >= max_duration_s:
                     break
         finally:
-            try:
-                _set_keys(set())
-            finally:
-                adapter.release()
+            held.clear()
+            adapter.release()
 
         if grazed_lip and not runtime.stopped:
             # Grazed the far lip of the cove while returning seaward -> glide straight past it.

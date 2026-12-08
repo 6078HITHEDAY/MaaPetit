@@ -1066,6 +1066,99 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertFalse(any("位姿中途丢失" in m for m in logs))
         self.assertIn(frozenset({"forward", "right"}), snapshots)
 
+    def test_pier_return_handoff_handles_wide_clear_shallow_water_and_clean_stop(self) -> None:
+        import coastal_pier_pose as pp
+        from navigation.models import NavigationError
+        from task_control import TaskStopped
+
+        # 1. Clear daytime shallow surf can leave `|steer_err_x| ~ 260` even when feet already touch
+        #    the foam line (`ocean_ratio ~ 0.22-0.26`). Once the pier has left view, hand back cleanly.
+        self.assertTrue(
+            cf_mod._pier_return_shoreline_reacquired(
+                SimpleNamespace(ocean_ratio=0.219, front_ocean_ratio=0.0, steer_err_x=-263.9),
+                "left",
+                pier_in_side_front=False,
+                pier_total_px=0,
+            )
+        )
+        self.assertTrue(
+            cf_mod._pier_return_shoreline_reacquired(
+                SimpleNamespace(ocean_ratio=0.260, front_ocean_ratio=0.0, steer_err_x=256.0),
+                "right",
+                pier_in_side_front=False,
+                pier_total_px=0,
+            )
+        )
+        # While still inland beside the pier (`ocean_ratio=0.071`) or pier still visible, do not exit early.
+        self.assertFalse(
+            cf_mod._pier_return_shoreline_reacquired(
+                SimpleNamespace(ocean_ratio=0.071, front_ocean_ratio=0.0, steer_err_x=1081.0),
+                "right",
+                pier_in_side_front=False,
+                pier_total_px=250_000,
+            )
+        )
+        self.assertFalse(
+            cf_mod._pier_return_shoreline_reacquired(
+                SimpleNamespace(ocean_ratio=0.22, front_ocean_ratio=0.0, steer_err_x=256.0),
+                "right",
+                pier_in_side_front=False,
+                pier_total_px=12_000,
+            )
+        )
+
+        # 2. User-initiated TaskStopped during `_bypass_pier_with_pose` must propagate TaskStopped
+        #    and release keys via `adapter.release()`, NEVER calling `adapter._up()` -> NavigationError.
+        action = cf_mod.CoastalFishingAction()
+        released = [False]
+
+        class _GetOnlyBindings:
+            def __init__(self, m):
+                self._m = m
+
+            def get(self, k, default=None):
+                return self._m.get(k, default)
+
+        class _StopRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                self.stopped = True
+                raise TaskStopped("任务已停止。")
+
+            def log(self, _m, **kw):
+                pass
+
+        class _StrictAdapter:
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
+
+            def _down(self, _key):
+                pass
+
+            def _up(self, _key):
+                raise NavigationError("已停止导航。")
+
+            def release(self):
+                released[0] = True
+
+        init_pose = pp.PierPose(x=204.0, y=219.0, yaw_deg=180.0, inliers=16, keyframe="v2_0150")
+        with self.assertRaises(TaskStopped):
+            action._bypass_pier_with_pose(
+                _StopRuntime(),
+                _StrictAdapter(),
+                "left",
+                init_pose,
+                SimpleNamespace(ready=True),
+                desired_offset_px=45.0,
+            )
+        self.assertTrue(released[0])
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
