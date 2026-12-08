@@ -1077,6 +1077,8 @@ class BazaarBridgeFishingAction(CustomAction):
                 dialogue_detector=detector,
             )
             eats_added += eat_inc
+            if stats is not None:
+                stats["eats"] += eat_inc
             if not can_cont:
                 return ("stop", catches_added, casts_added, eats_added)
 
@@ -1248,6 +1250,8 @@ class BazaarBridgeFishingAction(CustomAction):
                     if not recovered:
                         return ("stop", catches_added, casts_added, eats_added)
                     eats_added += eaten
+                    if stats is not None:
+                        stats["eats"] += int(eaten)
                     exhausted_recoveries += 1
                     runtime.log(f"{spot_label}体力已恢复，原地重新确认刚才的鱼影。", detail=True)
                     refreshed = reacquire_nearby_fish(runtime, target, retry_candidates)
@@ -1256,6 +1260,8 @@ class BazaarBridgeFishingAction(CustomAction):
                         break
                 else:
                     casts_added += 1
+                    if stats is not None:
+                        stats["casts"] += 1
                     if recast_used or outcome not in ("escaped", "miss") or recovery_frame is None:
                         break
                     refreshed = reacquire_nearby_fish(
@@ -1334,14 +1340,22 @@ class BazaarBridgeFishingAction(CustomAction):
             )
             if outcome == "caught":
                 catches_added += 1
-                if stats is not None and target.is_gold:
-                    stats["gold_catches"] += 1
+                if stats is not None:
+                    stats["catches"] += 1
+                    if target.is_gold:
+                        stats["gold_catches"] += 1
                 if stats_tracker is not None:
                     stats_tracker.note_catch_rarity(c_name, c_rarity)
                     if getattr(self, "_last_catch_radiant", False):
                         stats_tracker.note_catch_radiant(c_name)
                     if getattr(self, "_last_catch_new", False):
                         stats_tracker.new_catches += 1
+                    stats_tracker.sync(
+                        casts=casts + casts_added,
+                        catches=catches + catches_added,
+                        fish=harvest_counts,
+                    )
+                    stats_tracker.flush(force=True)
                 consecutive_misses = 0
             else:
                 if stats is not None:
@@ -1586,6 +1600,21 @@ class BazaarBridgeFishingAction(CustomAction):
             meta={"avoid_competition": avoid_competition},
         )
 
+        def _summary(ending: str) -> str:
+            eat_summary = f"，自动进食 {eats} 次" if eats > 0 else ""
+            cross_summary = f"，过桥切换 {crossings} 次" if crossings > 0 else ""
+            avoid_summary = f"，抢鱼回避 {avoided_spots} 次" if avoided_spots > 0 else ""
+            harvest_summary = (
+                format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
+                if record_harvest
+                else ""
+            )
+            harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
+            return (
+                f"星空街市绕桥钓鱼{ending}：共抛竿 {casts} 次，成功钓获 {catches} 条"
+                f"{cross_summary}{avoid_summary}{eat_summary}{harvest_note}。"
+            )
+
         try:
             if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
                 return False
@@ -1747,6 +1776,10 @@ class BazaarBridgeFishingAction(CustomAction):
                 crossings += 1
                 bank_idx += 1
         finally:
+            # 手动停止会抛出 TaskStopped 跳出 `_fish_current_spot`，当前桥角的计数来不及累加，以 `spot_stats` 为准。
+            casts = max(casts, int(spot_stats["casts"]))
+            catches = max(catches, int(spot_stats["catches"]))
+            eats = max(eats, int(spot_stats["eats"]))
             stats_tracker.finish(
                 status="stopped" if runtime.stopped else ("interrupted" if pose_lost_failure else "completed"),
                 stop_reason=(
@@ -1788,17 +1821,8 @@ class BazaarBridgeFishingAction(CustomAction):
                 misses=int(spot_stats["misses"]),
             )
             adapter.release()
+            if runtime.stopped and casts > 0:
+                runtime.log(_summary("已停止"), after_stop=True)
 
-        eat_summary = f"，自动进食 {eats} 次" if eats > 0 else ""
-        cross_summary = f"，过桥切换 {crossings} 次" if crossings > 0 else ""
-        avoid_summary = f"，抢鱼回避 {avoided_spots} 次" if avoided_spots > 0 else ""
-        harvest_summary = (
-            format_harvest_summary(harvest_counts, catches, fish_rarity=stats_tracker.fish_rarity)
-            if record_harvest
-            else ""
-        )
-        harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
-        runtime.log(
-            f"星空街市绕桥钓鱼结束：共抛竿 {casts} 次，成功钓获 {catches} 条{cross_summary}{avoid_summary}{eat_summary}{harvest_note}。"
-        )
+        runtime.log(_summary("结束"))
         return not pose_lost_failure
