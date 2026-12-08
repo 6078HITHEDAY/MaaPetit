@@ -1260,13 +1260,12 @@ class CoastalFishingAction(CustomAction):
         tracker: CoastalAdaptiveTracker | None = None,
         segment_fn=None,
     ) -> tuple[str | None, bool, np.ndarray | None]:
-        """原地 360° 视觉找海（支持俯视弱海边锁定与微抬头远望扫海，过滤顶部天空并保证压回俯视）。"""
+        """原地 360° 视觉找海（支持俯视弱海边锁定与多级递增抬头远望扫海，适配不同鼠标 DPI 并过滤顶部天空）。"""
         total_steps = 12
         step_dx = 240
-        exclude_top = 0.32 if raised else 0.0
         immediate_min = 0.08 if raised else 0.05
         sliver_min = 0.015
-        pitched_up = False
+        total_up_dy = 0
         restored_pitch = False
         best_step = 0
         best_ratio = 0.0
@@ -1300,41 +1299,80 @@ class CoastalFishingAction(CustomAction):
             chk_eff = _eff_ocean(chk_f, chk_oc, chk_pr)
             return (detect_ocean_side(chk_f, ocean_mask=chk_eff) or fallback_side, chk_f)
 
-        try:
-            if raised:
-                for _ in range(3):
-                    if runtime.stopped:
-                        return (None, False, None)
-                    relative_camera(runtime.controller, 0, -140)
-                    runtime.sleep(0.05)
-                pitched_up = True
+        def _restore_top_down_pitch() -> None:
+            nonlocal restored_pitch
+            if total_up_dy <= 0 or restored_pitch or runtime.stopped:
+                return
+            restore_steps = max(5, int(math.ceil((total_up_dy + 400) / 200.0)))
+            self._pitch_to_top_down(runtime, adapter, steps=restore_steps, dy_step=200)
+            restored_pitch = True
 
-            for step_idx in range(1, total_steps + 1):
+        try:
+            # 俯视模式扫 1 级；抬头远望模式分 3 级递增抬头（-560 -> -1120 -> -1680 dy，并随已标定灵敏度自适应缩放），
+            # 兼顾高 DPI（第 1 级即命中早停）与低 DPI（第 2/3 级抬到真正远望海平线视角），逐级提高顶部天空排除比例。
+            if raised:
+                px_per_deg = float(_tracker_px_per_deg_kwargs(tracker).get("px_per_deg", 8.0))
+                pitch_scale = max(0.85, min(1.5, px_per_deg / 8.0))
+                stage_up_dy = int(round(560.0 * pitch_scale))
+                stage_specs = (
+                    (stage_up_dy, 0.32),
+                    (stage_up_dy, 0.40),
+                    (stage_up_dy, 0.45),
+                )
+            else:
+                stage_specs = ((0, 0.0),)
+
+            found_direction = False
+            for up_dy, exclude_top in stage_specs:
                 if runtime.stopped:
                     return (None, False, None)
-                relative_camera(runtime.controller, scan_sign * step_dx, 0)
-                runtime.sleep(0.08)
-                f = runtime.capture()
-                oc, pr = _seg(f)
-                eff_oc = _eff_ocean(f, oc, pr)
-                oc_r = _ocean_scan_ratio(
-                    f,
-                    eff_oc,
-                    exclude_top_frac=exclude_top,
-                    filter_sky=raised,
-                )
-                if oc_r > best_ratio:
-                    best_ratio = oc_r
-                    best_step = step_idx
-                    best_frame = f
-                    best_oc = eff_oc
-                if oc_r >= immediate_min:
-                    locked_early = True
+                rem_up = int(up_dy)
+                while rem_up > 0:
+                    if runtime.stopped:
+                        return (None, False, None)
+                    chunk = min(280, rem_up)
+                    relative_camera(runtime.controller, 0, -chunk)
+                    total_up_dy += chunk
+                    rem_up -= chunk
+                    runtime.sleep(0.05)
+
+                best_step = 0
+                best_ratio = 0.0
+                best_frame = None
+                best_oc = None
+                locked_early = False
+
+                for step_idx in range(1, total_steps + 1):
+                    if runtime.stopped:
+                        return (None, False, None)
+                    relative_camera(runtime.controller, scan_sign * step_dx, 0)
+                    runtime.sleep(0.08)
+                    f = runtime.capture()
+                    oc, pr = _seg(f)
+                    eff_oc = _eff_ocean(f, oc, pr)
+                    oc_r = _ocean_scan_ratio(
+                        f,
+                        eff_oc,
+                        exclude_top_frac=exclude_top,
+                        filter_sky=raised,
+                    )
+                    if oc_r > best_ratio:
+                        best_ratio = oc_r
+                        best_step = step_idx
+                        best_frame = f
+                        best_oc = eff_oc
+                    if oc_r >= immediate_min:
+                        locked_early = True
+                        break
+
+                if locked_early or (best_ratio >= sliver_min and best_frame is not None and best_oc is not None):
+                    found_direction = True
                     break
 
+            if not found_direction or best_frame is None or best_oc is None:
+                return (None, False, None)
+
             if not locked_early:
-                if best_ratio < sliver_min or best_frame is None or best_oc is None:
-                    return (None, False, None)
                 offset = _shortest_scan_step_offset(best_step, total_steps)
                 turn_dir = scan_sign if offset >= 0 else -scan_sign
                 for _ in range(abs(offset)):
@@ -1346,8 +1384,7 @@ class CoastalFishingAction(CustomAction):
             if raised:
                 if runtime.stopped:
                     return (None, False, None)
-                self._pitch_to_top_down(runtime, adapter, steps=5, dy_step=180)
-                restored_pitch = True
+                _restore_top_down_pitch()
                 if runtime.stopped:
                     return (None, False, None)
                 self._walk_guarded(
@@ -1399,8 +1436,7 @@ class CoastalFishingAction(CustomAction):
                 return (aligned_side, True, aligned_f)
             return (None, False, None)
         finally:
-            if pitched_up and (not restored_pitch) and (not runtime.stopped):
-                self._pitch_to_top_down(runtime, adapter, steps=5, dy_step=180)
+            _restore_top_down_pitch()
 
     def _reacquire_lost_coast(
         self,

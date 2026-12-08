@@ -1298,6 +1298,40 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(walks_c, [("forward",)])
         self.assertTrue(any("开始沿海岸线巡逻" in m for m in logs_c))
 
+        # 5. Case D (progressive multi-stage pitch-up for lower-DPI PCs):
+        #    Stage 1 (-560 dy) sees 0% ocean across all 12 steps -> escalates to Stage 2 (-1120 dy total),
+        #    spots distant ocean on Stage 2 step 1, and restores top-down with proportional downward steps (>= 8).
+        stage_d_calls = [0]
+        cam_d: list[tuple[int, int]] = []
+        restore_steps_d: list[int] = []
+
+        def _seg_d(_f, **_kw):
+            stage_d_calls[0] += 1
+            if stage_d_calls[0] <= 12:
+                return (empty, empty)  # Stage 1: too steep on low DPI
+            if stage_d_calls[0] == 13:
+                return (lower_patch, empty)  # Stage 2 step 1: ocean now visible!
+            return (close_oc, empty)
+
+        rt_d = SimpleNamespace(stopped=False, controller=object(), capture=lambda: deep_sea_bgr, sleep=lambda _s: None)
+        ad_d = SimpleNamespace(release=lambda: None, check=lambda: None)
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (cam_d.append((dx, dy)), True)[1]),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_d),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(action, "_pitch_to_top_down", side_effect=lambda *_a, **kw: restore_steps_d.append(int(kw.get("steps", 0)))),
+            patch.object(action, "_walk_guarded", return_value="ocean"),
+        ):
+            side_d, ok_d, _ = action._scan_360_in_place(
+                rt_d, ad_d, scan_sign=1, fallback_side="right", raised=True
+            )
+        self.assertEqual((side_d, ok_d), ("left", True))
+        total_up_d = sum(-dy for _, dy in cam_d if dy < 0)
+        self.assertEqual(total_up_d, 1120)  # 2 stages * 560 dy
+        self.assertEqual(len(restore_steps_d), 1)
+        self.assertGreaterEqual(restore_steps_d[0], 8)
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
