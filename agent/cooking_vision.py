@@ -70,6 +70,7 @@ SLOT_RARE_CONTAMINATION_MAX = 0.08
 
 COOK_START_CC_THRESHOLD = 0.72
 COOK_START_YELLOW_MIN_RATIO = 0.45
+COOK_EXPLORE_CC_THRESHOLD = 0.72
 HQ_TITLE_CC_THRESHOLD = 0.72
 HQ_CANCEL_CC_THRESHOLD = 0.72
 HQ_STRUCTURAL_TITLE_CC = 0.58
@@ -173,6 +174,7 @@ class CookingVision:
         self._continue_gray: np.ndarray | None = None
         self._showcase_gray: np.ndarray | None = None
         self._start_btn_gray: np.ndarray | None = None
+        self._explore_btn_gray: np.ndarray | None = None
         self._hq_title_gray: np.ndarray | None = None
         self._hq_cancel_gray: np.ndarray | None = None
         self._load_templates()
@@ -229,6 +231,10 @@ class CookingVision:
         if start_raw is not None and start_raw.ndim == 3:
             self._start_btn_gray = np.ascontiguousarray(cv2.cvtColor(start_raw, cv2.COLOR_BGR2GRAY))
 
+        explore_raw = self._load_image("cook_explore_btn.png", cv2.IMREAD_COLOR)
+        if explore_raw is not None and explore_raw.ndim == 3:
+            self._explore_btn_gray = np.ascontiguousarray(cv2.cvtColor(explore_raw, cv2.COLOR_BGR2GRAY))
+
         hq_title_raw = self._load_image("cook_hq_title.png", cv2.IMREAD_COLOR)
         if hq_title_raw is not None and hq_title_raw.ndim == 3:
             self._hq_title_gray = np.ascontiguousarray(cv2.cvtColor(hq_title_raw, cv2.COLOR_BGR2GRAY))
@@ -257,6 +263,10 @@ class CookingVision:
     @property
     def menu_ready(self) -> bool:
         return self._start_btn_gray is not None
+
+    @property
+    def explore_ready(self) -> bool:
+        return self._explore_btn_gray is not None
 
     @property
     def auto_cook_ready(self) -> bool:
@@ -506,6 +516,39 @@ class CookingVision:
             score=cc,
             yellow_ratio=yellow_ratio,
             enabled=yellow_ratio >= COOK_START_YELLOW_MIN_RATIO,
+        )
+
+    def detect_explore_button(self, frame: np.ndarray | None) -> CookingHit | None:
+        """Detect bottom-right `? 探索菜肴` button on unmastered recipe exploration screens."""
+        if self._explore_btn_gray is None or frame is None or frame.ndim != 3:
+            return None
+        rx, ry, rw, rh = COOK_START_BTN_ROI
+        if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
+            return None
+
+        crop_bgr = frame[ry : ry + rh, rx : rx + rw]
+        crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
+        cc, lx, ly = self._safe_match_max(crop_gray, self._explore_btn_gray)
+        if cc < COOK_EXPLORE_CC_THRESHOLD:
+            return None
+
+        th, tw = self._explore_btn_gray.shape[:2]
+        patch_bgr = crop_bgr[ly : ly + th, lx : lx + tw]
+        hsv = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
+        teal = (
+            (hsv[:, :, 0] >= 80)
+            & (hsv[:, :, 0] <= 105)
+            & (hsv[:, :, 1] >= 80)
+            & (hsv[:, :, 2] >= 120)
+        )
+        abs_x = rx + lx
+        abs_y = ry + ly
+        return CookingHit(
+            kind="explore_menu",
+            click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
+            primary_score=cc,
+            secondary_score=float(teal.mean()),
+            box=(abs_x, abs_y, tw, th),
         )
 
     @staticmethod
@@ -810,10 +853,14 @@ class CookingSkipController:
         if self._cook_menu_armed_until > 0.0 and now > self._cook_menu_armed_until:
             self._cook_menu_armed_until = 0.0
 
-        # Detect cooking recipe screen (`开始烹饪`) to BOTH arm Stage 1 entry AND immediately
-        # disarm any active Stage 2/3 state when returning to the stove menu.
+        # Detect cooking recipe screen (`开始烹饪` or `探索菜肴`) to BOTH arm Stage 1 entry
+        # AND immediately disarm any active Stage 2/3 state when returning to the stove menu
+        # (including recipe exploration flows that skip Stage 3 `获得物品` entirely).
         if check_menu_guards:
-            if self._vision.detect_cook_button(frame) is not None:
+            if (
+                self._vision.detect_cook_button(frame) is not None
+                or self._vision.detect_explore_button(frame) is not None
+            ):
                 was_active = self.phase != "idle"
                 self._disarm_sequence()
                 self.arm_from_cook_menu(now)

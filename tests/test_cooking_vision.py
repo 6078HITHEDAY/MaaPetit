@@ -119,6 +119,10 @@ class TestCookingVision(unittest.TestCase):
             np.fromfile(str(cls.tpl_dir / "cook_start_btn.png"), dtype=np.uint8),
             cv2.IMREAD_COLOR,
         )
+        cls.explore_btn_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_explore_btn.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
         cls.hq_title_bgr = cv2.imdecode(
             np.fromfile(str(cls.tpl_dir / "cook_hq_title.png"), dtype=np.uint8),
             cv2.IMREAD_COLOR,
@@ -662,6 +666,66 @@ class TestCookingVision(unittest.TestCase):
 
         self.assertTrue(exp._click_point_restore_cursor(adapter, SAFE_CONTINUE_CLICK, foreground=False))
         self.assertEqual(bg_calls, [SAFE_CONTINUE_CLICK])
+
+    def test_explore_button_arms_stage1_and_stops_stage2_without_stage3_reward(self) -> None:
+        self.assertTrue(self.vision.explore_ready)
+
+        def _make_explore_screen(*, disabled: bool = False) -> np.ndarray:
+            frame = np.full((720, 1280, 3), (120, 130, 140), dtype=np.uint8)
+            btn = self.explore_btn_bgr.copy()
+            if disabled:
+                gray = cv2.cvtColor(btn, cv2.COLOR_BGR2GRAY)
+                btn = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+            bh, bw = btn.shape[:2]
+            frame[647 : 647 + bh, 1046 : 1046 + bw] = btn
+            return frame
+
+        f_explore = _make_explore_screen(disabled=False)
+        f_explore_disabled = _make_explore_screen(disabled=True)
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        f_start = self._make_main_screen([normal_bgr, normal_bgr], enabled=True)
+        f_skip = self._make_skip_screen()
+        f_stage2 = np.full((720, 1280, 3), (95, 115, 105), dtype=np.uint8)
+
+        # Clean separation: `探索菜肴` matches explore detector (both active & greyed) and NEVER cook-start.
+        ehit = self.vision.detect_explore_button(f_explore)
+        self.assertIsNotNone(ehit)
+        assert ehit is not None
+        self.assertEqual(ehit.kind, "explore_menu")
+        self.assertGreaterEqual(ehit.primary_score, 0.95)
+        self.assertIsNotNone(self.vision.detect_explore_button(f_explore_disabled))
+        self.assertIsNone(self.vision.detect_cook_button(f_explore))
+        self.assertIsNone(self.vision.detect_explore_button(f_start))
+
+        # 2-stage exploration flow (no Stage 3 `获得物品`):
+        # 1) Seeing `探索菜肴` arms Stage 1 without clicking.
+        ctrl = CookingSkipController(self.vision)
+        d_menu = ctrl.step(f_explore, 1.0)
+        self.assertEqual((d_menu.action, d_menu.kind), ("none", "cook_menu"))
+        self.assertTrue(ctrl.is_menu_armed(1.0))
+
+        # 2) Stage 1 skip fires Esc and enters Stage 2.
+        d_skip = ctrl.step(f_skip, 1.4)
+        self.assertEqual((d_skip.action, d_skip.kind), ("esc", "skip"))
+        ctrl.on_acted(d_skip, 1.45)
+        self.assertEqual(ctrl.phase, "stage2")
+
+        # 3) Stage 2 clicks to accelerate dish showcase / exploration animation.
+        d_s2 = ctrl.step(f_stage2, 1.7)
+        self.assertEqual((d_s2.action, d_s2.kind), ("esc", "stage2"))
+        ctrl.on_acted(d_s2, 1.75)
+
+        # 4) Returns directly to `探索菜肴` with NO Stage 3 reward -> immediately stops rapid clicking!
+        d_done = ctrl.step(f_explore, 2.0)
+        self.assertEqual((d_done.action, d_done.kind), ("none", "done"))
+        self.assertEqual(ctrl.phase, "idle")
+        self.assertFalse(ctrl.active)
+        self.assertTrue(ctrl.is_menu_armed(2.0))
+
+        # Subsequent ticks on `探索菜肴` remain idle/armed (zero stray clicks).
+        d_idle = ctrl.step(f_explore_disabled, 2.2)
+        self.assertEqual((d_idle.action, d_idle.kind), ("none", "cook_menu"))
+        self.assertFalse(ctrl.active)
 
 
 if __name__ == "__main__":
