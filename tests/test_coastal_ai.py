@@ -1172,18 +1172,18 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(cf_mod._ocean_scan_ratio(deep_sea_bgr, upper_only, exclude_top_frac=0.32, filter_sky=True), 0.0)
         self.assertEqual(cf_mod._ocean_scan_ratio(bright_sky_bgr, lower_patch, exclude_top_frac=0.32, filter_sky=True), 0.0)
         self.assertGreater(cf_mod._ocean_scan_ratio(deep_sea_bgr, lower_patch, exclude_top_frac=0.32, filter_sky=True), 0.20)
-        self.assertEqual(cf_mod._shortest_scan_step_offset(10, 12), -2)
-        self.assertEqual(cf_mod._shortest_scan_step_offset(2, 12), 2)
-        self.assertEqual(cf_mod._shortest_scan_step_offset(12, 12), 0)
+        self.assertEqual(cf_mod._rewind_scan_steps(16, 18), 2)
+        self.assertEqual(cf_mod._rewind_scan_steps(2, 18), 16)
+        self.assertEqual(cf_mod._rewind_scan_steps(18, 18), 0)
 
-        # 2. Case A: top-down 360° sees only a 2.5% sliver at step 10 -> turns shortest path (-2 steps), walks, locks.
+        # 2. Case A: top-down 18-step sweep (5040 px) sees only a 2.5% sliver at step 16 -> unwinds exact 2 steps back, walks, locks.
         action = cf_mod.CoastalFishingAction()
         empty = np.zeros((h, w), dtype=np.uint8)
         sliver = np.zeros((h, w), dtype=np.uint8)
         sliver[:10, :50] = 255  # 500 / 20000 = 2.5%
         close_oc = np.zeros((h, w), dtype=np.uint8)
         close_oc[:, :80] = 255  # 40%
-        seg_a = [(empty, empty)] * 9 + [(sliver, empty)] + [(empty, empty)] * 2 + [(close_oc, empty)]
+        seg_a = [(empty, empty)] * 15 + [(sliver, empty)] + [(empty, empty)] * 2 + [(close_oc, empty)]
         seg_a_iter = iter(seg_a)
         cam_a: list[tuple[int, int]] = []
         walks_a: list[tuple[str, ...]] = []
@@ -1199,15 +1199,15 @@ class TestCoastalAIHelpers(unittest.TestCase):
             side_a, ok_a = action._reacquire_lost_coast(rt_a, ad_a, "right", desired_offset_px=45.0, allow_map_return=False)
         self.assertEqual((side_a, ok_a), ("left", True))
         self.assertEqual(walks_a, [("forward",)])
-        # 12 scan steps (+240) + 2 reverse steps (-240) to reach step 10; never pitched up (dy == 0).
+        # 18 scan steps (+280 = 5040px) + 2 exact rewind steps (-280) to land on step 16; never pitched up (dy == 0).
         self.assertTrue(all(dy == 0 for _, dy in cam_a))
-        self.assertEqual([dx for dx, _ in cam_a[-2:]], [-240, -240])
+        self.assertEqual([dx for dx, _ in cam_a[-2:]], [-280, -280])
 
-        # 3. Case B: top-down sees 0% ocean -> raises camera pitch, rejects bright sky on step 2,
+        # 3. Case B: top-down sees 0% ocean across all 18 steps -> raises camera pitch, rejects bright sky on step 2,
         #    locks distant deep-sea ocean on step 3, restores top-down pitch, walks straight to sea!
-        frame_seq = [deep_sea_bgr] * 12 + [deep_sea_bgr, bright_sky_bgr, deep_sea_bgr, deep_sea_bgr]
+        frame_seq = [deep_sea_bgr] * 18 + [deep_sea_bgr, bright_sky_bgr, deep_sea_bgr, deep_sea_bgr]
         seg_b = (
-            [(empty, empty)] * 12
+            [(empty, empty)] * 18
             + [(empty, empty), (lower_patch, empty), (lower_patch, empty), (close_oc, empty)]
         )
         f_iter = iter(frame_seq)
@@ -1242,12 +1242,12 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         def _seg_open_c(_f, **_kw):
             seg_c_calls[0] += 1
-            # Call 1 = init_frame, calls 2..13 = top-down 12 steps (all empty),
-            # call 14 = raised step 1 (empty), call 15 = raised step 2 (distant horizon ocean!),
-            # call 16+ = post-walk close ocean.
-            if seg_c_calls[0] <= 14:
+            # Call 1 = init_frame, calls 2..19 = top-down 18 steps (all empty),
+            # call 20 = raised step 1 (empty), call 21 = raised step 2 (distant horizon ocean!),
+            # call 22+ = post-walk close ocean.
+            if seg_c_calls[0] <= 20:
                 return empty
-            if seg_c_calls[0] == 15:
+            if seg_c_calls[0] == 21:
                 return lower_patch
             return close_oc
 
@@ -1307,9 +1307,9 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         def _seg_d(_f, **_kw):
             stage_d_calls[0] += 1
-            if stage_d_calls[0] <= 12:
-                return (empty, empty)  # Stage 1: too steep on low DPI
-            if stage_d_calls[0] == 13:
+            if stage_d_calls[0] <= 18:
+                return (empty, empty)  # Stage 1 (all 18 steps): too steep on low DPI
+            if stage_d_calls[0] == 19:
                 return (lower_patch, empty)  # Stage 2 step 1: ocean now visible!
             return (close_oc, empty)
 

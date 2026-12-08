@@ -378,13 +378,11 @@ def _ocean_scan_ratio(
     return float(np.mean(band))
 
 
-def _shortest_scan_step_offset(best_step: int, total_steps: int) -> int:
-    """整圈扫描结束后，返回从当前朝向回到 `best_step` 方向的最短步数偏移（可正可负）。"""
+def _rewind_scan_steps(best_step: int, total_steps: int) -> int:
+    """整圈扫描结束后，返回从末尾回退到 `best_step` 所需的精确反向步数（不依赖 DPI/每度像素数）。"""
     n = max(1, int(total_steps))
-    diff = int(best_step) % n
-    if diff > n // 2:
-        diff -= n
-    return diff
+    clamped = max(1, min(n, int(best_step)))
+    return n - clamped
 
 
 def _pier_return_shoreline_reacquired(
@@ -1261,8 +1259,10 @@ class CoastalFishingAction(CustomAction):
         segment_fn=None,
     ) -> tuple[str | None, bool, np.ndarray | None]:
         """原地 360° 视觉找海（支持俯视弱海边锁定与多级递增抬头远望扫海，适配不同鼠标 DPI 并过滤顶部天空）。"""
-        total_steps = 12
-        step_dx = 240
+        # 18 × 280 = 5040 px 水平总行程：即使在较低鼠标 DPI（~14 px/deg）下也能完整扫满 360°，
+        # 避免低 DPI 电脑只转 2/3 圈留下盲区；高 DPI 电脑见海即早停，未早停时按精确像素步数原路回退。
+        total_steps = 18
+        step_dx = 280
         immediate_min = 0.08 if raised else 0.05
         sliver_min = 0.015
         total_up_dy = 0
@@ -1346,7 +1346,7 @@ class CoastalFishingAction(CustomAction):
                     if runtime.stopped:
                         return (None, False, None)
                     relative_camera(runtime.controller, scan_sign * step_dx, 0)
-                    runtime.sleep(0.08)
+                    runtime.sleep(0.07)
                     f = runtime.capture()
                     oc, pr = _seg(f)
                     eff_oc = _eff_ocean(f, oc, pr)
@@ -1373,13 +1373,12 @@ class CoastalFishingAction(CustomAction):
                 return (None, False, None)
 
             if not locked_early:
-                offset = _shortest_scan_step_offset(best_step, total_steps)
-                turn_dir = scan_sign if offset >= 0 else -scan_sign
-                for _ in range(abs(offset)):
+                rewind_steps = _rewind_scan_steps(best_step, total_steps)
+                for _ in range(rewind_steps):
                     if runtime.stopped:
                         return (None, False, None)
-                    relative_camera(runtime.controller, turn_dir * step_dx, 0)
-                    runtime.sleep(0.06)
+                    relative_camera(runtime.controller, -scan_sign * step_dx, 0)
+                    runtime.sleep(0.04)
 
             if raised:
                 if runtime.stopped:
