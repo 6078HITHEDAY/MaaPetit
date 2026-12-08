@@ -41,6 +41,7 @@ from coastal_pier_pose import (
     get_coastal_pier_localizer,
     is_pose_on_pier_deck,
     pier_world_delta_to_keys,
+    pier_yaw_align_dx,
     plan_pier_bypass_waypoints,
 )
 from coastal_samples import CoastalSampleCollector, submit_aim_samples
@@ -1678,11 +1679,21 @@ class CoastalFishingAction(CustomAction):
         )
 
         try:
+            # Square skewed camera yaw gently toward shore-parallel (`0°` / `180°`) using the
+            # measured 3-DOF pier yaw so `W + seaward` return is never fighting an inland tilt.
+            yaw_scale_kw = _tracker_px_per_deg_kwargs(tracker)
+            init_eff_yaw = init_pose.yaw_deg
+            if init_pose.inliers >= 12:
+                init_align_dx = pier_yaw_align_dx(ocean_side, init_pose.yaw_deg, **yaw_scale_kw)
+                if init_align_dx != 0:
+                    relative_camera(runtime.controller, init_align_dx, 0)
+                    init_eff_yaw += init_align_dx / float(yaw_scale_kw.get("px_per_deg", 8.0))
+
             # Start moving immediately on tick 0 using the already-locked initial pose.
             init_keys = pier_world_delta_to_keys(
                 wps[0][0] - init_pose.x,
                 wps[0][1] - init_pose.y,
-                init_pose.yaw_deg,
+                init_eff_yaw,
                 keep_forward=not is_pose_on_pier_deck(init_pose),
             )
             init_want = {
@@ -1740,6 +1751,12 @@ class CoastalFishingAction(CustomAction):
                     pose_miss_ticks = 0
                     if (not is_pose_on_pier_deck(pose)) and pose.x <= -15.0:
                         reached_inland_corridor = True
+                    eff_yaw = pose.yaw_deg
+                    if pose.inliers >= 12:
+                        align_dx = pier_yaw_align_dx(ocean_side, pose.yaw_deg, **yaw_scale_kw)
+                        if align_dx != 0:
+                            relative_camera(runtime.controller, align_dx, 0)
+                            eff_yaw += align_dx / float(yaw_scale_kw.get("px_per_deg", 8.0))
                     # Advance through reached waypoints (or waypoints already cleared inland along travel axis).
                     while wp_idx < len(wps) - 1:
                         tx, ty = wps[wp_idx]
@@ -1796,7 +1813,7 @@ class CoastalFishingAction(CustomAction):
                     key_names = pier_world_delta_to_keys(
                         tx - pose.x,
                         ty - pose.y,
-                        pose.yaw_deg,
+                        eff_yaw,
                         keep_forward=not is_pose_on_pier_deck(pose),
                     )
                     want = {

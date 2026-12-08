@@ -56,6 +56,30 @@ def wrap_angle_deg(angle_deg: float) -> float:
     return ((float(angle_deg) + 180.0) % 360.0) - 180.0
 
 
+def pier_yaw_align_dx(
+    ocean_side: str,
+    yaw_deg: float,
+    *,
+    px_per_deg: float = 8.0,
+    gain: float = 0.65,
+    deadband_deg: float = 4.5,
+    max_err_deg: float = 55.0,
+    max_step_dx: int = 180,
+) -> int:
+    """Return bounded horizontal camera mouse delta `dx` to square the camera parallel to the pier.
+
+    Target shore-parallel heading is `0°` (`+Y`) when `ocean_side == "right"` and `180°` (`-Y`)
+    when `ocean_side == "left"`. Rejects implausible errors (`> max_err_deg`) and small jitter
+    (`<= deadband_deg`) so pose alignment stays smooth and never jerks the camera.
+    """
+    target_yaw = 0.0 if ocean_side == "right" else 180.0
+    err_deg = wrap_angle_deg(target_yaw - float(yaw_deg))
+    if abs(err_deg) <= float(deadband_deg) or abs(err_deg) > float(max_err_deg):
+        return 0
+    raw_dx = int(round(err_deg * float(px_per_deg) * float(gain)))
+    return max(-int(max_step_dx), min(int(max_step_dx), raw_dx))
+
+
 def pier_world_delta_to_camera(
     dx_w: float,
     dy_w: float,
@@ -322,6 +346,7 @@ __all__ = [
     "is_pose_on_pier_deck",
     "pier_world_delta_to_camera",
     "pier_world_delta_to_keys",
+    "pier_yaw_align_dx",
     "plan_pier_bypass_waypoints",
     "wrap_angle_deg",
 ]

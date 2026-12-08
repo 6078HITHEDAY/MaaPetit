@@ -862,6 +862,12 @@ class TestCoastalAIHelpers(unittest.TestCase):
             pp.pier_world_delta_to_keys(-260.0, -100.0, 175.0, keep_forward=True),
             ("forward", "right"),
         )
+        # Camera yaw alignment squares inland-skewed camera back toward shore-parallel (0° / 180°).
+        self.assertEqual(pp.pier_yaw_align_dx("right", -10.0), 52)
+        self.assertEqual(pp.pier_yaw_align_dx("right", 2.0), 0)
+        self.assertEqual(pp.pier_yaw_align_dx("left", -168.0), -62)
+        self.assertEqual(pp.pier_yaw_align_dx("left", 168.0), 62)
+        self.assertEqual(pp.pier_yaw_align_dx("right", 90.0), 0)  # outlier rejected
 
     def test_pier_bypass_with_3dof_pose_tracks_waypoints_and_hands_off_on_exit(self) -> None:
         import coastal_pier_pose as pp
@@ -937,10 +943,12 @@ class TestCoastalAIHelpers(unittest.TestCase):
             t_now[0] += 0.15
             return t_now[0]
 
+        cam_moves: list[tuple[int, int]] = []
         with (
             patch.object(cf_mod, "get_coastal_pier_localizer", return_value=_FakePierLoc()),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (shore_oc, empty_pr))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=9.0),
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (cam_moves.append((dx, dy)), True)[1]),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
         ):
             ok = action._bypass_pier_obstacle(
@@ -952,6 +960,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertTrue(ok)
+        self.assertEqual(cam_moves, [])
         self.assertIn(frozenset({"forward", "left"}), snapshots)
         self.assertIn(frozenset({"forward"}), snapshots)
         self.assertIn(frozenset({"forward", "right"}), snapshots)
@@ -1035,10 +1044,12 @@ class TestCoastalAIHelpers(unittest.TestCase):
             t_now[0] += 0.15
             return t_now[0]
 
+        cam_moves: list[tuple[int, int]] = []
         with (
             patch.object(cf_mod, "get_coastal_pier_localizer", return_value=_FakePierLoc()),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (shore_oc, empty_pr))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=9.0),
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (cam_moves.append((dx, dy)), True)[1]),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
         ):
             ok = action._bypass_pier_obstacle(
@@ -1050,6 +1061,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertTrue(ok)
+        # Initial pose (`yaw=-10°`, `inliers=20`) squares camera right (+dx); low-inlier frame (`inliers=10`) does not twitch.
+        self.assertEqual(cam_moves, [(52, 0)])
         self.assertFalse(any("位姿中途丢失" in m for m in logs))
         self.assertIn(frozenset({"forward", "right"}), snapshots)
 
