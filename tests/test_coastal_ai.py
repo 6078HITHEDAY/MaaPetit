@@ -555,6 +555,88 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # First action must be straight backward (NOT sideways into bridge drop-off)!
         self.assertEqual(key_events[:2], ["down:backward", "up:backward"])
 
+    def test_pier_bypass_phase2_keeps_forward_and_waits_for_side_front_clearance(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        snapshots: list[frozenset[str]] = []
+        active: set[str] = set()
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                snapshots.append(frozenset(active))
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                active.clear()
+
+            def _down(self, key):
+                active.add(key)
+
+            def _up(self, key):
+                active.discard(key)
+
+        # Phase 1 close overlapping pier (pier_bottom_y >= 265 & blocking_center) must STILL hold
+        # `forward + inland` (never pure sideways `right`), and Phase 2 with tiny top-left ocean
+        # (< 5% ratio) + pier at bottom-left must hold pure `forward` while pier is in side-front
+        # (`pier_top_y < 460`), then diagonal `forward + left` (never pure `left`).
+        tiny_ocean = np.zeros((720, 1280), dtype=np.uint8)
+        tiny_ocean[:180, :180] = 255
+        full_ocean = np.zeros((720, 1280), dtype=np.uint8)
+        full_ocean[:, :480] = 255
+
+        p_close_overlap = np.zeros((720, 1280), dtype=np.uint8)
+        p_close_overlap[160:340, 80:720] = 255  # close & overlapping player_x=640
+        p_clear_p1 = np.zeros((720, 1280), dtype=np.uint8)
+        p_clear_p1[450:660, 40:520] = 255  # pier_top_y ~ 454 (< 460 -> still side-front!)
+        p_behind = np.zeros((720, 1280), dtype=np.uint8)
+        p_behind[505:710, 40:520] = 255  # pier_top_y ~ 509 (>= 460 -> clear behind feet!)
+        p_empty = np.zeros((720, 1280), dtype=np.uint8)
+
+        seq = iter([
+            (tiny_ocean, p_close_overlap),  # Phase 1 tick 1: close overlapping pier -> MUST hold {"forward", "right"}
+            (tiny_ocean, p_clear_p1),       # Phase 1 tick 2: forward_s=0.5 >= 0.45, trailing_passed -> enter Phase 2
+            (tiny_ocean, p_clear_p1),       # Phase 2 tick 1: pier still in side-front -> MUST hold pure {"forward"}
+            (tiny_ocean, p_behind),         # Phase 2 tick 2: pier cleared behind feet & ocean < 5% -> MUST hold {"forward", "left"}
+            (full_ocean, p_empty),          # Phase 2 tick 3: reacquired shoreline -> done
+        ])
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.50
+            return t_now[0]
+
+        with (
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (full_ocean, p_empty))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=10.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "left",
+                desired_offset_px=55.0,
+                near_feet_px=0,
+            )
+
+        self.assertTrue(ok)
+        # Never dropped forward into pure sideways strafe in EITHER Phase 1 or Phase 2!
+        self.assertNotIn(frozenset({"right"}), snapshots)
+        self.assertNotIn(frozenset({"left"}), snapshots)
+        self.assertIn(frozenset({"forward", "right"}), snapshots)
+        self.assertIn(frozenset({"forward"}), snapshots)
+        self.assertIn(frozenset({"forward", "left"}), snapshots)
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod

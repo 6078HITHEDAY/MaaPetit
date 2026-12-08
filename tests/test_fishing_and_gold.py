@@ -2638,6 +2638,83 @@ class TestCoastalInlandEdgeNudge(unittest.TestCase):
         self.assertEqual(stage, 2)
         mock_ret.assert_called_once()
 
+    def test_inland_nudge_budget_turns_around_at_tier2_dead_end_and_blocks_repeat_loop(self) -> None:
+        # 1. Repeat stall within 20s walking time skips inland nudge immediately (breaks Tier-2 repeat loop).
+        stages, _ = cf_mod._select_inland_nudge_budget(
+            use_contour_2d=True,
+            quick_stall_streak=0,
+            ocean_ratio=0.30,
+            walk_time=25.0,
+            last_inland_nudge_walk=10.0,
+            ahead_corridor_ratio=0.02,
+            player_ocean_dist_px=65.0,
+        )
+        self.assertEqual(stages, 0)
+
+        # 2. In 2D contour mode facing a solid land barrier / Tier-2 cliff dead-end (dry ahead corridor
+        #    and pushed away from waterline >= 95px), skip inland nudge immediately on first stall.
+        stages, _ = cf_mod._select_inland_nudge_budget(
+            use_contour_2d=True,
+            quick_stall_streak=0,
+            ocean_ratio=0.35,
+            walk_time=40.0,
+            last_inland_nudge_walk=0.0,
+            ahead_corridor_ratio=0.01,
+            player_ocean_dist_px=148.0,
+        )
+        self.assertEqual(stages, 0)
+
+        # 3. In 2D contour mode with tight waterline bump (< 95px) and plenty of ocean (>= 14%),
+        #    cap to single-stage nudge (never Stage 2/3 deep inland escalation) with tightened 0.14 guardrail.
+        stages, min_oc = cf_mod._select_inland_nudge_budget(
+            use_contour_2d=True,
+            quick_stall_streak=0,
+            ocean_ratio=0.25,
+            walk_time=40.0,
+            last_inland_nudge_walk=0.0,
+            ahead_corridor_ratio=0.02,
+            player_ocean_dist_px=65.0,
+        )
+        self.assertEqual(stages, 1)
+        self.assertGreaterEqual(min_oc, 0.14)
+
+        # 4. In 2D contour mode when ocean is already scarce (< 14%), skip nudge instead of drifting inland.
+        stages, _ = cf_mod._select_inland_nudge_budget(
+            use_contour_2d=True,
+            quick_stall_streak=0,
+            ocean_ratio=0.11,
+            walk_time=40.0,
+            last_inland_nudge_walk=0.0,
+            ahead_corridor_ratio=0.02,
+            player_ocean_dist_px=65.0,
+        )
+        self.assertEqual(stages, 0)
+
+    def test_inland_edge_nudge_respects_max_stages_cap_and_tight_min_ocean_ratio(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        walk_calls: list[tuple[tuple[str, ...], float | None]] = []
+        results = iter(["done", "done", "stalled", "ocean"])  # stage 0 forward stalls -> immediate abort
+        runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
+        adapter = SimpleNamespace(release=lambda: None)
+
+        def _fake_walk(_rt, _ad, keys, _dur, **kw):
+            walk_calls.append((tuple(keys), kw.get("min_ocean_ratio")))
+            return next(results)
+
+        with (
+            patch.object(action, "_walk_guarded", side_effect=_fake_walk),
+            patch.object(cf_mod, "relative_camera"),
+        ):
+            stage = action._try_inland_edge_nudge(
+                runtime, adapter, "left", max_stages=1, min_ocean_ratio=0.14
+            )
+        self.assertEqual(stage, 0)
+        # Only ran Stage 0 (3 steps) + abort seaward return (1 step); never escalated to Stage 2/3!
+        self.assertEqual(len(walk_calls), 4)
+        self.assertEqual(walk_calls[0][1], 0.14)
+        self.assertEqual(walk_calls[1][1], 0.14)
+        self.assertEqual(walk_calls[2][1], 0.14)
+
     def test_unwind_yaw_splits_large_accumulated_turn_into_safe_chunks(self) -> None:
         runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: True)
         steps: list[int] = []

@@ -313,6 +313,67 @@ def _contour_2d_steer_step(
     return (False, False, dx if abs(dx) >= 12 else 0)
 
 
+_INLAND_NUDGE_COOLDOWN_S: float = 20.0
+_INLAND_NUDGE_MIN_OCEAN_RATIO: float = 0.12
+_CONTOUR_2D_NUDGE_MIN_OCEAN_RATIO: float = 0.14
+_CONTOUR_2D_LAND_DEADEND_DIST_PX: float = 95.0
+_PIER_RETURN_CLEAR_FOOT_MARGIN_PX: float = 40.0
+
+
+def _is_pier_in_side_front(
+    pier_state,
+    *,
+    player_feet_y: float = 420.0,
+) -> bool:
+    """判定木码头是否仍位于角色侧前方区域（尚未完全甩到身后，不可立即向海收拢）。"""
+    if pier_state is None or int(getattr(pier_state, "total_px", 0)) < 3500:
+        return False
+    if bool(getattr(pier_state, "blocking_center", False)):
+        return True
+    if int(getattr(pier_state, "ahead_px", 0)) >= 4000:
+        return True
+    top_y = getattr(pier_state, "pier_top_y", None)
+    return top_y is not None and float(top_y) < float(player_feet_y) + _PIER_RETURN_CLEAR_FOOT_MARGIN_PX
+
+
+def _select_inland_nudge_budget(
+    *,
+    use_contour_2d: bool,
+    quick_stall_streak: int,
+    ocean_ratio: float,
+    walk_time: float,
+    last_inland_nudge_walk: float,
+    ahead_corridor_ratio: float,
+    player_ocean_dist_px: float | None = None,
+    cooldown_s: float = _INLAND_NUDGE_COOLDOWN_S,
+) -> tuple[int, float]:
+    """决定卡阻后是否允许内陆轻绕及其最大阶数与保海下限 `(max_stages, min_ocean_ratio)`。
+
+    返回 `max_stages == 0` 表示直接跳过内陆轻绕、立刻触发平滑掉头：
+    - 已有连续卡阻（`quick_stall_streak != 0`）或距上次轻绕不足 `20s` 步行时间时，
+      不再原地反复轻绕，直接掉头（根治 2 级星球尽头反复轻绕死循环）；
+    - 在 2D 等高线模式下，若前方走廊为陆地障碍（非浅滩尖角，且角色已离水线较远 `>= 95px`），
+      直接判定为尽头崖壁/大块陆地障碍并掉头；即便贴水线轻碰也仅允许 1 阶轻绕并收紧保海护栏（`0.14`），
+      绝不进入 2/3 阶深层内陆绕行。
+    """
+    if quick_stall_streak != 0 or (float(walk_time) - float(last_inland_nudge_walk)) < float(cooldown_s):
+        return (0, _INLAND_NUDGE_MIN_OCEAN_RATIO)
+    if use_contour_2d:
+        if float(ocean_ratio) < _CONTOUR_2D_NUDGE_MIN_OCEAN_RATIO:
+            return (0, _CONTOUR_2D_NUDGE_MIN_OCEAN_RATIO)
+        solid_land_barrier = (
+            float(ahead_corridor_ratio) < 0.15
+            and player_ocean_dist_px is not None
+            and float(player_ocean_dist_px) >= _CONTOUR_2D_LAND_DEADEND_DIST_PX
+        )
+        if solid_land_barrier:
+            return (0, _CONTOUR_2D_NUDGE_MIN_OCEAN_RATIO)
+        return (1, _CONTOUR_2D_NUDGE_MIN_OCEAN_RATIO)
+    if float(ocean_ratio) < 0.10:
+        return (0, _INLAND_NUDGE_MIN_OCEAN_RATIO)
+    return (3, _INLAND_NUDGE_MIN_OCEAN_RATIO)
+
+
 def _should_contour_2d_sprint(
     *,
     walking: bool,
@@ -1563,13 +1624,13 @@ class CoastalFishingAction(CustomAction):
         Single continuous closed-loop visual-servoing pass (zero camera rotation, zero blind
         timers) relative to the live pier bounding box around the player at `(640, 420)`:
           - While pier is ahead and its inland edge overlaps our lane: glide diagonally
-            (`forward + inland`) to keep the pier in view while clearing the ramp tip; pause
-            `forward` briefly only if the pier gets close (`pier_bottom_y >= 260`) before
-            horizontal clearance is reached so we never bump the wooden side curb.
+            (`forward + inland`, always keeping `forward` held) to keep the pier in view
+            while clearing the ramp tip without pausing into pure sideways shuffling.
           - Once horizontally clear (`clearance >= 75 px`): walk straight `forward` hugging
             the ramp tip until the pier's trailing edge (`pier_top_y`) visibly passes behind
             the player's feet (`>= 445 px`).
-          - Immediately glide diagonally back seaward (`forward + seaward`) onto the normal
+          - Once the pier completely clears the player's side-front zone, glide diagonally
+            back seaward (`forward + seaward`, always keeping `forward` held) onto the normal
             shoreline offset (`ocean_ratio >= 0.14` and `steer_err_x` on lane).
 
         Returns True when the pier is cleared and the shoreline is re-acquired; returns False
@@ -1588,7 +1649,6 @@ class CoastalFishingAction(CustomAction):
         player_feet_y = 420.0
         clear_margin_x = 75.0
         hug_min_x = 50.0
-        close_pause_y = 265.0
 
         def _inland_clearance(p_st) -> float | None:
             if ocean_side == "left":
@@ -1697,21 +1757,15 @@ class CoastalFishingAction(CustomAction):
                 if not has_pier:
                     # Pier temporarily out of side view while passing -> walk straight forward.
                     want = {fwd_b}
+                elif clr is not None and (
+                    clr < hug_min_x or (clr < clear_margin_x and inland_b in held_set)
+                ):
+                    # Always glide diagonally (`forward + inland`) around the pier rather than
+                    # dropping `forward` into a pure sideways shuffle.
+                    want = {fwd_b, inland_b}
                 else:
-                    pier_close = (
-                        p_st.blocking_center
-                        or (p_st.pier_bottom_y is not None and p_st.pier_bottom_y >= close_pause_y)
-                    )
-                    if clr is not None and clr < hug_min_x:
-                        # Still overlapping the pier ramp horizontally: pause forward only when
-                        # close so we sidestep cleanly; otherwise glide diagonally forward+inland.
-                        want = {inland_b} if pier_close else {fwd_b, inland_b}
-                    elif clr is not None and clr < clear_margin_x and inland_b in held_set:
-                        # Hysteresis band: keep feathering inland until full 75px margin is reached.
-                        want = {fwd_b, inland_b}
-                    else:
-                        # Horizontally clear of the ramp tip -> walk straight past the pier!
-                        want = {fwd_b}
+                    # Horizontally clear of the ramp tip -> walk straight past the pier!
+                    want = {fwd_b}
 
                 _set_keys(want)
 
@@ -1764,6 +1818,7 @@ class CoastalFishingAction(CustomAction):
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
 
+                pier_in_side_front = _is_pier_in_side_front(p_st, player_feet_y=player_feet_y)
                 on_lane = (
                     coast_c.steer_err_x is not None
                     and (
@@ -1774,21 +1829,16 @@ class CoastalFishingAction(CustomAction):
                 if (
                     (coast_c.ocean_ratio >= 0.14 and on_lane)
                     or coast_c.front_ocean_ratio >= 0.28
-                ) and not p_st.blocking_center:
+                ) and not pier_in_side_front:
                     reacquired = True
                     break
 
-                # If pier is still somehow close ahead on the seaward side, hold pure forward first.
-                pier_still_blocking = (
-                    p_st.total_px >= 3500
-                    and p_st.pier_top_y is not None
-                    and p_st.pier_top_y < player_feet_y
-                    and p_st.blocking_center
-                )
-                if pier_still_blocking:
+                # Wait until the pier completely clears the player's side-front zone before cutting
+                # seaward; once clear, ALWAYS return diagonally (`forward + seaward`) and never drop
+                # `forward` into pure sideways strafe when ocean is still small (which drives straight
+                # back into the trailing pier corner/railing).
+                if pier_in_side_front:
                     _set_keys({fwd_b})
-                elif coast_c.ocean_ratio < 0.05:
-                    _set_keys({seaward_b})
                 else:
                     _set_keys({fwd_b, seaward_b})
 
@@ -2146,6 +2196,8 @@ class CoastalFishingAction(CustomAction):
         *,
         desired_offset_px: float = 45.0,
         tracker: CoastalAdaptiveTracker | None = None,
+        max_stages: int = 3,
+        min_ocean_ratio: float = _INLAND_NUDGE_MIN_OCEAN_RATIO,
     ) -> int:
         """Multi-stage closed-loop inland bypass for minor shore bumps and deep concave coves.
 
@@ -2168,7 +2220,7 @@ class CoastalFishingAction(CustomAction):
         inland_key = "right" if ocean_side == "left" else "left"
         seaward_key = "left" if ocean_side == "left" else "right"
         inland_yaw = 55 if ocean_side == "left" else -55
-        min_ocean_ratio = 0.075
+        min_ocean_ratio = float(min_ocean_ratio)
         applied_yaw = 0
         inland_walked_s = 0.0
 
@@ -2224,7 +2276,7 @@ class CoastalFishingAction(CustomAction):
             (0.35, 0.90),
             (0.65, 1.40),
             (0.75, 1.70),
-        )
+        )[: max(1, int(max_stages))]
         for stage_idx, (inland_dur, fwd_dur) in enumerate(stage_specs):
             if stage_idx > 0:
                 t_back0 = task_time.monotonic()
@@ -3470,12 +3522,18 @@ class CoastalFishingAction(CustomAction):
                         elif step_res == "stalled":
                             # Turned seaward into an unwalkable concave water cove or shore rock:
                             # unwind back to the pre-turn coastline heading and try inland contour bypass.
-                            if (
-                                (not legacy_v0117)
-                                and quick_stall_streak == 0
-                                and coast.ocean_ratio >= 0.08
-                                and (walk_time - last_inland_nudge_walk) >= 6.0
-                            ):
+                            nudge_stages, nudge_min_ocean = _select_inland_nudge_budget(
+                                use_contour_2d=use_contour_2d,
+                                quick_stall_streak=quick_stall_streak,
+                                ocean_ratio=coast.ocean_ratio,
+                                walk_time=walk_time,
+                                last_inland_nudge_walk=last_inland_nudge_walk,
+                                ahead_corridor_ratio=ahead_corridor_ratio,
+                                player_ocean_dist_px=(
+                                    contour_plan.player_ocean_dist_px if contour_plan is not None else None
+                                ),
+                            )
+                            if (not legacy_v0117) and nudge_stages > 0:
                                 self._unwind_yaw(runtime, turn_in_place_yaw_accum)
                                 turn_in_place_ticks = 0
                                 turn_in_place_yaw_accum = 0
@@ -3488,6 +3546,8 @@ class CoastalFishingAction(CustomAction):
                                     ocean_side,
                                     desired_offset_px=desired_offset_px,
                                     tracker=adaptive_tracker,
+                                    max_stages=nudge_stages,
+                                    min_ocean_ratio=nudge_min_ocean,
                                 )
                                 if runtime.stopped:
                                     return False
@@ -3683,11 +3743,18 @@ class CoastalFishingAction(CustomAction):
                             stall_grace_until = task_time.monotonic() + 2.2
                             runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
                             continue
-                    if (
-                        quick_stall_streak == 0
-                        and coast.ocean_ratio >= 0.08
-                        and (walk_time - last_inland_nudge_walk) >= 6.0
-                    ):
+                    nudge_stages, nudge_min_ocean = _select_inland_nudge_budget(
+                        use_contour_2d=use_contour_2d,
+                        quick_stall_streak=quick_stall_streak,
+                        ocean_ratio=coast.ocean_ratio,
+                        walk_time=walk_time,
+                        last_inland_nudge_walk=last_inland_nudge_walk,
+                        ahead_corridor_ratio=ahead_corridor_ratio,
+                        player_ocean_dist_px=(
+                            contour_plan.player_ocean_dist_px if contour_plan is not None else None
+                        ),
+                    )
+                    if nudge_stages > 0:
                         if walking:
                             adapter._up(fwd_b)
                             walking = False
@@ -3710,6 +3777,8 @@ class CoastalFishingAction(CustomAction):
                                 ocean_side,
                                 desired_offset_px=desired_offset_px,
                                 tracker=adaptive_tracker,
+                                max_stages=nudge_stages,
+                                min_ocean_ratio=nudge_min_ocean,
                             )
                         if runtime.stopped:
                             return False
