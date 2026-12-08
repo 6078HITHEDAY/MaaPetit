@@ -1899,9 +1899,11 @@ class CoastalFishingAction(CustomAction):
         wps = plan_pier_bypass_waypoints(ocean_side, init_pose)
         wp_idx = 0
         last_pose = init_pose
+        stall_anchor_xy = (init_pose.x, init_pose.y)
         reached_inland_corridor = (not is_pose_on_pier_deck(init_pose)) and init_pose.x <= -15.0
         pose_miss_ticks = 0
         stall_ticks = 0
+        last_mot = 0.0
         reacquired = False
         blocked = False
         lost_early = False
@@ -1977,6 +1979,7 @@ class CoastalFishingAction(CustomAction):
                     ocean_mask=coast_oc,
                 )
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                last_mot = mot
                 prev_f = cur_f
 
                 pier_in_side_front = _is_pier_in_side_front(p_st, player_feet_y=player_feet_y)
@@ -1993,7 +1996,11 @@ class CoastalFishingAction(CustomAction):
                     hint_xy=(last_pose.x, last_pose.y),
                     ocean_side=ocean_side,
                 )
+                pose_moved = False
                 if pose is not None:
+                    if math.hypot(pose.x - stall_anchor_xy[0], pose.y - stall_anchor_xy[1]) >= 14.0:
+                        pose_moved = True
+                        stall_anchor_xy = (pose.x, pose.y)
                     last_pose = pose
                     pose_miss_ticks = 0
                     if (not is_pose_on_pier_deck(pose)) and pose.x <= -15.0:
@@ -2101,7 +2108,7 @@ class CoastalFishingAction(CustomAction):
                         lost_early = True
                         break
 
-                if mot < 1.3 and (now_t - t_start) >= 0.30:
+                if (not pose_moved) and mot < 1.3 and (now_t - t_start) >= 0.30:
                     stall_ticks += 1
                 else:
                     stall_ticks = 0
@@ -2115,8 +2122,19 @@ class CoastalFishingAction(CustomAction):
         if runtime.stopped:
             return "stopped"
         if lost_early:
+            runtime.log(
+                f"码头 3-DOF 位姿中途丢失（最后位姿=({last_pose.x:+.0f},{last_pose.y:+.0f}), "
+                f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}, 耗时={task_time.monotonic() - t_start:.2f}s）。",
+                detail=True,
+            )
             return "lost"
         if blocked:
+            runtime.log(
+                f"码头 3-DOF 绕行受阻退出（pos=({last_pose.x:+.0f},{last_pose.y:+.0f}), "
+                f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}, mot={last_mot:.1f}, "
+                f"耗时={task_time.monotonic() - t_start:.2f}s）。",
+                detail=True,
+            )
             return "blocked"
         if reacquired:
             return "ok"
@@ -3881,6 +3899,9 @@ class CoastalFishingAction(CustomAction):
                         if walking:
                             adapter._up(fwd_b)
                             walking = False
+                        # Intentional test shuttle turnaround is not a repeated dead-end stall.
+                        last_turnaround_walk = -999.0
+                        quick_stall_streak = 0
                         runtime.log("已驶离木码头一段距离，自动平滑掉头折返准备下一轮绕码头测试……")
                         if not _turn_with_smooth_fallback(
                             sample_frame=None,
@@ -3902,6 +3923,8 @@ class CoastalFishingAction(CustomAction):
                         if walking:
                             adapter._up(fwd_b)
                             walking = False
+                        last_turnaround_walk = -999.0
+                        quick_stall_streak = 0
                         runtime.log("开局 12s 内未遇到木码头，自动掉头沿反方向寻找木码头……")
                         if not _turn_with_smooth_fallback(
                             sample_frame=None,

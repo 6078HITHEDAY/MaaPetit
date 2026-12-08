@@ -2100,6 +2100,100 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(turn_calls, ["right"])
         self.assertTrue(any("3-DOF 闭环 1 次" in m for m in logs))
 
+    def test_pier_3dof_pose_progress_prevents_smooth_sand_false_stall_while_jitter_stalls(self) -> None:
+        import coastal_pier_pose as pp
+
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        right_oc = np.zeros((720, 1280), dtype=np.uint8)
+        right_oc[:, 760:] = 255
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        p_ahead = np.zeros((720, 1280), dtype=np.uint8)
+        p_ahead[20:220, 420:1050] = 255
+
+        class _MiniAdapter:
+            bindings = {"forward": "W", "backward": "S", "left": "A", "right": "D"}
+
+            def release(self):
+                pass
+
+            def _down(self, _k):
+                pass
+
+            def _up(self, _k):
+                pass
+
+        # Case A: mot == 0.0 (textureless flat beach sand) for 8 ticks, but 3-DOF pose advances 25px/tick -> MUST NOT stall!
+        poses_moving = iter([
+            pp.PierPose(x=260.0, y=-390.0, yaw_deg=0.0, inliers=20, keyframe="v1_0160"),
+            pp.PierPose(x=220.0, y=-340.0, yaw_deg=0.0, inliers=20, keyframe="v1_0185"),
+            pp.PierPose(x=170.0, y=-280.0, yaw_deg=0.0, inliers=20, keyframe="v1_0195"),
+            pp.PierPose(x=110.0, y=-220.0, yaw_deg=0.0, inliers=20, keyframe="v1_0205"),
+            pp.PierPose(x=40.0, y=-150.0, yaw_deg=0.0, inliers=20, keyframe="v1_0220"),
+            pp.PierPose(x=-30.0, y=-80.0, yaw_deg=0.0, inliers=20, keyframe="v1_0230"),
+            pp.PierPose(x=-30.0, y=50.0, yaw_deg=0.0, inliers=20, keyframe="v1_0260"),
+            pp.PierPose(x=180.0, y=200.0, yaw_deg=0.0, inliers=20, keyframe="v3_0330"),
+        ])
+        segs_moving = iter([(empty, p_ahead)] * 7 + [(right_oc, empty)])
+        t_a = [0.0]
+
+        def _mono_a():
+            t_a[0] += 0.25
+            return t_a[0]
+
+        rt_a = SimpleNamespace(stopped=False, controller=object(), capture=lambda: frame, sleep=lambda _s: None, log=lambda *a, **kw: None)
+        loc_a = SimpleNamespace(ready=True, estimate_pose=lambda *_a, **_kw: next(poses_moving, None))
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(segs_moving, (right_oc, empty))),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=0.0),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_a),
+        ):
+            res_a = action._bypass_pier_with_pose(
+                rt_a,
+                _MiniAdapter(),
+                "right",
+                pp.PierPose(x=295.0, y=-425.0, yaw_deg=0.0, inliers=20, keyframe="v1_0160"),
+                loc_a,
+                desired_offset_px=45.0,
+            )
+        self.assertEqual(res_a, "ok")
+
+        # Case B: truly stuck with +-3px SIFT jitter around (295, -425) and mot == 0.0 -> MUST detect blocked!
+        jitter = [295.0, 298.0, 293.0, 297.0, 294.0, 296.0, 295.0, 297.0]
+        j_idx = [0]
+
+        def _jitter_pose(*_a, **_kw):
+            x = jitter[min(j_idx[0], len(jitter) - 1)]
+            j_idx[0] += 1
+            return pp.PierPose(x=x, y=-425.0, yaw_deg=0.0, inliers=20, keyframe="v1_0160")
+
+        t_b = [0.0]
+
+        def _mono_b():
+            t_b[0] += 0.25
+            return t_b[0]
+
+        rt_b = SimpleNamespace(stopped=False, controller=object(), capture=lambda: frame, sleep=lambda _s: None, log=lambda *a, **kw: None)
+        loc_b = SimpleNamespace(ready=True, estimate_pose=_jitter_pose)
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_ahead)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=0.0),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_b),
+        ):
+            res_b = action._bypass_pier_with_pose(
+                rt_b,
+                _MiniAdapter(),
+                "right",
+                pp.PierPose(x=295.0, y=-425.0, yaw_deg=0.0, inliers=20, keyframe="v1_0160"),
+                loc_b,
+                desired_offset_px=45.0,
+            )
+        self.assertEqual(res_b, "blocked")
+
 
 if __name__ == "__main__":
     unittest.main()
