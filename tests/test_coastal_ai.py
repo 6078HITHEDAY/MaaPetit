@@ -725,6 +725,145 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertIn(frozenset({"forward"}), snapshots)
         self.assertIn(frozenset({"forward", "right"}), snapshots)
 
+    def test_coastal_pier_localizer_atlas_and_waypoint_planner(self) -> None:
+        import coastal_pier_pose as pp
+
+        loc = pp.CoastalPierLocalizer()
+        self.assertTrue(loc.ready)
+        self.assertGreaterEqual(loc.keyframe_count, 10)
+        # Blank frame returns None cleanly with zero false positives.
+        self.assertIsNone(loc.estimate_pose(np.zeros((720, 1280, 3), dtype=np.uint8)))
+
+        # Ocean right (+Y patrol, yaw=0): WP1 (-58,-95) -> WP2 (-58,+165) -> WP3 (+160,+380).
+        p_south = pp.PierPose(x=280.0, y=-420.0, yaw_deg=0.0, inliers=25, keyframe="v1_0185")
+        wps_r = pp.plan_pier_bypass_waypoints("right", p_south)
+        self.assertEqual(len(wps_r), 3)
+        self.assertLess(wps_r[0][0], -30.0)
+        self.assertGreater(wps_r[1][1], wps_r[0][1])
+        self.assertGreater(wps_r[2][0], 100.0)
+        # From south approach (+280,-420) toward WP1 (-58,-95) at yaw=0 -> forward+left!
+        self.assertEqual(
+            pp.pier_world_delta_to_keys(wps_r[0][0] - p_south.x, wps_r[0][1] - p_south.y, 0.0),
+            ("forward", "left"),
+        )
+        # Passing straight from WP1 to WP2 at yaw=0 -> forward!
+        self.assertEqual(
+            pp.pier_world_delta_to_keys(wps_r[1][0] - wps_r[0][0], wps_r[1][1] - wps_r[0][1], 0.0),
+            ("forward",),
+        )
+        # Returning from WP2 to WP3 at yaw=0 -> forward+right!
+        self.assertEqual(
+            pp.pier_world_delta_to_keys(wps_r[2][0] - wps_r[1][0], wps_r[2][1] - wps_r[1][1], 0.0),
+            ("forward", "right"),
+        )
+
+        # Ocean left (-Y patrol, yaw=180): from north (+180,+380) toward WP1 (-58,+155) -> forward+right!
+        p_north = pp.PierPose(x=180.0, y=380.0, yaw_deg=180.0, inliers=22, keyframe="v2_0145")
+        wps_l = pp.plan_pier_bypass_waypoints("left", p_north)
+        self.assertEqual(len(wps_l), 3)
+        self.assertEqual(
+            pp.pier_world_delta_to_keys(wps_l[0][0] - p_north.x, wps_l[0][1] - p_north.y, 180.0),
+            ("forward", "right"),
+        )
+        # Returning from WP2 (-58,-135) to WP3 (+220,-390) at yaw=180 -> forward+left!
+        self.assertEqual(
+            pp.pier_world_delta_to_keys(wps_l[2][0] - wps_l[1][0], wps_l[2][1] - wps_l[1][1], 180.0),
+            ("forward", "left"),
+        )
+
+        # On-deck pose prepends straight ramp-exit waypoint (-70, 10) -> pure left down ramp at yaw=0!
+        p_deck = pp.PierPose(x=98.0, y=-10.0, yaw_deg=0.0, inliers=15, keyframe="v1_0220")
+        self.assertTrue(pp.is_pose_on_pier_deck(p_deck))
+        wps_deck = pp.plan_pier_bypass_waypoints("right", p_deck)
+        self.assertEqual(wps_deck[0], (-70.0, 10.0))
+        self.assertEqual(
+            pp.pier_world_delta_to_keys(wps_deck[0][0] - p_deck.x, wps_deck[0][1] - p_deck.y, 0.0),
+            ("left",),
+        )
+
+    def test_pier_bypass_with_3dof_pose_tracks_waypoints_and_hands_off_on_exit(self) -> None:
+        import coastal_pier_pose as pp
+
+        action = cf_mod.CoastalFishingAction()
+        snapshots: list[frozenset[str]] = []
+        active: set[str] = set()
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                snapshots.append(frozenset(active))
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                active.clear()
+
+            def _down(self, key):
+                active.add(key)
+
+            def _up(self, key):
+                active.discard(key)
+
+        pose_seq = iter([
+            pp.PierPose(x=250.0, y=-380.0, yaw_deg=0.0, inliers=26, keyframe="v1_0185"),  # entry -> WP1 (fwd+left)
+            pp.PierPose(x=-52.0, y=-85.0, yaw_deg=0.0, inliers=28, keyframe="v1_0230"),   # reached WP1 -> WP2 (fwd)
+            pp.PierPose(x=-55.0, y=168.0, yaw_deg=0.0, inliers=20, keyframe="v1_0285"),   # reached WP2 -> WP3 (fwd+right)
+            None,  # pier scrolled off screen on final return leg -> keeps diagonal fwd+right until shoreline!
+            None,
+        ])
+
+        class _FakePierLoc:
+            ready = True
+
+            def estimate_pose(self, *_a, **_kw):
+                return next(pose_seq, None)
+
+        tiny_oc = np.zeros((720, 1280), dtype=np.uint8)
+        tiny_oc[:180, 1175:] = 255
+        shore_oc = np.zeros((720, 1280), dtype=np.uint8)
+        shore_oc[:, 800:] = 255
+        empty_pr = np.zeros((720, 1280), dtype=np.uint8)
+        seg_seq = iter([
+            (tiny_oc, empty_pr),
+            (tiny_oc, empty_pr),
+            (tiny_oc, empty_pr),
+            (shore_oc, empty_pr),
+        ])
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.15
+            return t_now[0]
+
+        with (
+            patch.object(cf_mod, "get_coastal_pier_localizer", return_value=_FakePierLoc()),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (shore_oc, empty_pr))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=9.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "right",
+                desired_offset_px=55.0,
+                near_feet_px=0,
+            )
+
+        self.assertTrue(ok)
+        self.assertIn(frozenset({"forward", "left"}), snapshots)
+        self.assertIn(frozenset({"forward"}), snapshots)
+        self.assertIn(frozenset({"forward", "right"}), snapshots)
+        self.assertNotIn(frozenset({"right"}), snapshots)
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod

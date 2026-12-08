@@ -36,6 +36,13 @@ from maa.custom_action import CustomAction
 
 from client_config import parse_custom_param
 from coastal_ai import analyze_pier_obstacle
+from coastal_pier_pose import (
+    PierPose,
+    get_coastal_pier_localizer,
+    is_pose_on_pier_deck,
+    pier_world_delta_to_keys,
+    plan_pier_bypass_waypoints,
+)
 from coastal_samples import CoastalSampleCollector, submit_aim_samples
 from coastal_vision import (
     COAST_RED_LINE_ROI,
@@ -1614,6 +1621,212 @@ class CoastalFishingAction(CustomAction):
             return ("smooth_turned", new_side, next_streak)
         return ("fallback", ocean_side, next_streak)
 
+    def _bypass_pier_with_pose(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        ocean_side: str,
+        init_pose: PierPose,
+        pier_loc,
+        *,
+        desired_offset_px: float,
+        tracker: CoastalAdaptiveTracker | None = None,
+    ) -> str:
+        """Closed-loop 3-DOF Bird's-Eye SIFT waypoint bypass around a recognized wooden pier.
+
+        Navigates fixed pier-world waypoints `(WP1 -> WP2 -> WP3)` projected into camera-relative
+        WASD controls via `pier_world_delta_to_keys`, immune to white umbrella occlusion and
+        screen bounding-box jumps. Once the player passes behind the ramp onto the final return
+        leg (`WP3`) and the pier scrolls off the bottom of the screen, smoothly holds diagonal
+        `forward + seaward` until the normal shoreline lane is re-acquired.
+
+        Returns `"ok" | "blocked" | "lost" | "stopped"`.
+        """
+        fwd_b = adapter.bindings.get("forward")
+        seaward_key = "left" if ocean_side == "left" else "right"
+        seaward_b = adapter.bindings.get(seaward_key)
+        if fwd_b is None or seaward_b is None:
+            return "lost"
+
+        wps = plan_pier_bypass_waypoints(ocean_side, init_pose)
+        wp_idx = 0
+        last_pose = init_pose
+        pose_miss_ticks = 0
+        stall_ticks = 0
+        reacquired = False
+        blocked = False
+        lost_early = False
+        held_set: set = set()
+        last_valid_keys: set = set()
+        prev_f = runtime.capture()
+        t_start = task_time.monotonic()
+        player_feet_y = 420.0
+
+        def _set_keys(want: set) -> None:
+            for b in list(held_set - want):
+                adapter._up(b)
+                held_set.remove(b)
+            for b in list(want - held_set):
+                adapter._down(b)
+                held_set.add(b)
+
+        runtime.log(
+            f"码头 3-DOF 位姿锁定（x={init_pose.x:+.0f}, y={init_pose.y:+.0f}, "
+            f"朝向={init_pose.yaw_deg:+.0f}°, 内点={init_pose.inliers}），按固定航点闭环绕行。",
+            detail=True,
+        )
+
+        try:
+            # Start moving immediately on tick 0 using the already-locked initial pose.
+            init_keys = pier_world_delta_to_keys(
+                wps[0][0] - init_pose.x,
+                wps[0][1] - init_pose.y,
+                init_pose.yaw_deg,
+            )
+            init_want = {
+                adapter.bindings[k]
+                for k in init_keys
+                if k in adapter.bindings and adapter.bindings[k] is not None
+            }
+            if init_want:
+                _set_keys(init_want)
+                last_valid_keys = set(init_want)
+
+            while not runtime.stopped:
+                runtime.sleep(0.09)
+                if runtime.stopped:
+                    return "stopped"
+                now_t = task_time.monotonic()
+                if (now_t - t_start) >= 8.5:
+                    break
+
+                cur_f = runtime.capture()
+                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                p_st = analyze_pier_obstacle(pr_c)
+                coast_c = analyze_coastline(
+                    cur_f,
+                    ocean_side,
+                    desired_offset_px=desired_offset_px,
+                    ocean_mask=oc_c,
+                )
+                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                prev_f = cur_f
+
+                pier_in_side_front = _is_pier_in_side_front(p_st, player_feet_y=player_feet_y)
+                on_lane = (
+                    coast_c.steer_err_x is not None
+                    and (
+                        (ocean_side == "left" and coast_c.steer_err_x >= -65.0)
+                        or (ocean_side == "right" and coast_c.steer_err_x <= 65.0)
+                    )
+                )
+
+                pose = pier_loc.estimate_pose(
+                    cur_f,
+                    ocean_mask=oc_c,
+                    hint_xy=(last_pose.x, last_pose.y),
+                )
+                if pose is not None:
+                    last_pose = pose
+                    pose_miss_ticks = 0
+                    # Advance through reached waypoints (or waypoints already cleared inland along travel axis).
+                    while wp_idx < len(wps) - 1:
+                        tx, ty = wps[wp_idx]
+                        dist = math.hypot(tx - pose.x, ty - pose.y)
+                        cleared_axis = (
+                            pose.x <= -22.0
+                            and not is_pose_on_pier_deck(pose)
+                            and (
+                                (ocean_side == "right" and pose.y >= ty - 10.0)
+                                or (ocean_side == "left" and pose.y <= ty + 10.0)
+                            )
+                        )
+                        if dist <= 55.0 or cleared_axis:
+                            wp_idx += 1
+                        else:
+                            break
+
+                    on_return_leg = wp_idx == len(wps) - 1
+                    if on_return_leg and not is_pose_on_pier_deck(pose):
+                        if (
+                            (
+                                (coast_c.ocean_ratio >= 0.14 and on_lane)
+                                or coast_c.front_ocean_ratio >= 0.28
+                            )
+                            and not pier_in_side_front
+                        ):
+                            reacquired = True
+                            break
+                        if (
+                            math.hypot(wps[-1][0] - pose.x, wps[-1][1] - pose.y) <= 65.0
+                            and coast_c.ocean_ratio >= 0.10
+                            and not pier_in_side_front
+                        ):
+                            reacquired = True
+                            break
+
+                    tx, ty = wps[wp_idx]
+                    key_names = pier_world_delta_to_keys(tx - pose.x, ty - pose.y, pose.yaw_deg)
+                    want = {
+                        adapter.bindings[k]
+                        for k in key_names
+                        if k in adapter.bindings and adapter.bindings[k] is not None
+                    }
+                    # On the final return leg, never cut seaward while the pier is still in side-front.
+                    if on_return_leg and pier_in_side_front:
+                        want = {fwd_b}
+                    if want:
+                        _set_keys(want)
+                        last_valid_keys = set(want)
+                else:
+                    pose_miss_ticks += 1
+                    on_return_leg = wp_idx == len(wps) - 1
+                    if on_return_leg:
+                        if (
+                            (coast_c.ocean_ratio >= 0.14 and on_lane)
+                            or coast_c.front_ocean_ratio >= 0.28
+                        ) and not pier_in_side_front:
+                            reacquired = True
+                            break
+                        # Pier naturally scrolled off screen after clearing WP2 -> hold diagonal return!
+                        _set_keys({fwd_b} if pier_in_side_front else {fwd_b, seaward_b})
+                    elif pose_miss_ticks <= 5 and last_valid_keys:
+                        _set_keys(last_valid_keys)
+                    else:
+                        lost_early = True
+                        break
+
+                if mot < 1.3 and (now_t - t_start) >= 0.30:
+                    stall_ticks += 1
+                else:
+                    stall_ticks = 0
+                if stall_ticks >= 6:
+                    blocked = True
+                    break
+        finally:
+            try:
+                _set_keys(set())
+            finally:
+                adapter.release()
+
+        if runtime.stopped:
+            return "stopped"
+        if lost_early:
+            return "lost"
+        if blocked:
+            return "blocked"
+        if reacquired:
+            return "ok"
+        final_f = runtime.capture()
+        final_oc, _ = segment_coastal_scene(final_f, tracker=tracker)
+        final_coast = analyze_coastline(
+            final_f,
+            ocean_side,
+            desired_offset_px=desired_offset_px,
+            ocean_mask=final_oc,
+        )
+        return "ok" if (wp_idx == len(wps) - 1 and final_coast.ocean_ratio >= 0.10) else "blocked"
+
     def _bypass_pier_obstacle(
         self,
         runtime: Runtime,
@@ -1623,20 +1836,17 @@ class CoastalFishingAction(CustomAction):
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker | None = None,
         near_feet_px: int = 0,
+        init_frame: np.ndarray | None = None,
+        init_ocean: np.ndarray | None = None,
     ) -> bool:
-        """Proactively glide around a wooden coastal pier while continuously watching the pier mask.
+        """Proactively glide around a wooden coastal pier (3-DOF SIFT pose first, mask servo fallback).
 
-        Single continuous closed-loop visual-servoing pass (zero camera rotation, zero blind
-        timers) relative to the live pier bounding box around the player at `(640, 420)`:
-          - While pier is ahead and its inland edge overlaps our lane: glide diagonally
-            (`forward + inland`, always keeping `forward` held) to keep the pier in view
-            while clearing the ramp tip without pausing into pure sideways shuffling.
-          - Once horizontally clear (`clearance >= 75 px`): walk straight `forward` hugging
-            the ramp tip until the pier's trailing edge (`pier_top_y`) visibly passes behind
-            the player's feet (`>= 445 px`).
-          - Once the pier completely clears the player's side-front zone, glide diagonally
-            back seaward (`forward + seaward`, always keeping `forward` held) onto the normal
-            shoreline offset (`ocean_ratio >= 0.14` and `steer_err_x` on lane).
+        1. First probes `CoastalPierLocalizer` for metric 3-DOF pose `(x, y, yaw_deg)` in the
+           unified wooden-pier frame and tracks fixed sand-corridor waypoints around both sides
+           of the pier (including umbrella-occluded approaches and on-deck ramp exits).
+        2. If the pier is not recognized in the atlas (e.g. unknown island pier or extreme dark),
+           falls back seamlessly to closed-loop `pier_mask` diagonal glide (`forward + inland` ->
+           `forward` -> `forward + seaward`).
 
         Returns True when the pier is cleared and the shoreline is re-acquired; returns False
         if physically blocked so the caller falls back to `_turn_around`.
@@ -1649,6 +1859,27 @@ class CoastalFishingAction(CustomAction):
         seaward_b = adapter.bindings.get(seaward_key)
         if fwd_b is None or inland_b is None or seaward_b is None:
             return False
+
+        # Prefer metric 3-DOF Bird's-Eye SIFT pier pose bypass when available and locked.
+        pier_loc = get_coastal_pier_localizer()
+        if pier_loc is not None and pier_loc.ready and not runtime.stopped:
+            probe_f = init_frame if init_frame is not None else runtime.capture()
+            init_pose = pier_loc.estimate_pose(probe_f, ocean_mask=init_ocean)
+            if init_pose is not None:
+                pose_outcome = self._bypass_pier_with_pose(
+                    runtime,
+                    adapter,
+                    ocean_side,
+                    init_pose,
+                    pier_loc,
+                    desired_offset_px=desired_offset_px,
+                    tracker=tracker,
+                )
+                if pose_outcome == "ok":
+                    return True
+                if pose_outcome in ("blocked", "stopped"):
+                    return False
+                runtime.log("码头 3-DOF 位姿中途丢失，平滑切回分割轮廓绕行兜底。", detail=True)
 
         player_x = 640.0
         player_feet_y = 420.0
@@ -3301,6 +3532,8 @@ class CoastalFishingAction(CustomAction):
                             desired_offset_px=desired_offset_px,
                             tracker=adaptive_tracker,
                             near_feet_px=pier_state.near_feet_px,
+                            init_frame=frame,
+                            init_ocean=ocean,
                         )
                         if runtime.stopped:
                             return False
@@ -3745,6 +3978,8 @@ class CoastalFishingAction(CustomAction):
                             desired_offset_px=desired_offset_px,
                             tracker=adaptive_tracker,
                             near_feet_px=pier_state.near_feet_px,
+                            init_frame=frame,
+                            init_ocean=ocean,
                         )
                         if runtime.stopped:
                             return False
