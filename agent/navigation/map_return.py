@@ -731,7 +731,8 @@ def _walk_toward_map_bearing(
                 stall_ticks = 0
     finally:
         try:
-            up_fn(fwd_b)
+            if not getattr(runtime, "stopped", False):
+                up_fn(fwd_b)
         finally:
             adapter.release()
     return False
@@ -745,11 +746,12 @@ def return_to_coast_via_map(
     segment_fn: Callable[[np.ndarray], Any] | None = None,
     label: str = "海岸巡逻自动钓鱼",
     target_npc: str = "艾莎莎尼",
+    allow_npc_fallback: bool = False,
     timeout_s: float = 65.0,
     max_swipes: int = 16,
     px_per_deg: float | None = None,
 ) -> tuple[str | None, bool, str | None]:
-    """多环滑图定位 + 360° 环海就近直行返海（远距/受阻时复用已开地图回退追踪），结束必取消追踪并安全关图。"""
+    """多环滑图定位 + 360° 环海就近直行返海（默认关闭友邻追踪回退，避免 NPC 位于内陆时误带偏），结束必安全关图。"""
     from coastal_vision import detect_ocean_side, extend_ocean_with_surf, segment_open_ocean
 
     adapter.release()
@@ -791,15 +793,20 @@ def return_to_coast_via_map(
                     f"，最近环海位于{bearing['direction_cn']}侧"
                     f"（方位 {bearing['bearing_deg']:.0f}°，距 {bearing['distance_px']:.0f}px）"
                 )
-            else:
+            elif allow_npc_fallback:
                 coast_note = "，当前视口暂未见外海边缘，回退 NPC 海岸追踪"
+            else:
+                coast_note = "，当前视口暂未见外海边缘，已关闭友邻追踪回退并改走本地找海"
 
-            # 同屏已见较近 360° 外海且测出当前朝向角：优先直接关图转向就近直行返海，无需跨岛开信标。
-            if (
+            # 同屏已见 360° 外海且测出当前朝向角：优先直接关图转向就近直行返海，无需跨岛开信标。
+            # 关闭 NPC 回退时不再受 260px 距离上限限制，只要视口可见外海边缘即按真实方位直行探海。
+            can_direct_walk = (
                 bearing is not None
-                and float(bearing["distance_px"]) <= NEAR_COAST_DIRECT_MAX_PX
                 and delta_deg is not None
-            ):
+                and ((not allow_npc_fallback) or float(bearing["distance_px"]) <= NEAR_COAST_DIRECT_MAX_PX)
+            )
+            if can_direct_walk:
+                assert bearing is not None and heading_deg is not None and delta_deg is not None
                 runtime.log(
                     f"【{label}】M 地图已通过{mode_cn}定位角色（({lx:.0f}, {ly:.0f})，路径：{path_s}{coast_note}，"
                     f"当前朝向 {heading_deg:.0f}°，转向 {delta_deg:+.0f}°），优先就近直行返回海岸。"
@@ -821,22 +828,41 @@ def return_to_coast_via_map(
                 if getattr(runtime, "stopped", False):
                     return (None, False, updated_name)
                 if not arrived:
-                    runtime.log(
-                        f"【{label}】就近直行探海受阻或未见近岸海面，回退追踪「{target_npc}」返回海边。",
-                        detail=True,
-                    )
-            else:
+                    if allow_npc_fallback:
+                        runtime.log(
+                            f"【{label}】就近直行探海受阻或未见近岸海面，回退追踪「{target_npc}」返回海边。",
+                            detail=True,
+                        )
+                    else:
+                        runtime.log(
+                            f"【{label}】就近直行探海受阻或未见近岸海面，改走本地原地找海。",
+                            detail=True,
+                        )
+            elif allow_npc_fallback:
                 runtime.log(
                     f"【{label}】M 地图已通过{mode_cn}定位角色（({lx:.0f}, {ly:.0f})，路径：{path_s}{coast_note}），"
                     f"复用当前地图追踪「{target_npc}」返回海边。"
                 )
+            else:
+                runtime.log(
+                    f"【{label}】M 地图已通过{mode_cn}定位角色（({lx:.0f}, {ly:.0f})，路径：{path_s}{coast_note}）。",
+                    detail=True,
+                )
         else:
-            runtime.log(
-                f"【{label}】M 地图多环扫描未命中角色（{loc.get('reason')}），直接追踪「{target_npc}」返回海边。",
-                detail=True,
-            )
+            if allow_npc_fallback:
+                runtime.log(
+                    f"【{label}】M 地图多环扫描未命中角色（{loc.get('reason')}），直接追踪「{target_npc}」返回海边。",
+                    detail=True,
+                )
+            else:
+                runtime.log(
+                    f"【{label}】M 地图多环扫描未命中角色（{loc.get('reason')}），跳过友邻追踪并改走本地找海。",
+                    detail=True,
+                )
 
         if not arrived:
+            if not allow_npc_fallback:
+                return (None, False, updated_name)
             # 未见同屏近海时直接复用已打开的 M 地图启动追踪；若刚做过直行探海则由 start_map_tracking 重开。
             tracking_started = bool(_bn.start_map_tracking(runtime, target_npc, map_already_open=map_open))
             if not tracking_started:

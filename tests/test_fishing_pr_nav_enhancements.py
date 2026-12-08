@@ -675,7 +675,9 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
                 return True
 
         with patch.object(bn_mod, "start_map_tracking", side_effect=lambda _r, _t, **kw: start_kwargs.append(kw) or True), patch.object(bn_mod, "cancel_map_tracking", side_effect=lambda _r, **kw: cancel_calls.append(kw.get("target_name")) or True), patch.object(bn_mod, "BeaconNavigator", _EarlyStopNav), patch.object(mr_mod, "relative_camera"), patch("coastal_vision.extend_ocean_with_surf", side_effect=lambda _f, oc: oc), patch("coastal_vision.detect_ocean_side", return_value="left"):
-            side, ok, _ = mr_mod.return_to_coast_via_map(rt_r, _FakeTurnAdapter(), segment_fn=lambda _f: ocean_left)
+            side, ok, _ = mr_mod.return_to_coast_via_map(
+                rt_r, _FakeTurnAdapter(), segment_fn=lambda _f: ocean_left, allow_npc_fallback=True
+            )
         self.assertEqual((side, ok, start_kwargs, cancel_calls), ("left", True, [{"map_already_open": True}], ["艾莎莎尼"]))
         self.assertTrue(any("最近环海位于东侧" in m for m in logs))
 
@@ -684,7 +686,9 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
             def __init__(self, _rt) -> None: pass
             def navigate_to(self, *a, **kw) -> bool: raise NavigationError("lost beacon")
         with patch.object(bn_mod, "start_map_tracking", return_value=True), patch.object(bn_mod, "cancel_map_tracking", side_effect=lambda _r, **kw: cancel_calls.append(kw.get("target_name")) or True), patch.object(bn_mod, "BeaconNavigator", _ErrNav):
-            side_e, ok_e, _ = mr_mod.return_to_coast_via_map(rt_r, _FakeTurnAdapter(), segment_fn=lambda _f: ocean_left)
+            side_e, ok_e, _ = mr_mod.return_to_coast_via_map(
+                rt_r, _FakeTurnAdapter(), segment_fn=lambda _f: ocean_left, allow_npc_fallback=True
+            )
         self.assertEqual((side_e, ok_e, cancel_calls), (None, False, ["艾莎莎尼"]))
 
     def test_coast_visible_checker_rejects_upper_sky_and_requires_two_frames(self) -> None:
@@ -816,7 +820,7 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         m_start.assert_not_called(); m_cancel.assert_not_called()
         self.assertEqual(sum(1 for op, _ in ad_ok.events if op == "down"), sum(1 for op, _ in ad_ok.events if op == "up"))
 
-        # 卡阻早停 -> 回退 start_map_tracking(map_already_open=False)；全屏陆地腹地 -> map_already_open=True。
+        # 默认关闭 NPC 回退：直行卡阻或全屏陆地腹地均不得追踪「艾莎莎尼」，并安全关图返回本地找海。
         st2 = {"open": True}
         static_3d = np.full((720, 1280, 3), (85, 85, 85), dtype=np.uint8)
         rt_blk = SimpleNamespace(
@@ -828,20 +832,43 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
         )
         with (
             patch.object(mr_mod, "relative_camera"),
+            patch.object(bn_mod, "start_map_tracking", return_value=False) as m_fb_default,
+        ):
+            res_default = mr_mod.return_to_coast_via_map(rt_blk, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc)
+        self.assertEqual(res_default[:2], (None, False))
+        m_fb_default.assert_not_called()
+
+        # 显式开启 allow_npc_fallback=True 时仍保留旧回退契约：卡阻早停 -> map_already_open=False；腹地 -> True。
+        st2["open"] = True
+        with (
+            patch.object(mr_mod, "relative_camera"),
             patch.object(bn_mod, "start_map_tracking", return_value=False) as m_fb,
         ):
-            mr_mod.return_to_coast_via_map(rt_blk, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc)
+            mr_mod.return_to_coast_via_map(
+                rt_blk, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc, allow_npc_fallback=True
+            )
         m_fb.assert_called_once_with(rt_blk, "艾莎莎尼", map_already_open=False)
 
         inland_map = np.full((720, 1280, 3), (92, 152, 96), dtype=np.uint8)
         _draw_map_arrow(inland_map, 540, 260, "north")
+        inland_st = {"open": True}
         rt_in = SimpleNamespace(
             stopped=False, controller=object(), capture=lambda: inland_map, sleep=lambda _s: None, log=lambda *a, **kw: None,
-            find_text=lambda kw, roi=None, frame=None: (950, 40) if "区域负荷" in str(kw) else None,
-            press_key=lambda *a, **kw: None, click=lambda *a, **kw: None, ocr=lambda *a, **kw: (),
+            find_text=lambda kw, roi=None, frame=None: (950, 40) if inland_st["open"] and "区域负荷" in str(kw) else None,
+            press_key=lambda k, post_delay=0.0: inland_st.__setitem__("open", False) if k == bn_mod.VK_M else None,
+            click=lambda *a, **kw: None, ocr=lambda *a, **kw: (),
         )
+        with patch.object(bn_mod, "start_map_tracking", return_value=False) as m_in_default:
+            res_in = mr_mod.return_to_coast_via_map(rt_in, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc)
+        self.assertEqual(res_in[:2], (None, False))
+        self.assertFalse(inland_st["open"])
+        m_in_default.assert_not_called()
+
+        inland_st["open"] = True
         with patch.object(bn_mod, "start_map_tracking", return_value=False) as m_in:
-            mr_mod.return_to_coast_via_map(rt_in, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc)
+            mr_mod.return_to_coast_via_map(
+                rt_in, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc, allow_npc_fallback=True
+            )
         m_in.assert_called_once_with(rt_in, "艾莎莎尼", map_already_open=True)
 
     def test_cancel_tracking_slot_fallback_and_start_close_fail_cleanup(self) -> None:
@@ -982,7 +1009,9 @@ class TestMapReturnAndCancelTracking(unittest.TestCase):
                 patch("coastal_vision.extend_ocean_with_surf", side_effect=lambda _f, oc: oc),
                 patch("coastal_vision.detect_ocean_side", side_effect=_det),
             ):
-                res = mr_mod.return_to_coast_via_map(rt_s, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc)
+                res = mr_mod.return_to_coast_via_map(
+                    rt_s, _FakeTurnAdapter(), segment_fn=lambda _f: empty_oc, allow_npc_fallback=True
+                )
             return res[:2], seen["n"], sweep_yaws
 
         # 第 11 步命中（~300°）提前返回；全未命中扫满 12 步（11 次 × 240px = 2640px，覆盖 0°..330° 满圈）。
