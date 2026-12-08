@@ -37,10 +37,11 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 | **Auto-Eat Food at 0 Stamina** | All 3 modes | `Enabled` (default), `Disabled` | Eats quick-slot food (`Z`) at `0` stamina before casting; stops safely when no food remains |
 | **Log Caught Fish Names** | All 3 modes | `Enabled` (default), `Disabled` | Recognizes caught species names and writes session totals to logs and the Fishing Report |
 | **Custom Stop Condition** | Coastal Patrol & Spot Auto-Fishing | `Disabled` (default), `Enabled` (Target Catches / Max Duration in minutes) | Enter one or both positive integers; whichever is reached first ends the task safely (focus-loss pause and queue wait are excluded from duration; empty casts and line snaps are excluded from catches) |
+| **Auto-Claim Loomi Footprints** | Coastal Patrol & Spot Auto-Fishing | `Disabled` (default), `Enabled` | Checks the top-right Loomi Footprints gift badge on startup and between catches, claims ready permanent/daily rewards, and restores the camera to keep fishing |
 
 ## Shared Protections
 
-- **4-Class Reticle Lock & Bite Control**: Combines a 4-class landing-reticle classifier (solid white ring, dashed white ring, dry-sand red ring, non-reticle) with cross-cast mouse sensitivity memory and 6-way micro-probing around the fish shadow. Once a bite icon appears, MaaPetit hooks immediately, pulse-releases whenever red line tension rises (including HDR tone-mapped frames), dismisses new-entry popups, and declines incoming Neighbor call overlays that would block the HUD.
+- **4-Class Reticle Lock & Bite Control**: Combines a 4-class landing-reticle classifier (solid white ring, dashed white ring, dry-sand red ring, non-reticle) with cross-cast mouse sensitivity memory and 6-way micro-probing around the fish shadow. Once a bite icon appears, MaaPetit hooks immediately, pulse-releases whenever red line tension rises (including HDR tone-mapped frames), dismisses new-entry popups, declines incoming Neighbor call overlays, and closes Friend Visit Summary popups that would block the HUD.
 - **Safe Auto-Eat Pre-Check (`Z`)**: Before pressing `Z` at `0` stamina, MaaPetit verifies that no tool action is mid-swing (reeling in an active line first if needed) and that no map, dialogue bubble, or popup covers the main HUD, preventing swallowed `Z` inputs. It also waits for the eating animation to finish so full-stamina HUD transitions are never misread as empty food supplies.
 
 ## Radiant Catches & Fishing Report
