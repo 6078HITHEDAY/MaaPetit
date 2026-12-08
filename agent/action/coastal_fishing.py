@@ -31,6 +31,7 @@ from collections import Counter
 import math
 import time as wall_time
 
+import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
@@ -342,6 +343,48 @@ def _is_pier_in_side_front(
         return True
     top_y = getattr(pier_state, "pier_top_y", None)
     return top_y is not None and float(top_y) < float(player_feet_y) + _PIER_RETURN_CLEAR_FOOT_MARGIN_PX
+
+
+def _ocean_scan_ratio(
+    frame: np.ndarray | None,
+    ocean_mask: np.ndarray | None,
+    *,
+    exclude_top_frac: float = 0.0,
+    filter_sky: bool = False,
+) -> float:
+    """计算原地扫海时的有效海面占比（微抬头远望时剔除顶部区域与高亮度浅天蓝，防止把天空误判为海面）。"""
+    if ocean_mask is None or getattr(ocean_mask, "size", 0) == 0 or getattr(ocean_mask, "ndim", 0) < 2:
+        return 0.0
+    oh, ow = int(ocean_mask.shape[0]), int(ocean_mask.shape[1])
+    frac = max(0.0, min(0.95, float(exclude_top_frac)))
+    y0 = int(round(oh * frac)) if frac > 0.0 else 0
+    band = ocean_mask[y0:, :] > 0
+    if band.size == 0:
+        return 0.0
+    if filter_sky and frame is not None and getattr(frame, "ndim", 0) == 3 and frame.shape[2] >= 3:
+        fy0 = int(round(int(frame.shape[0]) * frac)) if frac > 0.0 else 0
+        bgr_band = frame[fy0:, :]
+        if bgr_band.size > 0:
+            if bgr_band.shape[:2] != band.shape:
+                bgr_band = cv2.resize(bgr_band, (ow, band.shape[0]), interpolation=cv2.INTER_NEAREST)
+            hsv_band = cv2.cvtColor(bgr_band, cv2.COLOR_BGR2HSV)
+            sky_like = (
+                (hsv_band[:, :, 0] >= 92)
+                & (hsv_band[:, :, 0] <= 122)
+                & (hsv_band[:, :, 1] <= 115)
+                & (hsv_band[:, :, 2] >= 210)
+            )
+            band = band & (~sky_like)
+    return float(np.mean(band))
+
+
+def _shortest_scan_step_offset(best_step: int, total_steps: int) -> int:
+    """整圈扫描结束后，返回从当前朝向回到 `best_step` 方向的最短步数偏移（可正可负）。"""
+    n = max(1, int(total_steps))
+    diff = int(best_step) % n
+    if diff > n // 2:
+        diff -= n
+    return diff
 
 
 def _pier_return_shoreline_reacquired(
@@ -1245,39 +1288,131 @@ class CoastalFishingAction(CustomAction):
             chk_oc, _ = segment_coastal_scene(chk_f, tracker=tracker)
             return detect_ocean_side(chk_f, ocean_mask=chk_oc) or last_ocean_side
 
-        def _scan_360() -> tuple[str | None, bool]:
-            for _ in range(12):
-                if runtime.stopped:
-                    return (None, False)
-                relative_camera(runtime.controller, scan_sign * 240, 0)
-                runtime.sleep(0.08)
-                f = runtime.capture()
-                oc, _ = segment_coastal_scene(f, tracker=tracker)
-                oc_r = float(np.mean(oc > 0))
-                if oc_r >= 0.05:
-                    if oc_r < 0.14:
-                        # Only a distant ocean sliver is visible from inland: walk toward it
-                        # before declaring recovery so patrol doesn't resume marooned inland.
-                        self._walk_guarded(
-                            runtime,
-                            adapter,
-                            ("forward",),
-                            2.2,
-                            ocean_side=None,
-                            tracker=tracker,
-                            stop_on_front_ocean=True,
-                        )
+        def _eff_ocean(frame, oc, pr):
+            if frame is not None and getattr(frame, "ndim", 0) == 3 and oc.shape == frame.shape[:2]:
+                return extend_ocean_with_surf(frame, oc, pier_mask=pr)
+            return oc
+
+        def _scan_360(*, raised: bool = False) -> tuple[str | None, bool]:
+            total_steps = 12
+            step_dx = 240
+            exclude_top = 0.32 if raised else 0.0
+            immediate_min = 0.08 if raised else 0.05
+            sliver_min = 0.015
+            pitched_up = False
+            restored_pitch = False
+            best_step = 0
+            best_ratio = 0.0
+            best_frame = None
+            best_oc = None
+            locked_early = False
+
+            try:
+                if raised:
+                    for _ in range(3):
                         if runtime.stopped:
                             return (None, False)
-                        f2 = runtime.capture()
-                        oc2, _ = segment_coastal_scene(f2, tracker=tracker)
-                        if float(np.mean(oc2 > 0)) >= 0.05:
-                            f, oc = f2, oc2
-                    return (_align_side_on_ocean(f, oc), True)
-            return (None, False)
+                        relative_camera(runtime.controller, 0, -140)
+                        runtime.sleep(0.05)
+                    pitched_up = True
 
-        # 1. Clean in-place 360-degree camera scan first.
-        found_side, ok = _scan_360()
+                for step_idx in range(1, total_steps + 1):
+                    if runtime.stopped:
+                        return (None, False)
+                    relative_camera(runtime.controller, scan_sign * step_dx, 0)
+                    runtime.sleep(0.08)
+                    f = runtime.capture()
+                    oc, pr = segment_coastal_scene(f, tracker=tracker)
+                    eff_oc = _eff_ocean(f, oc, pr)
+                    oc_r = _ocean_scan_ratio(
+                        f,
+                        eff_oc,
+                        exclude_top_frac=exclude_top,
+                        filter_sky=raised,
+                    )
+                    if oc_r > best_ratio:
+                        best_ratio = oc_r
+                        best_step = step_idx
+                        best_frame = f
+                        best_oc = eff_oc
+                    if oc_r >= immediate_min:
+                        locked_early = True
+                        break
+
+                if not locked_early:
+                    if best_ratio < sliver_min or best_frame is None or best_oc is None:
+                        return (None, False)
+                    offset = _shortest_scan_step_offset(best_step, total_steps)
+                    turn_dir = scan_sign if offset >= 0 else -scan_sign
+                    for _ in range(abs(offset)):
+                        if runtime.stopped:
+                            return (None, False)
+                        relative_camera(runtime.controller, turn_dir * step_dx, 0)
+                        runtime.sleep(0.06)
+
+                if raised:
+                    if runtime.stopped:
+                        return (None, False)
+                    self._pitch_to_top_down(runtime, adapter, steps=5, dy_step=180)
+                    restored_pitch = True
+                    if runtime.stopped:
+                        return (None, False)
+                    self._walk_guarded(
+                        runtime,
+                        adapter,
+                        ("forward",),
+                        3.6,
+                        ocean_side=None,
+                        tracker=tracker,
+                        stop_on_ocean=True,
+                        stop_on_front_ocean=True,
+                    )
+                    if runtime.stopped:
+                        return (None, False)
+                    f2 = runtime.capture()
+                    oc2, pr2 = segment_coastal_scene(f2, tracker=tracker)
+                    eff2 = _eff_ocean(f2, oc2, pr2)
+                    if _ocean_scan_ratio(f2, eff2) >= 0.05:
+                        return (_align_side_on_ocean(f2, eff2), True)
+                    return (None, False)
+
+                if locked_early and best_ratio >= 0.14:
+                    return (_align_side_on_ocean(best_frame, best_oc), True)
+
+                # Distant ocean sliver (or 5%~14% edge strip): walk straight toward it before
+                # resuming patrol so we don't resume marooned inland.
+                self._walk_guarded(
+                    runtime,
+                    adapter,
+                    ("forward",),
+                    2.2 if locked_early else 2.8,
+                    ocean_side=None,
+                    tracker=tracker,
+                    stop_on_ocean=not locked_early,
+                    stop_on_front_ocean=True,
+                )
+                if runtime.stopped:
+                    return (None, False)
+                f2 = runtime.capture()
+                oc2, pr2 = segment_coastal_scene(f2, tracker=tracker)
+                eff2 = _eff_ocean(f2, oc2, pr2)
+                if _ocean_scan_ratio(f2, eff2) >= 0.05:
+                    return (_align_side_on_ocean(f2, eff2), True)
+                if locked_early:
+                    return (_align_side_on_ocean(best_frame, best_oc), True)
+                return (None, False)
+            finally:
+                if pitched_up and (not restored_pitch) and (not runtime.stopped):
+                    self._pitch_to_top_down(runtime, adapter, steps=5, dy_step=180)
+
+        # 1. Clean in-place 360-degree top-down camera scan first (with peak-sliver + surf lock).
+        found_side, ok = _scan_360(raised=False)
+        if ok or runtime.stopped:
+            return (found_side, ok)
+
+        # 1.2. If top-down view sees zero ocean (drifted inland), gently pitch up to a mid-horizon
+        #      3rd-person view (filtering out top/sky) and sweep 360 deg to spot distant coastline.
+        found_side, ok = _scan_360(raised=True)
         if ok or runtime.stopped:
             return (found_side, ok)
 

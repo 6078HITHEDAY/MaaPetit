@@ -1159,6 +1159,78 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
         self.assertTrue(released[0])
 
+    def test_reacquire_lost_coast_peak_sliver_and_raised_horizon_scan_ignore_sky(self) -> None:
+        # 1. Helper checks: sky-blue exclusion & shortest 360° step offset.
+        h, w = 100, 200
+        deep_sea_bgr = np.full((h, w, 3), (185, 115, 25), dtype=np.uint8)
+        bright_sky_bgr = np.full((h, w, 3), (250, 232, 200), dtype=np.uint8)
+        upper_only = np.zeros((h, w), dtype=np.uint8)
+        upper_only[:30, :] = 255
+        lower_patch = np.zeros((h, w), dtype=np.uint8)
+        lower_patch[40:70, 50:150] = 255
+
+        self.assertEqual(cf_mod._ocean_scan_ratio(deep_sea_bgr, upper_only, exclude_top_frac=0.32, filter_sky=True), 0.0)
+        self.assertEqual(cf_mod._ocean_scan_ratio(bright_sky_bgr, lower_patch, exclude_top_frac=0.32, filter_sky=True), 0.0)
+        self.assertGreater(cf_mod._ocean_scan_ratio(deep_sea_bgr, lower_patch, exclude_top_frac=0.32, filter_sky=True), 0.20)
+        self.assertEqual(cf_mod._shortest_scan_step_offset(10, 12), -2)
+        self.assertEqual(cf_mod._shortest_scan_step_offset(2, 12), 2)
+        self.assertEqual(cf_mod._shortest_scan_step_offset(12, 12), 0)
+
+        # 2. Case A: top-down 360° sees only a 2.5% sliver at step 10 -> turns shortest path (-2 steps), walks, locks.
+        action = cf_mod.CoastalFishingAction()
+        empty = np.zeros((h, w), dtype=np.uint8)
+        sliver = np.zeros((h, w), dtype=np.uint8)
+        sliver[:10, :50] = 255  # 500 / 20000 = 2.5%
+        close_oc = np.zeros((h, w), dtype=np.uint8)
+        close_oc[:, :80] = 255  # 40%
+        seg_a = [(empty, empty)] * 9 + [(sliver, empty)] + [(empty, empty)] * 2 + [(close_oc, empty)]
+        seg_a_iter = iter(seg_a)
+        cam_a: list[tuple[int, int]] = []
+        walks_a: list[tuple[str, ...]] = []
+        rt_a = SimpleNamespace(stopped=False, controller=object(), capture=lambda: deep_sea_bgr, sleep=lambda _s: None)
+        ad_a = SimpleNamespace(release=lambda: None, check=lambda: None)
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (cam_a.append((dx, dy)), True)[1]),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_a_iter)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="left"),
+            patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks_a.append(tuple(keys)) or "ocean"),
+        ):
+            side_a, ok_a = action._reacquire_lost_coast(rt_a, ad_a, "right", desired_offset_px=45.0, allow_map_return=False)
+        self.assertEqual((side_a, ok_a), ("left", True))
+        self.assertEqual(walks_a, [("forward",)])
+        # 12 scan steps (+240) + 2 reverse steps (-240) to reach step 10; never pitched up (dy == 0).
+        self.assertTrue(all(dy == 0 for _, dy in cam_a))
+        self.assertEqual([dx for dx, _ in cam_a[-2:]], [-240, -240])
+
+        # 3. Case B: top-down sees 0% ocean -> raises camera pitch, rejects bright sky on step 2,
+        #    locks distant deep-sea ocean on step 3, restores top-down pitch, walks straight to sea!
+        frame_seq = [deep_sea_bgr] * 12 + [deep_sea_bgr, bright_sky_bgr, deep_sea_bgr, deep_sea_bgr]
+        seg_b = (
+            [(empty, empty)] * 12
+            + [(empty, empty), (lower_patch, empty), (lower_patch, empty), (close_oc, empty)]
+        )
+        f_iter = iter(frame_seq)
+        s_iter = iter(seg_b)
+        cam_b: list[tuple[int, int]] = []
+        walks_b: list[tuple[str, ...]] = []
+        pitch_restores = [0]
+        rt_b = SimpleNamespace(stopped=False, controller=object(), capture=lambda: next(f_iter, deep_sea_bgr), sleep=lambda _s: None)
+        ad_b = SimpleNamespace(release=lambda: None, check=lambda: None)
+        with (
+            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (cam_b.append((dx, dy)), True)[1]),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(s_iter)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(action, "_pitch_to_top_down", side_effect=lambda *_a, **_kw: pitch_restores.__setitem__(0, pitch_restores[0] + 1)),
+            patch.object(action, "_walk_guarded", side_effect=lambda _rt, _ad, keys, *_a, **_kw: walks_b.append(tuple(keys)) or "ocean"),
+        ):
+            side_b, ok_b = action._reacquire_lost_coast(rt_b, ad_b, "left", desired_offset_px=45.0, allow_map_return=False)
+        self.assertEqual((side_b, ok_b), ("right", True))
+        self.assertTrue(any(dy < 0 for _, dy in cam_b))  # gently pitched up for horizon sweep
+        self.assertEqual(pitch_restores[0], 1)  # restored full top-down before walking
+        self.assertEqual(walks_b, [("forward",)])
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
