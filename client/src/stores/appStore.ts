@@ -1582,7 +1582,7 @@ export const useAppStore = create<AppState>()(
         devMode: config.settings.devMode ?? false,
         tcpCompatMode: config.settings.tcpCompatMode ?? false,
         allowLanAccess: config.settings.allowLanAccess ?? false,
-        webServerEnabled: config.settings.webServerEnabled ?? true,
+        webServerEnabled: config.settings.webServerEnabled ?? false,
         webServerPort: config.settings.webServerPort ?? 12701,
         autoStartInstanceId: config.settings.autoStartInstanceId,
         autoRunOnLaunch: config.settings.autoRunOnLaunch ?? false,
@@ -2142,7 +2142,7 @@ export const useAppStore = create<AppState>()(
     setAllowLanAccess: (enabled) => set({ allowLanAccess: enabled }),
 
     // Web 服务器启用开关（默认 true，需重启生效）
-    webServerEnabled: true,
+    webServerEnabled: false,
     setWebServerEnabled: (enabled) => set({ webServerEnabled: enabled }),
 
     // Web 服务器端口（默认 12701，需重启生效）
