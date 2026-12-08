@@ -421,7 +421,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
     def test_pier_bypass_returns_seaward_before_failing_after_inland_detour(self) -> None:
         action = cf_mod.CoastalFishingAction()
-        walk_calls: list[tuple[tuple[str, ...], bool]] = []
+        walk_calls: list[tuple[tuple[str, ...], bool, bool]] = []
 
         class _FakeRuntime:
             stopped = False
@@ -448,8 +448,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def _up(self, _key):
                 pass
 
-        # Pier ramp extending all the way left (ocean_side="right"): Phase 1 walks inland >3.0s
-        # with zero ocean visible -> aborts early and walks back seaward ("right") onto shore lane.
+        # Pier ramp extending all the way left (ocean_side="right"): Phase 1 walks diagonally inland
+        # with zero ocean visible until lateral abort budget triggers -> aborts early and retraces
+        # diagonally backward+seaward ("backward", "right") with stop_on_pier=True so it never climbs
+        # straight sideways onto the wooden pier ramp.
         wide_pier = np.zeros((720, 1280), dtype=np.uint8)
         wide_pier[120:320, :780] = 255
         empty_oc = np.zeros((720, 1280), dtype=np.uint8)
@@ -460,7 +462,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_now[0]
 
         def _fake_walk(_rt, _ad, keys, _dur, **kw):
-            walk_calls.append((tuple(keys), bool(kw.get("stop_on_shore_lane"))))
+            walk_calls.append((tuple(keys), bool(kw.get("stop_on_shore_lane")), bool(kw.get("stop_on_pier"))))
             return "ocean"
 
         with (
@@ -479,7 +481,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertFalse(ok)
-        self.assertEqual(walk_calls, [(("right",), True)])
+        self.assertEqual(walk_calls, [(("backward", "right"), True, True)])
 
     def test_pier_bypass_backs_straight_down_ramp_when_already_on_pier_deck(self) -> None:
         action = cf_mod.CoastalFishingAction()
@@ -636,6 +638,92 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertIn(frozenset({"forward", "right"}), snapshots)
         self.assertIn(frozenset({"forward"}), snapshots)
         self.assertIn(frozenset({"forward", "left"}), snapshots)
+
+    def test_pier_bypass_finishes_wide_ramp_without_premature_abort_onto_deck(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        snapshots: list[frozenset[str]] = []
+        active: set[str] = set()
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                snapshots.append(frozenset(active))
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                active.clear()
+
+            def _down(self, key):
+                active.add(key)
+
+            def _up(self, key):
+                active.discard(key)
+
+        # Reproduce exact wide-ramp right-ocean geometry: 3.5s of diagonal forward+left with
+        # ocean ratio ~2.3% (< 4%) must NOT trigger premature inland_moved_s >= 3.0 abort into
+        # pure right strafe onto the ramp; once pier_left_x clears 715px it walks straight forward
+        # then diagonally forward+right back onto the shoreline.
+        tiny_right_oc = np.zeros((720, 1280), dtype=np.uint8)
+        tiny_right_oc[:200, 1175:] = 255  # ~2.3% ocean ratio
+        shore_right_oc = np.zeros((720, 1280), dtype=np.uint8)
+        shore_right_oc[:, 800:] = 255
+
+        p_overlap = np.zeros((720, 1280), dtype=np.uint8)
+        p_overlap[195:505, 560:1270] = 255  # overlapping player_x=640
+        p_cleared_x = np.zeros((720, 1280), dtype=np.uint8)
+        p_cleared_x[195:505, 725:1270] = 255  # cleared ramp tip (clr = 85 >= 75)
+        p_behind = np.zeros((720, 1280), dtype=np.uint8)
+        p_behind[480:700, 725:1270] = 255
+        p_empty = np.zeros((720, 1280), dtype=np.uint8)
+
+        seq = iter([
+            (tiny_right_oc, p_overlap),    # t=0.5 -> fwd+left
+            (tiny_right_oc, p_overlap),    # t=1.0
+            (tiny_right_oc, p_overlap),    # t=1.5
+            (tiny_right_oc, p_overlap),    # t=2.0
+            (tiny_right_oc, p_overlap),    # t=2.5
+            (tiny_right_oc, p_overlap),    # t=3.0
+            (tiny_right_oc, p_overlap),    # t=3.5 (effective lateral = 2.45s < 4.0s!)
+            (tiny_right_oc, p_cleared_x),  # t=4.0 -> switches to pure forward!
+            (tiny_right_oc, p_behind),     # t=4.5 -> trailing_passed -> Phase 2!
+            (tiny_right_oc, p_behind),     # Phase 2 tick 1 -> forward+right!
+            (shore_right_oc, p_empty),     # Phase 2 tick 2 -> reacquired!
+        ])
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.50
+            return t_now[0]
+
+        with (
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (shore_right_oc, p_empty))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "right",
+                desired_offset_px=55.0,
+                near_feet_px=0,
+            )
+
+        self.assertTrue(ok)
+        self.assertNotIn(frozenset({"right"}), snapshots)
+        self.assertIn(frozenset({"forward", "left"}), snapshots)
+        self.assertIn(frozenset({"forward"}), snapshots)
+        self.assertIn(frozenset({"forward", "right"}), snapshots)
 
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod

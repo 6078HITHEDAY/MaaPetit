@@ -1074,6 +1074,7 @@ class CoastalFishingAction(CustomAction):
         stop_on_ocean: bool = False,
         stop_on_front_ocean: bool = False,
         stop_on_shore_lane: bool = False,
+        stop_on_pier: bool = False,
         desired_offset_px: float = 45.0,
         stop_if_ocean_lost: bool = False,
         min_ocean_ratio: float = 0.06,
@@ -1104,10 +1105,14 @@ class CoastalFishingAction(CustomAction):
                     return "stopped"
                 cur_f = runtime.capture()
                 oc = None
-                if stop_on_ocean or stop_on_front_ocean or stop_on_shore_lane:
+                if stop_on_ocean or stop_on_front_ocean or stop_on_shore_lane or stop_on_pier:
                     oc, pier_m = segment_coastal_scene(cur_f, tracker=tracker)
                     oh, ow = oc.shape[:2]
                     front_corridor = oc[: int(oh * 0.58), int(ow * 0.25) : int(ow * 0.75)]
+                    if stop_on_pier and pier_m is not None:
+                        p_guard = analyze_pier_obstacle(pier_m)
+                        if p_guard.near_feet_px >= 2500 or p_guard.blocking_center:
+                            return "stalled"
                     if stop_on_front_ocean and _ahead_corridor_water_ratio(oc) >= 0.22:
                         return "ocean"
                     if stop_on_shore_lane and ocean_side in ("left", "right"):
@@ -1726,7 +1731,8 @@ class CoastalFishingAction(CustomAction):
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
                 if inland_b in held_set and mot >= 1.3:
-                    inland_moved_s += dt
+                    # Diagonal (`forward + inland`) moves ~0.7x sideways per second compared to pure strafe.
+                    inland_moved_s += dt * (0.7 if fwd_b in held_set else 1.0)
 
                 has_pier = p_st.total_px >= 3500
                 if has_pier and p_st.pier_bottom_y is not None and p_st.pier_bottom_y >= 310.0:
@@ -1749,7 +1755,15 @@ class CoastalFishingAction(CustomAction):
                     break
 
                 # Stop early before marching deep into an inland village/forest behind a wide pier.
-                if inland_moved_s >= 3.0 and float(np.mean(oc_c > 0)) < 0.04:
+                # Only trigger while still actively moving inland (never once we already cleared the
+                # ramp tip and switched to pure forward), and allow ~4.0s of effective lateral travel
+                # while the pier is still visible beside us so wide ramps finish rounding cleanly.
+                inland_abort_s = 4.0 if has_pier else 3.0
+                if (
+                    inland_b in held_set
+                    and inland_moved_s >= inland_abort_s
+                    and float(np.mean(oc_c > 0)) < 0.04
+                ):
                     stalled = True
                     break
 
@@ -1783,15 +1797,19 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped or stalled or not cleared_pier:
                 _set_keys(set())
                 if (not runtime.stopped) and inland_moved_s >= 0.45:
+                    # Retrace diagonally (`backward + seaward`) back onto the approach sand rather than
+                    # stepping pure sideways from the ramp tip (which walks straight up onto the pier deck),
+                    # and abort immediately if feet approach the pier mask.
                     self._walk_guarded(
                         runtime,
                         adapter,
-                        (seaward_key,),
+                        ("backward", seaward_key),
                         min(2.2, inland_moved_s),
                         ocean_side=ocean_side,
                         tracker=tracker,
                         stop_on_front_ocean=True,
                         stop_on_shore_lane=True,
+                        stop_on_pier=True,
                         desired_offset_px=desired_offset_px,
                         step_s=0.10,
                         stall_confirm_ticks=3,
