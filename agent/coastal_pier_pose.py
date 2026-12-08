@@ -74,24 +74,32 @@ def pier_world_delta_to_keys(
     dx_w: float,
     dy_w: float,
     yaw_deg: float,
+    *,
+    keep_forward: bool = False,
 ) -> tuple[str, ...]:
-    """Quantize a pier-world vector `(dx_w, dy_w)` into 8-way camera-relative WASD key names."""
+    """Quantize a pier-world vector `(dx_w, dy_w)` into 8-way camera-relative WASD key names.
+
+    When `keep_forward=True` (normal sand bypass legs off the deck), widens the forward-diagonal
+    sectors up to `+-82°` so mild camera yaw jitter never snaps diagonal `W+A`/`W+D` into pure
+    sideways `A`/`D` marching straight inland.
+    """
     mr, mf = pier_world_delta_to_camera(dx_w, dy_w, yaw_deg)
     if math.hypot(mr, mf) < 1e-3:
         return ()
     # Angle in degrees clockwise from camera-forward (`0` = forward, `+90` = right, `-90` = left).
     ang = math.degrees(math.atan2(mr, mf))
+    diag_limit = 82.0 if keep_forward else 67.5
     if -22.5 <= ang <= 22.5:
         return ("forward",)
-    if 22.5 < ang <= 67.5:
+    if 22.5 < ang <= diag_limit:
         return ("forward", "right")
-    if 67.5 < ang <= 112.5:
+    if diag_limit < ang <= 112.5:
         return ("right",)
     if 112.5 < ang <= 157.5:
         return ("backward", "right")
-    if -67.5 <= ang < -22.5:
+    if -diag_limit <= ang < -22.5:
         return ("forward", "left")
-    if -112.5 <= ang < -67.5:
+    if -112.5 <= ang < -diag_limit:
         return ("left",)
     if -157.5 <= ang < -112.5:
         return ("backward", "left")
@@ -112,29 +120,32 @@ def plan_pier_bypass_waypoints(
 ) -> list[tuple[float, float]]:
     """Return ordered `(x, y)` pier-world waypoints to smoothly bypass the pier on open sand.
 
-    - `ocean_side == "right"`: travels in `+Y` (`WP1=(-58, -95) -> WP2=(-58, +165) -> WP3=(+160, +380)`).
-    - `ocean_side == "left"`: travels in `-Y` (`WP1=(-58, +155) -> WP2=(-58, -135) -> WP3=(+220, -390)`).
+    All waypoints lie strictly inside the verified 23-keyframe atlas visibility zone (safe sand
+    corridor `x = -32` clears the wooden ramp tip at `x = 0` while keeping the entire ramp in
+    view for continuous SIFT tracking):
+    - `ocean_side == "right"`: travels in `+Y` (`WP1=(-32, -90) -> WP2=(-32, +105) -> WP3=(+185, +210)`).
+    - `ocean_side == "left"`: travels in `-Y` (`WP1=(-32, +115) -> WP2=(-32, -95) -> WP3=(+210, -280)`).
     - If `start_pose` is already on the raised wooden ramp/deck, prepends a straight ramp-exit
-      waypoint `(-70, 10)` so the player walks cleanly down the ramp centerline onto sand first.
+      waypoint `(-50, 10)` so the player walks cleanly down the ramp centerline onto sand first.
     """
     wps: list[tuple[float, float]] = []
     if is_pose_on_pier_deck(start_pose):
-        wps.append((-70.0, 10.0))
+        wps.append((-50.0, 10.0))
 
     if ocean_side == "right":
         # Patrol advances toward +Y (north).
-        if not (start_pose.y >= -80.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
-            wps.append((-58.0, -95.0))
-        if start_pose.y < 155.0:
-            wps.append((-58.0, 165.0))
-        wps.append((160.0, 380.0))
+        if not (start_pose.y >= -80.0 and start_pose.x <= -18.0) and not is_pose_on_pier_deck(start_pose):
+            wps.append((-32.0, -90.0))
+        if start_pose.y < 100.0:
+            wps.append((-32.0, 105.0))
+        wps.append((185.0, 210.0))
     else:
         # Patrol advances toward -Y (south, passing clear of the white sun umbrella).
-        if not (start_pose.y <= 145.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
-            wps.append((-58.0, 155.0))
-        if start_pose.y > -125.0:
-            wps.append((-58.0, -135.0))
-        wps.append((220.0, -390.0))
+        if not (start_pose.y <= 105.0 and start_pose.x <= -18.0) and not is_pose_on_pier_deck(start_pose):
+            wps.append((-32.0, 115.0))
+        if start_pose.y > -90.0:
+            wps.append((-32.0, -95.0))
+        wps.append((210.0, -280.0))
     return wps
 
 

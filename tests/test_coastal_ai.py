@@ -848,14 +848,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             ("forward", "left"),
         )
 
-        # On-deck pose prepends straight ramp-exit waypoint (-70, 10) -> pure left down ramp at yaw=0!
+        # On-deck pose prepends straight ramp-exit waypoint (-50, 10) -> pure left down ramp at yaw=0!
         p_deck = pp.PierPose(x=98.0, y=-10.0, yaw_deg=0.0, inliers=15, keyframe="v1_0220")
         self.assertTrue(pp.is_pose_on_pier_deck(p_deck))
         wps_deck = pp.plan_pier_bypass_waypoints("right", p_deck)
-        self.assertEqual(wps_deck[0], (-70.0, 10.0))
+        self.assertEqual(wps_deck[0], (-50.0, 10.0))
         self.assertEqual(
             pp.pier_world_delta_to_keys(wps_deck[0][0] - p_deck.x, wps_deck[0][1] - p_deck.y, 0.0),
             ("left",),
+        )
+        # Mild yaw tilt on sand bypass leg with keep_forward=True keeps W held (never snaps pure sideways inland).
+        self.assertEqual(
+            pp.pier_world_delta_to_keys(-260.0, -100.0, 175.0, keep_forward=True),
+            ("forward", "right"),
         )
 
     def test_pier_bypass_with_3dof_pose_tracks_waypoints_and_hands_off_on_exit(self) -> None:

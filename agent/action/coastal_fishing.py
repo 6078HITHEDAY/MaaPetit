@@ -1682,6 +1682,7 @@ class CoastalFishingAction(CustomAction):
                 wps[0][0] - init_pose.x,
                 wps[0][1] - init_pose.y,
                 init_pose.yaw_deg,
+                keep_forward=not is_pose_on_pier_deck(init_pose),
             )
             init_want = {
                 b
@@ -1734,11 +1735,11 @@ class CoastalFishingAction(CustomAction):
                         tx, ty = wps[wp_idx]
                         dist = math.hypot(tx - pose.x, ty - pose.y)
                         cleared_axis = (
-                            pose.x <= -22.0
+                            pose.x <= -15.0
                             and not is_pose_on_pier_deck(pose)
                             and (
-                                (ocean_side == "right" and pose.y >= ty - 10.0)
-                                or (ocean_side == "left" and pose.y <= ty + 10.0)
+                                (ocean_side == "right" and pose.y >= ty - 12.0)
+                                or (ocean_side == "left" and pose.y <= ty + 12.0)
                             )
                         )
                         if dist <= 55.0 or cleared_axis:
@@ -1766,7 +1767,12 @@ class CoastalFishingAction(CustomAction):
                             break
 
                     tx, ty = wps[wp_idx]
-                    key_names = pier_world_delta_to_keys(tx - pose.x, ty - pose.y, pose.yaw_deg)
+                    key_names = pier_world_delta_to_keys(
+                        tx - pose.x,
+                        ty - pose.y,
+                        pose.yaw_deg,
+                        keep_forward=not is_pose_on_pier_deck(pose),
+                    )
                     want = {
                         b
                         for k in key_names
@@ -1780,6 +1786,16 @@ class CoastalFishingAction(CustomAction):
                         last_valid_keys = set(want)
                 else:
                     pose_miss_ticks += 1
+                    passed_ramp = (
+                        last_pose.x <= -12.0
+                        and not is_pose_on_pier_deck(last_pose)
+                        and (
+                            (ocean_side == "right" and last_pose.y >= 40.0)
+                            or (ocean_side == "left" and last_pose.y <= -40.0)
+                        )
+                    )
+                    if passed_ramp and wp_idx < len(wps) - 1:
+                        wp_idx = len(wps) - 1
                     on_return_leg = wp_idx == len(wps) - 1
                     if on_return_leg:
                         if (
@@ -1788,7 +1804,7 @@ class CoastalFishingAction(CustomAction):
                         ) and not pier_in_side_front:
                             reacquired = True
                             break
-                        # Pier naturally scrolled off screen after clearing WP2 -> hold diagonal return!
+                        # Pier naturally scrolled off screen after clearing ramp -> hold diagonal return!
                         _set_keys({fwd_b} if pier_in_side_front else {fwd_b, seaward_b})
                     elif pose_miss_ticks <= 5 and last_valid_keys:
                         _set_keys(last_valid_keys)
