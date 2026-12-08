@@ -792,8 +792,8 @@ class CoastalFishingAction(CustomAction):
         runtime: Runtime,
         adapter: ForegroundInput,
         *,
-        steps: int = 7,
-        dy_step: int = 200,
+        steps: int = 12,
+        dy_step: int = 240,
     ) -> None:
         """Push third-person camera pitch smoothly down to the maximum top-down angle."""
         adapter.check()
@@ -1303,7 +1303,7 @@ class CoastalFishingAction(CustomAction):
             nonlocal restored_pitch
             if total_up_dy <= 0 or restored_pitch or runtime.stopped:
                 return
-            restore_steps = max(5, int(math.ceil((total_up_dy + 400) / 200.0)))
+            restore_steps = max(8, int(math.ceil((total_up_dy + 600) / 200.0)))
             self._pitch_to_top_down(runtime, adapter, steps=restore_steps, dy_step=200)
             restored_pitch = True
 
@@ -1529,7 +1529,7 @@ class CoastalFishingAction(CustomAction):
                 f_turn = runtime.capture()
                 oc_turn, _ = segment_coastal_scene(f_turn, tracker=tracker)
                 if float(np.mean(oc_turn > 0)) >= 0.05:
-                    self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=160)
+                    self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=220)
                     return (_align_side_on_ocean(f_turn, oc_turn), True)
 
             walk_res = self._walk_guarded(
@@ -1546,7 +1546,7 @@ class CoastalFishingAction(CustomAction):
             if walk_res == "ocean":
                 f_hit = runtime.capture()
                 oc_hit, _ = segment_coastal_scene(f_hit, tracker=tracker)
-                self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=160)
+                self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=220)
                 return (_align_side_on_ocean(f_hit, oc_hit), True)
             if walk_res == "stalled":
                 # Blocked by a boulder/tree/fence: immediately back off and sidestep around it.
@@ -1575,7 +1575,7 @@ class CoastalFishingAction(CustomAction):
                 if strafe_res == "ocean":
                     f_hit = runtime.capture()
                     oc_hit, _ = segment_coastal_scene(f_hit, tracker=tracker)
-                    self._pitch_to_top_down(runtime, adapter, steps=3, dy_step=160)
+                    self._pitch_to_top_down(runtime, adapter, steps=6, dy_step=220)
                     return (_align_side_on_ocean(f_hit, oc_hit), True)
 
         return (None, False)
@@ -1991,6 +1991,7 @@ class CoastalFishingAction(CustomAction):
                     cur_f,
                     ocean_mask=oc_c,
                     hint_xy=(last_pose.x, last_pose.y),
+                    ocean_side=ocean_side,
                 )
                 if pose is not None:
                     last_pose = pose
@@ -2157,7 +2158,7 @@ class CoastalFishingAction(CustomAction):
         pier_loc = get_coastal_pier_localizer()
         if pier_loc is not None and pier_loc.ready and not runtime.stopped:
             probe_f = init_frame if init_frame is not None else runtime.capture()
-            init_pose = pier_loc.estimate_pose(probe_f, ocean_mask=init_ocean)
+            init_pose = pier_loc.estimate_pose(probe_f, ocean_mask=init_ocean, ocean_side=ocean_side)
             if init_pose is not None:
                 pose_outcome = self._bypass_pier_with_pose(
                     runtime,
@@ -2298,9 +2299,16 @@ class CoastalFishingAction(CustomAction):
                 elif clr is not None and (
                     clr < hug_min_x or (clr < clear_margin_x and inland_b in held_set)
                 ):
-                    # Always glide diagonally (`forward + inland`) around the pier rather than
-                    # dropping `forward` into a pure sideways shuffle.
-                    want = {fwd_b, inland_b}
+                    # Glide diagonally (`forward + inland`) by default, dropping `forward` into
+                    # pure inland sidestep only when a close wide ramp extends far beyond the 45-deg
+                    # diagonal clearance cone (or diagonal motion just stalled against the ramp wall).
+                    wide_wall_ahead = (
+                        clr <= -220.0
+                        and p_st.pier_bottom_y is not None
+                        and p_st.pier_bottom_y >= 240.0
+                    )
+                    stalled_against_pier = stall_ticks >= 2 and clr < hug_min_x
+                    want = {inland_b} if (wide_wall_ahead or stalled_against_pier) else {fwd_b, inland_b}
                 else:
                     # Horizontally clear of the ramp tip -> walk straight past the pier!
                     want = {fwd_b}
@@ -3139,8 +3147,8 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped:
                 return False
 
-            # Lock camera down to full top-down angle and detect initial ocean side.
-            self._pitch_to_top_down(runtime, adapter, steps=7, dy_step=200)
+            # Lock camera down to full top-down angle (generous stroke for low-DPI mice) and detect initial ocean side.
+            self._pitch_to_top_down(runtime, adapter, steps=12, dy_step=240)
             if runtime.stopped:
                 return False
 

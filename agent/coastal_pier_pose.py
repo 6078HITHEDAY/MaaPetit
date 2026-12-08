@@ -297,6 +297,7 @@ class CoastalPierLocalizer:
         *,
         ocean_mask: np.ndarray | None = None,
         hint_xy: tuple[float, float] | None = None,
+        ocean_side: str | None = None,
         min_inliers: int = 10,
     ) -> PierPose | None:
         """Estimate exact player world pose `(x, y, yaw_deg)` in unified wooden-pier coordinates."""
@@ -307,11 +308,16 @@ class CoastalPierLocalizer:
             if qdesc is None or len(qpts) < min_inliers:
                 return None
 
-            ordered = self._keyframes
+            if ocean_side == "right":
+                ordered = [k for k in self._keyframes if abs(k[1][2]) <= 100.0] or self._keyframes
+            elif ocean_side == "left":
+                ordered = [k for k in self._keyframes if abs(k[1][2]) >= 80.0] or self._keyframes
+            else:
+                ordered = self._keyframes
             if hint_xy is not None:
                 hx, hy = float(hint_xy[0]), float(hint_xy[1])
                 ordered = sorted(
-                    self._keyframes,
+                    ordered,
                     key=lambda k: (k[1][0] - hx) ** 2 + (k[1][1] - hy) ** 2,
                 )
 

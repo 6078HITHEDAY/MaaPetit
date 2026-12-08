@@ -1807,6 +1807,130 @@ class TestCoastalAIHelpers(unittest.TestCase):
             with patch.dict(os.environ, {"MAAFW_BINARY_PATH": tmp}):
                 self.assertEqual(ort_mod.find_onnxruntime_dll(), dll)
 
+    def test_pier_localizer_multi_lighting_atlas_and_ocean_side_filter(self) -> None:
+        import coastal_pier_pose as pp
+
+        loc = pp.CoastalPierLocalizer()
+        self.assertTrue(loc.ready)
+        self.assertGreaterEqual(loc.keyframe_count, 40)
+
+        # Verify hemisphere filtering only queries matching ocean_side keyframes.
+        queried_names: list[str] = []
+        fake_pts = np.zeros((20, 2), dtype=np.float32)
+        fake_desc = np.zeros((20, 128), dtype=np.float32)
+
+        def _rec_match(_qp, _qd, kf, **_kw):
+            queried_names.append(kf[0])
+            return None
+
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=(fake_pts, fake_desc)),
+            patch.object(loc, "_match_keyframe", side_effect=_rec_match),
+        ):
+            loc.estimate_pose(np.zeros((720, 1280, 3), dtype=np.uint8), ocean_side="left")
+        left_count = len(queried_names)
+        self.assertGreater(left_count, 0)
+        self.assertLess(left_count, loc.keyframe_count)
+        kf_yaws = {k[0]: k[1][2] for k in loc._keyframes}
+        self.assertTrue(all(abs(kf_yaws[n]) >= 80.0 for n in queried_names))
+
+        queried_names.clear()
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=(fake_pts, fake_desc)),
+            patch.object(loc, "_match_keyframe", side_effect=_rec_match),
+        ):
+            loc.estimate_pose(np.zeros((720, 1280, 3), dtype=np.uint8), ocean_side="right")
+        self.assertGreater(len(queried_names), 0)
+        self.assertLess(len(queried_names), loc.keyframe_count)
+        self.assertTrue(all(abs(kf_yaws[n]) <= 100.0 for n in queried_names))
+
+    def test_pier_2d_fallback_sidesteps_wide_close_ramp_wall_and_recovers(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        snapshots: list[frozenset[str]] = []
+        active: set[str] = set()
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                snapshots.append(frozenset(active))
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                active.clear()
+
+            def _down(self, key):
+                active.add(key)
+
+            def _up(self, key):
+                active.discard(key)
+
+        tiny_ocean = np.zeros((720, 1280), dtype=np.uint8)
+        tiny_ocean[:180, :180] = 255
+        full_ocean = np.zeros((720, 1280), dtype=np.uint8)
+        full_ocean[:, :480] = 255
+
+        # Wide close ramp extending to x=960 (clr = 640 - 960 = -320 <= -220, bottom_y = 280 >= 240):
+        # 45-deg forward+right would smash straight into the ramp wall -> must step pure {"right"} first!
+        p_wide_wall = np.zeros((720, 1280), dtype=np.uint8)
+        p_wide_wall[20:285, 40:965] = 255
+        p_cleared = np.zeros((720, 1280), dtype=np.uint8)
+        p_cleared[140:340, 40:540] = 255
+        p_behind = np.zeros((720, 1280), dtype=np.uint8)
+        p_behind[500:700, 40:520] = 255
+        p_empty = np.zeros((720, 1280), dtype=np.uint8)
+
+        seq = iter([
+            (tiny_ocean, p_wide_wall),
+            (tiny_ocean, p_cleared),
+            (tiny_ocean, p_behind),
+            (tiny_ocean, p_behind),
+            (full_ocean, p_empty),
+        ])
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.50
+            return t_now[0]
+
+        with (
+            patch.object(cf_mod, "get_coastal_pier_localizer", return_value=None),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (full_ocean, p_empty))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "left",
+                desired_offset_px=55.0,
+                near_feet_px=0,
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(snapshots[0], frozenset({"right"}))
+        self.assertIn(frozenset({"forward"}), snapshots)
+
+    def test_pitch_to_top_down_default_stroke_covers_low_dpi_mice(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        moves: list[tuple[int, int]] = []
+        rt = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None)
+        ad = SimpleNamespace(check=lambda: None)
+        with patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]):
+            action._pitch_to_top_down(rt, ad)
+        total_dy = sum(dy for _, dy in moves)
+        self.assertGreaterEqual(total_dy, 2400)
+
 
 if __name__ == "__main__":
     unittest.main()
