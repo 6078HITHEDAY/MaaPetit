@@ -95,7 +95,10 @@ DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
     "逛街",
     "商店",
     "购买",
+    "买点什么",
+    "买东西",
     "出售",
+    "卖东西",
     "菜价",
     "开石",
     "扩建",
@@ -105,6 +108,7 @@ DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
     "没什么事",
     "有其他的事",
     "下次再说",
+    "下次再来",
     "先不了",
     "再见",
     # 进食确认对话，避免自动对话误点继续食用浪费食物
@@ -114,7 +118,7 @@ DEFAULT_DIALOGUE_CHOICE_BLACKLIST: tuple[str, ...] = (
 )
 _KEYWORD_SPLIT_RE = re.compile(r"[,，、;；\s]+")
 _PICKUP_SEP_RE = re.compile(r"[\s·•:：]+")
-_CHOICE_NORM_RE = re.compile(r"[\s·•:：，,。.!！?？~～]+")
+_CHOICE_NORM_RE = re.compile(r"[\s·•:：，,。.!！?？~～…]+")
 
 
 def _normalize_pickup_text(text: str) -> str:
@@ -615,7 +619,43 @@ class DialogueDetector:
         return float(ink.mean()) >= MIN_BUBBLE_TEXT_RATIO
 
     @staticmethod
+    def _extract_pill_boxes(
+        mask: np.ndarray,
+        *,
+        min_h: int,
+        max_h: int,
+        min_row_px: int = 32,
+    ) -> list[tuple[int, int, int, int]]:
+        """Extract capsule bounding boxes from a flat UI-color mask, splitting thin 3D-scenery bridges."""
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+        boxes: list[tuple[int, int, int, int]] = []
+        for i in range(1, count):
+            x, y, w, h, area = stats[i]
+            if w < 85:
+                continue
+            if min_h <= h <= max_h and area / float(w * h) >= 0.50:
+                boxes.append((int(x), int(y), int(w), int(h)))
+                continue
+            if h > max_h or area / float(w * h) < 0.50:
+                # Shaded 3D scenery (e.g. dark wall shadows behind shop options) can produce a
+                # narrow vertical iso-contour ribbon bridging stacked pills or merging a pill into
+                # the background. Prune narrow bridge rows inside this component and re-segment.
+                comp = labels[y : y + h, x : x + w] == i
+                thin_rows = comp.sum(axis=1) < min_row_px
+                if not np.any(thin_rows):
+                    continue
+                pruned = comp.astype(np.uint8)
+                pruned[thin_rows, :] = 0
+                sub_count, _, sub_stats, _ = cv2.connectedComponentsWithStats(pruned)
+                for j in range(1, sub_count):
+                    sx, sy, sw, sh, sarea = sub_stats[j]
+                    if sw >= 85 and min_h <= sh <= max_h and sarea / float(sw * sh) >= 0.50:
+                        boxes.append((int(x + sx), int(y + sy), int(sw), int(sh)))
+        return boxes
+
+    @classmethod
     def _find_choice_pills(
+        cls,
         frame: np.ndarray,
         *,
         vertical_scale: float = 1.0,
@@ -637,26 +677,22 @@ class DialogueDetector:
         # 1. Golden quest / task completion pills (e.g. "家具做好了！", "关于友邻服饰。").
         # Tight tolerance (±4 around flat UI fill [106, 211, 244]) keeps the capsule cleanly
         # separated from shaded yellow 3D scenery (like cottage doors) behind it.
-        gold = (np.abs(b - 106) <= 4) & (np.abs(g - 211) <= 4) & (np.abs(r - 244) <= 4)
-        count, _, stats, _ = cv2.connectedComponentsWithStats(gold.astype(np.uint8))
-        for i in range(1, count):
-            x, y, w, h, area = stats[i]
-            if w >= 85 and min_h <= h <= max_h and area / float(w * h) >= 0.50:
-                patch = roi[y : y + h, x : x + w]
-                dark = (patch[:, :, 0] < 120) & (patch[:, :, 1] < 120) & (patch[:, :, 2] < 130)
-                if float(dark.mean()) >= 0.015:
-                    found.append((0, int(x + cx), int(y + cy), int(w), int(h)))
+        gold = ((np.abs(b - 106) <= 4) & (np.abs(g - 211) <= 4) & (np.abs(r - 244) <= 4)).astype(np.uint8)
+        for x, y, w, h in cls._extract_pill_boxes(gold, min_h=min_h, max_h=max_h):
+            patch = roi[y : y + h, x : x + w]
+            dark = (patch[:, :, 0] < 120) & (patch[:, :, 1] < 120) & (patch[:, :, 2] < 130)
+            if float(dark.mean()) >= 0.015:
+                found.append((0, int(x + cx), int(y + cy), int(w), int(h)))
 
         # 2. Standard charcoal choice pills (1-line and 2-line).
-        charcoal = (np.abs(b - 42) <= 14) & (np.abs(g - 46) <= 14) & (np.abs(r - 53) <= 14)
-        count, _, stats, _ = cv2.connectedComponentsWithStats(charcoal.astype(np.uint8))
-        for i in range(1, count):
-            x, y, w, h, area = stats[i]
-            if w >= 85 and min_h <= h <= max_h and area / float(w * h) >= 0.50:
-                patch = roi[y : y + h, x : x + w]
-                white = (patch[:, :, 0] > 190) & (patch[:, :, 1] > 190) & (patch[:, :, 2] > 190)
-                if float(white.mean()) >= 0.015:
-                    found.append((1, int(x + cx), int(y + cy), int(w), int(h)))
+        # Tight tolerance (±5 around flat UI fill [42, 46, 53]) plus thin-bridge pruning keeps
+        # stacked choice pills cleanly separated from dark shaded 3D interiors (e.g. Glen's shop).
+        charcoal = ((np.abs(b - 42) <= 5) & (np.abs(g - 46) <= 5) & (np.abs(r - 53) <= 5)).astype(np.uint8)
+        for x, y, w, h in cls._extract_pill_boxes(charcoal, min_h=min_h, max_h=max_h):
+            patch = roi[y : y + h, x : x + w]
+            white = (patch[:, :, 0] > 190) & (patch[:, :, 1] > 190) & (patch[:, :, 2] > 190)
+            if float(white.mean()) >= 0.015:
+                found.append((1, int(x + cx), int(y + cy), int(w), int(h)))
 
         found.sort(key=lambda item: (item[0], item[2]))
         return [(x, y, w, h) for _, x, y, w, h in found]

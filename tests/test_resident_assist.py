@@ -1079,6 +1079,57 @@ class TestAutoDialogueHighFrequencyBurst(unittest.TestCase):
         self.assertEqual(len(adv_times), 1, f"should advance reply once without stray F on old question: {adv_times}")
         self.assertTrue(0.38 <= adv_times[0] <= 0.45, f"reply advance should happen rapidly after 0.38: {adv_times}")
 
+    def test_choice_pills_separate_from_dark_shaded_wall_and_protect_shop_menu(self) -> None:
+        from daily.exploration import (
+            DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
+            DialogueDetector,
+            QUOTE_ROI,
+            match_dialogue_choice_blacklist,
+        )
+
+        detector = DialogueDetector()
+        if not detector.ready or detector._quote_template is None:
+            self.skipTest("dialogue templates missing")
+
+        # Simulate Glen's shop: dark shaded wall behind top two pills (both ±10 dark background
+        # AND a narrow 6px vertical iso-contour ribbon within ±4 of [42, 46, 53] bridging pills 1-2).
+        frame = np.full((720, 1280, 3), (48, 56, 63), dtype=np.uint8)
+        frame[200:405, 898:904] = (43, 47, 54)  # thin vertical wall shadow ribbon crossing pill 1 & 2
+        frame[405:490, 820:1120] = (46, 58, 78)  # lighter counter behind pill 3
+        # Valid dialogue bubble + quote watermark
+        frame[520:695, 340:950] = (212, 234, 236)
+        frame[570:595, 420:760] = (55, 65, 80)
+        _, q_bgr, q_alpha = detector._quote_template
+        qx, qy, _, _ = QUOTE_ROI
+        qh, qw = q_bgr.shape[:2]
+        alpha = q_alpha[:, :, None].astype(np.float32) / 255.0
+        dst = frame[qy : qy + qh, qx : qx + qw].astype(np.float32)
+        frame[qy : qy + qh, qx : qx + qw] = np.clip(
+            q_bgr.astype(np.float32) * alpha + dst * (1.0 - alpha), 0, 255
+        ).astype(np.uint8)
+
+        # Draw 3 stacked charcoal choice pills (like 我想买点什么 / 我要卖东西 / 下次再来……).
+        for y0 in (296, 353, 410):
+            frame[y0 : y0 + 47, 867:1035] = (42, 46, 53)
+            frame[y0 + 16 : y0 + 30, 888:995] = (232, 236, 238)
+
+        hit = detector.detect(frame, include_waiting=True)
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        self.assertEqual(hit.kind, "choice")
+        self.assertEqual(hit.choice_count, 3)
+        self.assertEqual(len(hit.choice_boxes), 3)
+        # Topmost pill must remain first, never skipped so only bottom pill remains.
+        self.assertLess(hit.choice_boxes[0][1], hit.choice_boxes[1][1])
+        self.assertLess(hit.choice_boxes[1][1], hit.choice_boxes[2][1])
+
+        # Default NPC/shop menu blacklist must protect Glen's shop options.
+        for label in ("我想买点什么。", "我要卖东西。", "下次再来……"):
+            self.assertIsNotNone(
+                match_dialogue_choice_blacklist([label], DEFAULT_DIALOGUE_CHOICE_BLACKLIST),
+                f"expected shop option {label!r} to be protected",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
