@@ -1110,13 +1110,13 @@ impl AggregatorState {
         drop(flights); flight.await
     }
     async fn load_icon(&self, name: &str, rel: &str, ext: &str) -> Result<Arc<AggregatorIcon>, AggregatorError> {
-        let _permit = self.icon_semaphore.acquire().await.map_err(|_| AggregatorError::upstream(503, 0))?;
         let path = self.directory.as_ref().map(|d| d.join("icons").join(format!("{name}.{ext}")));
         if let Some(local) = path.clone() {
             if let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || read_file_bounded(&local, ICON_BYTES)).await {
                 if let Some(mime_type) = icon_mime(&bytes) { return Ok(Arc::new(AggregatorIcon { bytes, mime_type })); }
             }
         }
+        let _permit = self.icon_semaphore.acquire().await.map_err(|_| AggregatorError::upstream(503, 0))?;
         #[cfg(test)] let origin = &self.icon_origin;
         #[cfg(not(test))] let origin = ICON_ORIGIN;
         let response = self.client.get(format!("{origin}{rel}")).send().await.map_err(|_| AggregatorError::upstream(503, 0))?;
@@ -1125,8 +1125,9 @@ impl AggregatorState {
         let mime_type = icon_mime(&bytes).ok_or_else(|| AggregatorError::upstream(502, 0))?;
         if let Some(path) = path {
             let local = bytes.clone();
-            tokio::task::spawn_blocking(move || atomic_write(&path, &local)).await
-                .map_err(|_| AggregatorError::upstream(503, 0))?.map_err(|_| AggregatorError::upstream(503, 0))?;
+            if !matches!(tokio::task::spawn_blocking(move || atomic_write(&path, &local)).await, Ok(Ok(()))) {
+                log::warn!("Aggregator icon cache write unavailable; serving icon from memory");
+            }
         }
         Ok(Arc::new(AggregatorIcon { bytes, mime_type }))
     }

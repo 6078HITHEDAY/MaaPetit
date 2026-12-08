@@ -14,6 +14,7 @@ export function useAggregatorFeed(request: AggregatorFetchRequest) {
   const sequence = useRef(0), inFlight = useRef(false), alive = useRef(true);
   const [metadataReset, setMetadataReset] = useState(0);
   const lastQuery = useRef('');
+  const lastMetadataEndpoint = useRef('');
   const windows = useRef(new Map<string, string>()), current = useRef(response);
   const pendingReset = useRef<{ endpoint: string; targetAt: number; cleared: Promise<unknown> } | null>(null);
   const resetEndpoint = useRef<string | null>(null);
@@ -21,9 +22,12 @@ export function useAggregatorFeed(request: AggregatorFetchRequest) {
   const latestRequest = useRef(request); latestRequest.current = request;
   useEffect(() => { alive.current = true; return () => { alive.current = false; sequence.current++; }; }, []);
   useEffect(() => {
+    if (lastMetadataEndpoint.current !== request.endpoint) {
+      lastMetadataEndpoint.current = request.endpoint;
+      setCrops([]); setHot([]);
+    }
     if (!visible) return;
     let cancelled = false;
-    setCrops([]); setHot([]);
     void (async () => {
       try {
         if (request.endpoint === 'shop_items') {

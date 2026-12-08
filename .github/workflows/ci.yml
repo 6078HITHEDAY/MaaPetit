@@ -94,6 +94,7 @@ jobs:
           rust_re = re.compile(
               r"^client/src-tauri/|^rust-toolchain\.toml$"
               r"|^build/update-mirrors\.json$|^resource/data/diagnostic_images\.json$"
+              r"|^client/src/data/aggregatorWikiIcons\.json$"
           )
           docs_re = re.compile(
               r"^(docs|ai|licenses)/"
