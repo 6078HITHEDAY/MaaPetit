@@ -2194,6 +2194,177 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
         self.assertEqual(res_b, "blocked")
 
+    def test_pier_localizer_hybrid_live_vo_bridges_when_atlas_misses(self) -> None:
+        import cv2
+        import coastal_pier_pose as pp
+
+        loc = pp.CoastalPierLocalizer()
+        if not loc.ready:
+            self.skipTest("pier atlas missing")
+
+        # Synthesize a rich textured ground image and translate it cleanly in image space
+        # while emptying the static atlas keyframes so ONLY live BEV VO can track it.
+        rng = np.random.default_rng(20261208)
+        base = np.full((720, 1280, 3), 120, dtype=np.uint8)
+        for _ in range(180):
+            cx = int(rng.integers(240, 940))
+            cy = int(rng.integers(120, 560))
+            rad = int(rng.integers(8, 28))
+            col = tuple(int(v) for v in rng.integers(30, 235, size=3))
+            cv2.circle(base, (cx, cy), rad, col, -1)
+            cv2.rectangle(base, (cx - rad, cy - rad // 2), (cx + rad // 2, cy + rad), (255 - col[0], col[1], 255 - col[2]), 2)
+
+        # Keep localizer ready with an unreachable dummy atlas keyframe so atlas lookup misses.
+        dummy_pts = np.zeros((12, 2), dtype=np.float32)
+        dummy_desc = np.zeros((12, 128), dtype=np.float32)
+        loc._keyframes = [("dummy_far", (999.0, 999.0, 180.0), dummy_pts, dummy_desc)]
+
+        # Seed anchor from base frame at known left-ocean entry pose (+150, +250, 180°).
+        qpts0, qdesc0 = loc._extract_bev_features(base)
+        self.assertGreaterEqual(len(qpts0), 40)
+        p0 = pp.PierPose(x=150.0, y=250.0, yaw_deg=180.0, inliers=40, keyframe="tl_nt_l1")
+        anchor0 = pp.PierVoAnchor(pose=p0, pts=qpts0, desc=qdesc0, hops=0)
+
+        # Shift scene down-left by (dx=-24, dy=+36) -> player moved forward+right (inland) cleanly!
+        M_shift = np.float32([[1.0, 0.0, -24.0], [0.0, 1.0, 36.0]])
+        shifted = cv2.warpAffine(base, M_shift, (1280, 720), borderValue=(120, 120, 120))
+        pose1, anchor1 = loc.estimate_pose_tracked(
+            shifted,
+            hint_xy=(p0.x, p0.y),
+            ocean_side="left",
+            vo_anchor=anchor0,
+        )
+        self.assertIsNotNone(pose1)
+        assert pose1 is not None and anchor1 is not None
+        self.assertEqual(pose1.keyframe, "live_vo")
+        self.assertGreaterEqual(pose1.inliers, 20)
+        # Moving scene left (inland toward player) & down (forward toward -Y) must decrease x and decrease y.
+        self.assertLess(pose1.x, p0.x - 10.0)
+        self.assertLess(pose1.y, p0.y - 10.0)
+        self.assertLess(abs(pp.wrap_angle_deg(pose1.yaw_deg - 180.0)), 4.0)
+
+        # Hop budget exhaustion stops open-loop VO drift cleanly.
+        exhausted = pp.PierVoAnchor(pose=p0, pts=qpts0, desc=qdesc0, hops=12)
+        pose_ex, _ = loc.estimate_pose_tracked(
+            shifted,
+            hint_xy=(p0.x, p0.y),
+            ocean_side="left",
+            vo_anchor=exhausted,
+            max_vo_hops=12,
+        )
+        self.assertIsNone(pose_ex)
+
+    def test_pier_3dof_lost_pose_wall_clock_and_pure_inland_abort_under_lag(self) -> None:
+        import coastal_pier_pose as pp
+
+        action = cf_mod.CoastalFishingAction()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+        p_ahead = np.zeros((720, 1280), dtype=np.uint8)
+        p_ahead[200:360, 480:620] = 255
+
+        class _Bindings:
+            def get(self, k, default=None):
+                return k if k in ("forward", "backward", "left", "right") else default
+
+        # Case 1: Under high lag (0.40s/tick), losing lock right when `last_valid_keys` is pure inland
+        # (`{"right"}` on ocean_side="left") MUST abort immediately on the first missed tick instead
+        # of coasting 5 ticks (~2.0s) straight inland!
+        held_history: list[frozenset[str]] = []
+        active: set[str] = set()
+
+        class _LagAdapter:
+            bindings = _Bindings()
+
+            def release(self):
+                active.clear()
+
+            def _down(self, k):
+                active.add(k)
+
+            def _up(self, k):
+                active.discard(k)
+
+        t_lag = [0.0]
+
+        def _mono_lag():
+            t_lag[0] += 0.40
+            return t_lag[0]
+
+        # Entry on sand at (+170, +315, 180°) -> WP0 is (-32, +115).
+        # Tick 1 locks at (+65, +112, 180°), where WP0 is pure inland (`last_valid_keys == {"right"}`).
+        # Tick 2 drops lock (`None`) under 0.40s/tick stutter -> must abort IMMEDIATELY (no extra coast tick!).
+        rt_1 = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda _s: held_history.append(frozenset(active)),
+            log=lambda *a, **kw: None,
+        )
+        poses_1 = iter([
+            (pp.PierPose(x=65.0, y=112.0, yaw_deg=180.0, inliers=20, keyframe="tl_nt_l1"), None),
+            (None, None),
+            (None, None),
+        ])
+        loc_1 = SimpleNamespace(ready=True, estimate_pose_tracked=lambda *_a, **_kw: next(poses_1, (None, None)))
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_ahead)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_lag),
+        ):
+            res_1 = action._bypass_pier_with_pose(
+                rt_1,
+                _LagAdapter(),
+                "left",
+                pp.PierPose(x=170.0, y=315.0, yaw_deg=180.0, inliers=25, keyframe="tl_nt_l1"),
+                loc_1,
+                desired_offset_px=45.0,
+            )
+        self.assertEqual(res_1, "lost")
+        self.assertEqual(
+            held_history,
+            [frozenset({"forward", "right"}), frozenset({"right"})],
+            f"pure-inland coast must abort immediately on first missed tick under lag: {held_history}",
+        )
+
+        # Case 2: Diagonal coasting (`{"forward", "right"}`) under 0.40s/tick lag is wall-clock capped
+        # (`<= 0.65s`), aborting after at most 2 ticks instead of 5 ticks (~2.0s).
+        held_history_2: list[frozenset[str]] = []
+        active.clear()
+        t_lag_2 = [0.0]
+
+        def _mono_lag_2():
+            t_lag_2[0] += 0.40
+            return t_lag_2[0]
+
+        rt_2 = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda _s: held_history_2.append(frozenset(active)),
+            log=lambda *a, **kw: None,
+        )
+        loc_2 = SimpleNamespace(ready=True, estimate_pose_tracked=lambda *_a, **_kw: (None, None))
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_ahead)),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_lag_2),
+        ):
+            res_2 = action._bypass_pier_with_pose(
+                rt_2,
+                _LagAdapter(),
+                "left",
+                pp.PierPose(x=170.0, y=315.0, yaw_deg=180.0, inliers=25, keyframe="tl_nt_l1"),
+                loc_2,
+                desired_offset_px=45.0,
+            )
+        self.assertEqual(res_2, "lost")
+        self.assertLessEqual(len(held_history_2), 2, f"wall-clock cap must bound lag coasting: {held_history_2}")
+
 
 if __name__ == "__main__":
     unittest.main()

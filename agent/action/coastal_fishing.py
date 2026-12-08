@@ -1924,19 +1924,25 @@ class CoastalFishingAction(CustomAction):
         *,
         desired_offset_px: float,
         tracker: CoastalAdaptiveTracker | None = None,
+        init_vo_anchor=None,
     ) -> str:
         """Closed-loop 3-DOF Bird's-Eye SIFT waypoint bypass around a recognized wooden pier.
 
         Navigates fixed pier-world waypoints `(WP1 -> WP2 -> WP3)` projected into camera-relative
         WASD controls via `pier_world_delta_to_keys`, immune to white umbrella occlusion and
-        screen bounding-box jumps. Once the player passes behind the ramp onto the final return
-        leg (`WP3`) and the pier scrolls off the bottom of the screen, smoothly holds diagonal
-        `forward + seaward` until the normal shoreline lane is re-acquired.
+        screen bounding-box jumps. Uses hybrid Atlas + same-lighting live BEV visual odometry
+        when supported by `pier_loc` so night/overcast/sunset mid-pier corridors stay locked
+        without needing static keyframes for every meter and lighting. Once the player passes
+        behind the ramp onto the final return leg (`WP3`) and the pier scrolls off the bottom
+        of the screen, smoothly holds diagonal `forward + seaward` until the normal shoreline
+        lane is re-acquired.
 
         Returns `"ok" | "blocked" | "lost" | "stopped"`.
         """
         fwd_b = adapter.bindings.get("forward")
+        inland_key = "right" if ocean_side == "left" else "left"
         seaward_key = "left" if ocean_side == "left" else "right"
+        inland_b = adapter.bindings.get(inland_key)
         seaward_b = adapter.bindings.get(seaward_key)
         if fwd_b is None or seaward_b is None:
             return "lost"
@@ -1944,6 +1950,8 @@ class CoastalFishingAction(CustomAction):
         wps = plan_pier_bypass_waypoints(ocean_side, init_pose)
         wp_idx = 0
         last_pose = init_pose
+        vo_anchor = init_vo_anchor
+        vo_hits = 0
         stall_anchor_xy = (init_pose.x, init_pose.y)
         reached_inland_corridor = (not is_pose_on_pier_deck(init_pose)) and init_pose.x <= -15.0
         pose_miss_ticks = 0
@@ -1956,7 +1964,9 @@ class CoastalFishingAction(CustomAction):
         last_valid_keys: set = set()
         prev_f = runtime.capture()
         t_start = task_time.monotonic()
+        last_pose_at = t_start
         player_feet_y = 420.0
+        use_tracked_vo = callable(getattr(pier_loc, "estimate_pose_tracked", None))
 
         def _set_keys(want: set) -> None:
             for b in list(held_set - want):
@@ -2035,18 +2045,30 @@ class CoastalFishingAction(CustomAction):
                     pier_total_px=p_st.total_px,
                 )
 
-                pose = pier_loc.estimate_pose(
-                    cur_f,
-                    ocean_mask=oc_c,
-                    hint_xy=(last_pose.x, last_pose.y),
-                    ocean_side=ocean_side,
-                )
+                if use_tracked_vo:
+                    pose, vo_anchor = pier_loc.estimate_pose_tracked(
+                        cur_f,
+                        ocean_mask=oc_c,
+                        hint_xy=(last_pose.x, last_pose.y),
+                        ocean_side=ocean_side,
+                        vo_anchor=vo_anchor,
+                    )
+                else:
+                    pose = pier_loc.estimate_pose(
+                        cur_f,
+                        ocean_mask=oc_c,
+                        hint_xy=(last_pose.x, last_pose.y),
+                        ocean_side=ocean_side,
+                    )
                 pose_moved = False
                 if pose is not None:
+                    if pose.keyframe == "live_vo":
+                        vo_hits += 1
                     if math.hypot(pose.x - stall_anchor_xy[0], pose.y - stall_anchor_xy[1]) >= 14.0:
                         pose_moved = True
                         stall_anchor_xy = (pose.x, pose.y)
                     last_pose = pose
+                    last_pose_at = now_t
                     pose_miss_ticks = 0
                     if (not is_pose_on_pier_deck(pose)) and pose.x <= -15.0:
                         reached_inland_corridor = True
@@ -2147,11 +2169,26 @@ class CoastalFishingAction(CustomAction):
                             break
                         # Pier naturally scrolled off screen after clearing ramp -> hold diagonal return!
                         _set_keys({fwd_b} if pier_in_side_front else {fwd_b, seaward_b})
-                    elif pose_miss_ticks <= 5 and last_valid_keys:
-                        _set_keys(last_valid_keys)
                     else:
-                        lost_early = True
-                        break
+                        # Bound blind dead-reckoning by real wall-clock time (`<= 0.65s`) so high
+                        # stutter/low FPS never turns 5 miss ticks into 2+ seconds of blind marching.
+                        # Never coast pure sideways inland (`inland_b` without `fwd_b`) blindly:
+                        # hand off immediately to live 2D `pier_mask` fallback instead.
+                        lost_elapsed = max(0.0, now_t - last_pose_at)
+                        pure_inland_coast = (
+                            inland_b is not None
+                            and inland_b in last_valid_keys
+                            and fwd_b not in last_valid_keys
+                        )
+                        if pure_inland_coast:
+                            can_coast = pose_miss_ticks <= 1 and lost_elapsed <= 0.25 and bool(last_valid_keys)
+                        else:
+                            can_coast = pose_miss_ticks <= 5 and lost_elapsed <= 0.65 and bool(last_valid_keys)
+                        if can_coast:
+                            _set_keys(last_valid_keys)
+                        else:
+                            lost_early = True
+                            break
 
                 if (not pose_moved) and mot < 1.3 and (now_t - t_start) >= 0.30:
                     stall_ticks += 1
@@ -2167,9 +2204,10 @@ class CoastalFishingAction(CustomAction):
         if runtime.stopped:
             return "stopped"
         if lost_early:
+            vo_note = f", vo={vo_hits}" if vo_hits > 0 else ""
             runtime.log(
                 f"码头 3-DOF 位姿中途丢失（最后位姿=({last_pose.x:+.0f},{last_pose.y:+.0f}), "
-                f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}, 耗时={task_time.monotonic() - t_start:.2f}s）。",
+                f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}{vo_note}, 耗时={task_time.monotonic() - t_start:.2f}s）。",
                 detail=True,
             )
             return "lost"
@@ -2232,7 +2270,15 @@ class CoastalFishingAction(CustomAction):
         pier_loc = get_coastal_pier_localizer()
         if pier_loc is not None and pier_loc.ready and not runtime.stopped:
             probe_f = init_frame if init_frame is not None else runtime.capture()
-            init_pose = pier_loc.estimate_pose(probe_f, ocean_mask=init_ocean, ocean_side=ocean_side)
+            init_vo_anchor = None
+            if callable(getattr(pier_loc, "estimate_pose_tracked", None)):
+                init_pose, init_vo_anchor = pier_loc.estimate_pose_tracked(
+                    probe_f,
+                    ocean_mask=init_ocean,
+                    ocean_side=ocean_side,
+                )
+            else:
+                init_pose = pier_loc.estimate_pose(probe_f, ocean_mask=init_ocean, ocean_side=ocean_side)
             if init_pose is not None:
                 pose_outcome = self._bypass_pier_with_pose(
                     runtime,
@@ -2242,6 +2288,7 @@ class CoastalFishingAction(CustomAction):
                     pier_loc,
                     desired_offset_px=desired_offset_px,
                     tracker=tracker,
+                    init_vo_anchor=init_vo_anchor,
                 )
                 if pose_outcome == "ok":
                     self._last_pier_bypass_mode = "3dof"

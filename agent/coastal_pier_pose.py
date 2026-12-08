@@ -51,6 +51,16 @@ class PierPose:
     scale: float = 1.0
 
 
+@dataclass(frozen=True)
+class PierVoAnchor:
+    """Live same-lighting BEV SIFT anchor for frame-to-frame visual odometry bridging."""
+
+    pose: PierPose
+    pts: np.ndarray
+    desc: np.ndarray
+    hops: int = 0
+
+
 def wrap_angle_deg(angle_deg: float) -> float:
     """Wrap any angle in degrees into `[-180, 180]`."""
     return ((float(angle_deg) + 180.0) % 360.0) - 180.0
@@ -291,6 +301,136 @@ class CoastalPierLocalizer:
             return None
         return PierPose(x=wx, y=wy, yaw_deg=wyaw, inliers=n_in, keyframe=name, scale=sc)
 
+    def _select_ordered_keyframes(
+        self,
+        *,
+        hint_xy: tuple[float, float] | None,
+        ocean_side: str | None,
+        max_hint_kfs: int | None = None,
+    ) -> list[tuple[str, tuple[float, float, float], np.ndarray, np.ndarray]]:
+        if ocean_side == "right":
+            ordered = [k for k in self._keyframes if abs(k[1][2]) <= 100.0] or self._keyframes
+        elif ocean_side == "left":
+            ordered = [k for k in self._keyframes if abs(k[1][2]) >= 80.0] or self._keyframes
+        else:
+            ordered = self._keyframes
+        if hint_xy is not None:
+            hx, hy = float(hint_xy[0]), float(hint_xy[1])
+            ordered = sorted(
+                ordered,
+                key=lambda k: (k[1][0] - hx) ** 2 + (k[1][1] - hy) ** 2,
+            )
+            if max_hint_kfs is not None and max_hint_kfs > 0:
+                ordered = ordered[:max_hint_kfs]
+        return ordered
+
+    def _match_live_vo_anchor(
+        self,
+        qpts: np.ndarray,
+        qdesc: np.ndarray,
+        anchor: PierVoAnchor,
+        *,
+        min_inliers: int = 12,
+        max_step_px: float = 220.0,
+        max_step_yaw_deg: float = 45.0,
+    ) -> PierPose | None:
+        """Estimate live relative 3-DOF pose against the same-lighting BEV VO anchor."""
+        if len(qpts) < min_inliers or len(anchor.pts) < min_inliers:
+            return None
+        ap = anchor.pose
+        cand = self._match_keyframe(
+            qpts,
+            qdesc,
+            ("live_vo", (ap.x, ap.y, ap.yaw_deg), anchor.pts, anchor.desc),
+            min_inliers=min_inliers,
+        )
+        if cand is None:
+            return None
+        # Same-session consecutive frames share identical camera scale; reject implausible warps/jumps.
+        if not (0.82 <= cand.scale <= 1.22):
+            return None
+        if math.hypot(cand.x - ap.x, cand.y - ap.y) > max_step_px:
+            return None
+        if abs(wrap_angle_deg(cand.yaw_deg - ap.yaw_deg)) > max_step_yaw_deg:
+            return None
+        return cand
+
+    def estimate_pose_tracked(
+        self,
+        bgr: np.ndarray,
+        *,
+        ocean_mask: np.ndarray | None = None,
+        hint_xy: tuple[float, float] | None = None,
+        ocean_side: str | None = None,
+        vo_anchor: PierVoAnchor | None = None,
+        min_inliers: int = 10,
+        vo_min_inliers: int = 12,
+        max_vo_hops: int = 12,
+        vo_promote_dist_px: float = 65.0,
+        vo_promote_yaw_deg: float = 15.0,
+    ) -> tuple[PierPose | None, PierVoAnchor | None]:
+        """Hybrid Atlas + same-lighting live BEV visual odometry 3-DOF pose estimation.
+
+        1. First searches the static pier atlas (bounded to the 10 nearest keyframes when
+           `hint_xy` is supplied to keep latency low under CPU/GPU stutter).
+        2. Whenever the atlas hits, resets the live VO anchor to eliminate cumulative drift.
+        3. Whenever the atlas misses (e.g., night/overcast/sunset mid-pier corridor not yet
+           present in the static atlas), reuses the already-extracted BEV SIFT features to
+           track smoothly against the same-lighting live anchor frame, promoting a new anchor
+           only after moving `>= vo_promote_dist_px` or rotating `>= vo_promote_yaw_deg`.
+        """
+        if not self.ready or bgr is None or getattr(bgr, "size", 0) == 0:
+            return (None, vo_anchor)
+        with self._lock:
+            qpts, qdesc = self._extract_bev_features(bgr, ocean_mask=ocean_mask)
+            if qdesc is None or len(qpts) < min_inliers:
+                return (None, vo_anchor)
+
+            ordered = self._select_ordered_keyframes(
+                hint_xy=hint_xy,
+                ocean_side=ocean_side,
+                max_hint_kfs=10 if hint_xy is not None else None,
+            )
+
+            best: PierPose | None = None
+            for idx, kf in enumerate(ordered):
+                cand = self._match_keyframe(qpts, qdesc, kf, min_inliers=min_inliers)
+                if cand is not None and (best is None or cand.inliers > best.inliers):
+                    best = cand
+                if hint_xy is not None and idx >= 4 and best is not None and best.inliers >= 22:
+                    break
+
+            if best is not None:
+                next_anchor = (
+                    PierVoAnchor(pose=best, pts=qpts, desc=qdesc, hops=0)
+                    if len(qpts) >= 20
+                    else vo_anchor
+                )
+                return (best, next_anchor)
+
+            if vo_anchor is not None and vo_anchor.hops < max_vo_hops:
+                vo_pose = self._match_live_vo_anchor(
+                    qpts,
+                    qdesc,
+                    vo_anchor,
+                    min_inliers=vo_min_inliers,
+                )
+                if vo_pose is not None:
+                    moved = math.hypot(vo_pose.x - vo_anchor.pose.x, vo_pose.y - vo_anchor.pose.y)
+                    dyaw = abs(wrap_angle_deg(vo_pose.yaw_deg - vo_anchor.pose.yaw_deg))
+                    should_promote = (
+                        len(qpts) >= 24
+                        and (moved >= vo_promote_dist_px or dyaw >= vo_promote_yaw_deg or vo_pose.inliers < 22)
+                    )
+                    next_anchor = (
+                        PierVoAnchor(pose=vo_pose, pts=qpts, desc=qdesc, hops=vo_anchor.hops + 1)
+                        if should_promote
+                        else vo_anchor
+                    )
+                    return (vo_pose, next_anchor)
+
+            return (None, vo_anchor)
+
     def estimate_pose(
         self,
         bgr: np.ndarray,
@@ -301,34 +441,15 @@ class CoastalPierLocalizer:
         min_inliers: int = 10,
     ) -> PierPose | None:
         """Estimate exact player world pose `(x, y, yaw_deg)` in unified wooden-pier coordinates."""
-        if not self.ready or bgr is None or getattr(bgr, "size", 0) == 0:
-            return None
-        with self._lock:
-            qpts, qdesc = self._extract_bev_features(bgr, ocean_mask=ocean_mask)
-            if qdesc is None or len(qpts) < min_inliers:
-                return None
-
-            if ocean_side == "right":
-                ordered = [k for k in self._keyframes if abs(k[1][2]) <= 100.0] or self._keyframes
-            elif ocean_side == "left":
-                ordered = [k for k in self._keyframes if abs(k[1][2]) >= 80.0] or self._keyframes
-            else:
-                ordered = self._keyframes
-            if hint_xy is not None:
-                hx, hy = float(hint_xy[0]), float(hint_xy[1])
-                ordered = sorted(
-                    ordered,
-                    key=lambda k: (k[1][0] - hx) ** 2 + (k[1][1] - hy) ** 2,
-                )
-
-            best: PierPose | None = None
-            for idx, kf in enumerate(ordered):
-                cand = self._match_keyframe(qpts, qdesc, kf, min_inliers=min_inliers)
-                if cand is not None and (best is None or cand.inliers > best.inliers):
-                    best = cand
-                if hint_xy is not None and idx >= 4 and best is not None and best.inliers >= 22:
-                    break
-            return best
+        pose, _ = self.estimate_pose_tracked(
+            bgr,
+            ocean_mask=ocean_mask,
+            hint_xy=hint_xy,
+            ocean_side=ocean_side,
+            vo_anchor=None,
+            min_inliers=min_inliers,
+        )
+        return pose
 
 
 def get_coastal_pier_localizer() -> CoastalPierLocalizer | None:
@@ -347,6 +468,7 @@ def get_coastal_pier_localizer() -> CoastalPierLocalizer | None:
 __all__ = [
     "PIER_ATLAS_PATH",
     "PierPose",
+    "PierVoAnchor",
     "CoastalPierLocalizer",
     "get_coastal_pier_localizer",
     "is_pose_on_pier_deck",
