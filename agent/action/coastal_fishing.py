@@ -1651,6 +1651,7 @@ class CoastalFishingAction(CustomAction):
         wps = plan_pier_bypass_waypoints(ocean_side, init_pose)
         wp_idx = 0
         last_pose = init_pose
+        reached_inland_corridor = (not is_pose_on_pier_deck(init_pose)) and init_pose.x <= -15.0
         pose_miss_ticks = 0
         stall_ticks = 0
         reacquired = False
@@ -1704,11 +1705,18 @@ class CoastalFishingAction(CustomAction):
                 cur_f = runtime.capture()
                 oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
                 p_st = analyze_pier_obstacle(pr_c)
+                # Use surf-extended ocean for shoreline-lane reacquisition once the pier has
+                # scrolled off screen so wide daytime surf foam never delays return exit.
+                coast_oc = (
+                    extend_ocean_with_surf(cur_f, oc_c, pier_mask=pr_c)
+                    if p_st.total_px < 3500
+                    else oc_c
+                )
                 coast_c = analyze_coastline(
                     cur_f,
                     ocean_side,
                     desired_offset_px=desired_offset_px,
-                    ocean_mask=oc_c,
+                    ocean_mask=coast_oc,
                 )
                 mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
                 prev_f = cur_f
@@ -1730,6 +1738,8 @@ class CoastalFishingAction(CustomAction):
                 if pose is not None:
                     last_pose = pose
                     pose_miss_ticks = 0
+                    if (not is_pose_on_pier_deck(pose)) and pose.x <= -15.0:
+                        reached_inland_corridor = True
                     # Advance through reached waypoints (or waypoints already cleared inland along travel axis).
                     while wp_idx < len(wps) - 1:
                         tx, ty = wps[wp_idx]
@@ -1746,6 +1756,22 @@ class CoastalFishingAction(CustomAction):
                             wp_idx += 1
                         else:
                             break
+                    # Once we have rounded into the inland sand corridor AND crossed past the ramp
+                    # center (`y >= 20` / `<= -20`), if the pier mask is already visibly behind feet
+                    # (`total_px >= 3500` and `not pier_in_side_front`), switch straight to the
+                    # diagonal return leg instead of holding extra straight `W`.
+                    past_ramp_mid = (
+                        (ocean_side == "right" and pose.y >= 20.0)
+                        or (ocean_side == "left" and pose.y <= -20.0)
+                    )
+                    if (
+                        reached_inland_corridor
+                        and past_ramp_mid
+                        and p_st.total_px >= 3500
+                        and (not pier_in_side_front)
+                        and wp_idx < len(wps) - 1
+                    ):
+                        wp_idx = len(wps) - 1
 
                     on_return_leg = wp_idx == len(wps) - 1
                     if on_return_leg and not is_pose_on_pier_deck(pose):
@@ -1786,12 +1812,11 @@ class CoastalFishingAction(CustomAction):
                         last_valid_keys = set(want)
                 else:
                     pose_miss_ticks += 1
-                    passed_ramp = (
-                        last_pose.x <= -12.0
-                        and not is_pose_on_pier_deck(last_pose)
-                        and (
-                            (ocean_side == "right" and last_pose.y >= 40.0)
-                            or (ocean_side == "left" and last_pose.y <= -40.0)
+                    passed_ramp = reached_inland_corridor and (
+                        (not pier_in_side_front)
+                        or (
+                            (ocean_side == "right" and last_pose.y >= 20.0)
+                            or (ocean_side == "left" and last_pose.y <= -20.0)
                         )
                     )
                     if passed_ramp and wp_idx < len(wps) - 1:

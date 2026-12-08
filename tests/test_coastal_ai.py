@@ -957,6 +957,102 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertIn(frozenset({"forward", "right"}), snapshots)
         self.assertNotIn(frozenset({"right"}), snapshots)
 
+    def test_pier_bypass_with_3dof_pose_cuts_seaward_immediately_when_pier_clears_behind_feet(self) -> None:
+        import coastal_pier_pose as pp
+
+        action = cf_mod.CoastalFishingAction()
+        snapshots: list[frozenset[str]] = []
+        logs: list[str] = []
+        active: set[str] = set()
+
+        class _GetOnlyBindings:
+            def __init__(self, m):
+                self._m = m
+
+            def get(self, k, default=None):
+                return self._m.get(k, default)
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                snapshots.append(frozenset(active))
+
+            def log(self, m, **kw):
+                logs.append(m)
+
+        class _FakeAdapter:
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
+
+            def release(self):
+                active.clear()
+
+            def _down(self, key):
+                active.add(key)
+
+            def _up(self, key):
+                active.discard(key)
+
+        # Exact replay of PASS 1 / PASS 3 from 10-09-02.mp4:
+        # last_pose reaches (-48, +31) (inland corridor), next tick pier clears behind feet (top_y=564)
+        # while SIFT pose becomes None -> MUST immediately cut diagonal forward+right WITHOUT logging
+        # "位姿中途丢失" or falling back into mask Phase 1 extra straight `W`!
+        pose_seq = iter([
+            pp.PierPose(x=300.0, y=-440.0, yaw_deg=-10.0, inliers=20, keyframe="v3_0130"),
+            pp.PierPose(x=-48.0, y=31.0, yaw_deg=-8.0, inliers=10, keyframe="v1_0220"),
+            None,
+            None,
+        ])
+
+        class _FakePierLoc:
+            ready = True
+
+            def estimate_pose(self, *_a, **_kw):
+                return next(pose_seq, None)
+
+        tiny_oc = np.zeros((720, 1280), dtype=np.uint8)
+        shore_oc = np.zeros((720, 1280), dtype=np.uint8)
+        shore_oc[:, 800:] = 255
+        p_beside = np.zeros((720, 1280), dtype=np.uint8)
+        p_beside[390:620, 720:1220] = 255
+        p_behind = np.zeros((720, 1280), dtype=np.uint8)
+        p_behind[560:710, 720:1220] = 255  # pier_top_y ~ 563 >= 460 -> cleared behind feet!
+        empty_pr = np.zeros((720, 1280), dtype=np.uint8)
+        seg_seq = iter([
+            (tiny_oc, p_beside),
+            (tiny_oc, p_behind),
+            (shore_oc, empty_pr),
+        ])
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.15
+            return t_now[0]
+
+        with (
+            patch.object(cf_mod, "get_coastal_pier_localizer", return_value=_FakePierLoc()),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (shore_oc, empty_pr))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=9.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "right",
+                desired_offset_px=55.0,
+                near_feet_px=0,
+            )
+
+        self.assertTrue(ok)
+        self.assertFalse(any("位姿中途丢失" in m for m in logs))
+        self.assertIn(frozenset({"forward", "right"}), snapshots)
+
     def test_aim_reticle_ai_center_nudge_converges_and_skips_when_already_centered(self) -> None:
         import coastal_vision as cv_mod
         import fishing_vision as fv_mod
