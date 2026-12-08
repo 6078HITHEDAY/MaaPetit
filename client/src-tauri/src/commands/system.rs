@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
-use tauri::State;
+use tauri::{Manager, State};
 use tokio::time::sleep;
 
 #[cfg(windows)]
@@ -192,6 +192,26 @@ pub fn is_workstation_locked() -> bool {
     }
 }
 
+/// 退出或重启前的统一收尾：清理 Agent 子进程、释放 Web 服务器监听端口、关闭鼠标守护并刷新遥测。
+///
+/// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
+pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    if let Some(state) = app_handle.try_state::<Arc<MaaState>>() {
+        state.cleanup_all_agent_children();
+    }
+    crate::web_server::shutdown_web_server();
+    crate::mouse_guard::shutdown_server();
+    super::telemetry::on_app_exit();
+}
+
+/// 优雅重启应用：先清理 Agent 子进程并等待 Web 服务器关闭监听套接字，再拉起新进程。
+#[tauri::command]
+pub fn restart_app(app_handle: tauri::AppHandle) {
+    info!("restart_app: shutting down services before relaunch");
+    cleanup_before_exit(&app_handle);
+    app_handle.restart();
+}
+
 /// 以管理员权限重启应用
 #[tauri::command]
 pub fn restart_as_admin(app_handle: tauri::AppHandle) -> Result<(), String> {
@@ -219,6 +239,7 @@ pub fn restart_as_admin(app_handle: tauri::AppHandle) -> Result<(), String> {
             Err(format!("以管理员身份启动失败: 错误码 {}", e.raw()))
         } else {
             info!("restart_as_admin: new process started, exiting current");
+            cleanup_before_exit(&app_handle);
             // 退出当前进程
             app_handle.exit(0);
             Ok(())

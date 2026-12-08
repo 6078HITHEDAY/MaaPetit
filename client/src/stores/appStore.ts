@@ -2792,3 +2792,18 @@ export function flushSaveConfig(): void {
   const config = generateConfig();
   saveConfig(state.dataPath, config, state.projectInterface.name);
 }
+
+/**
+ * 取消待执行的防抖保存并等待本次配置落盘完成。
+ * 供重启前使用，避免刚修改的端口等设置在 500ms 防抖窗口内被进程退出打断。
+ */
+export async function flushSaveConfigAsync(): Promise<void> {
+  if (saveTimeout) {
+    clearTimeout(saveTimeout);
+    saveTimeout = null;
+  }
+  const state = useAppStore.getState();
+  if (!canPersistConfig(state)) return;
+  const config = generateConfig();
+  await saveConfig(state.dataPath, config, state.projectInterface.name);
+}

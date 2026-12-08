@@ -3,8 +3,10 @@
 //! 基于 axum 提供 HTTP API，供浏览器客户端（本机/局域网/公网）访问。
 //! 与 Tauri invoke IPC 并列，实现同一套后端状态的双通道访问。
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::{
     extract::{
@@ -61,6 +63,130 @@ pub fn set_web_server_enabled(value: bool) {
 /// 获取 Web 服务器实际监听端口（0 表示尚未启动或启动失败）
 pub fn get_actual_port() -> u16 {
     ACTUAL_PORT.load(Ordering::Relaxed)
+}
+
+/// Web 服务器生命周期控制：支持在应用退出或重启前同步触发停服并等待监听套接字关闭，
+/// 避免新拉起的进程在旧进程退出前抢绑同一端口时被迫回退到 `port + 1`。
+#[derive(Default)]
+struct ServerLifecycleState {
+    running: bool,
+    shutdown_requested: bool,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+struct ServerLifecycle {
+    state: Mutex<ServerLifecycleState>,
+    stopped: Condvar,
+}
+
+impl ServerLifecycle {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(ServerLifecycleState::default()),
+            stopped: Condvar::new(),
+        }
+    }
+
+    /// 标记服务器开始运行并返回停服信号接收端；若停服已被提前请求则返回 None。
+    fn register(&self) -> Option<(tokio::sync::oneshot::Receiver<()>, ServerRunningGuard<'_>)> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.shutdown_requested {
+            return None;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        guard.running = true;
+        guard.shutdown_tx = Some(tx);
+        Some((rx, ServerRunningGuard { lifecycle: self }))
+    }
+
+    /// 触发停服并等待监听套接字释放（最多等待 `timeout`）。可重复安全调用。
+    fn shutdown(&self, timeout: Duration) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.shutdown_requested = true;
+        if let Some(tx) = guard.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        let deadline = Instant::now() + timeout;
+        while guard.running {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                log::warn!("Timed out waiting for web server shutdown");
+                break;
+            };
+            let (next_guard, wait_res) = self
+                .stopped
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = next_guard;
+            if wait_res.timed_out() && guard.running {
+                log::warn!("Timed out waiting for web server shutdown");
+                break;
+            }
+        }
+        ACTUAL_PORT.store(0, Ordering::Relaxed);
+    }
+}
+
+struct ServerRunningGuard<'a> {
+    lifecycle: &'a ServerLifecycle,
+}
+
+impl Drop for ServerRunningGuard<'_> {
+    fn drop(&mut self) {
+        ACTUAL_PORT.store(0, Ordering::Relaxed);
+        let mut guard = self
+            .lifecycle
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.running = false;
+        guard.shutdown_tx = None;
+        self.lifecycle.stopped.notify_all();
+    }
+}
+
+static SERVER_LIFECYCLE: OnceLock<ServerLifecycle> = OnceLock::new();
+
+fn server_lifecycle() -> &'static ServerLifecycle {
+    SERVER_LIFECYCLE.get_or_init(ServerLifecycle::new)
+}
+
+/// 停止内置 Web 服务器并等待监听端口释放（退出 / 重启前调用）。
+pub fn shutdown_web_server() {
+    server_lifecycle().shutdown(Duration::from_secs(2));
+}
+
+/// 创建并绑定不可被子进程继承的异步 TcpListener。
+///
+/// `tokio::net::TcpListener::bind` 在 Windows 下经由 `mio` 调用 `WinSock::socket()`，
+/// 默认未设置 `WSA_FLAG_NO_HANDLE_INHERIT`，导致监听套接字及其 `accept` 的连接句柄
+/// 会在 `Command::spawn()`（如 Agent 子进程或 `tauri::process::restart()` 拉起的新进程）
+/// 时被子进程继承；只要任一子进程尚未退出，原端口就会永久滞留在 `LISTENING` 状态，
+/// 造成客户端每次重启都被迫回退到 `port + 1` 且无法退回。
+///
+/// 改用 `std::net::TcpListener::bind`（Windows 底层原子使用 `WSA_FLAG_NO_HANDLE_INHERIT`，
+/// Unix 使用 `SOCK_CLOEXEC`），并在 Windows 下额外清除 `HANDLE_FLAG_INHERIT` 后转为非阻塞
+/// `tokio::net::TcpListener`。
+fn bind_non_inheritable_listener(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    let std_listener = std::net::TcpListener::bind(addr)?;
+    #[cfg(windows)]
+    disable_socket_inheritance(&std_listener)?;
+    std_listener.set_nonblocking(true)?;
+    tokio::net::TcpListener::from_std(std_listener)
+}
+
+#[cfg(windows)]
+fn disable_socket_inheritance(listener: &std::net::TcpListener) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows::Win32::Foundation::{
+        SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT,
+    };
+
+    let raw = listener.as_raw_socket() as *mut std::ffi::c_void;
+    unsafe {
+        SetHandleInformation(HANDLE(raw), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0))
+            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))?;
+    }
+    Ok(())
 }
 
 /// 探测本机局域网 IP（UDP 连接不发送数据，仅通过路由表推导本地地址）
@@ -367,22 +493,31 @@ pub async fn start_web_server(
 
     let app = app.layer(cors);
 
-    let bind_host = if allow_lan_access {
-        "0.0.0.0"
+    let Some((mut shutdown_rx, _running_guard)) = server_lifecycle().register() else {
+        log::info!("Web server startup skipped because shutdown was already requested");
+        return;
+    };
+
+    let (bind_host, bind_ip) = if allow_lan_access {
+        ("0.0.0.0", IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     } else {
-        "127.0.0.1"
+        ("127.0.0.1", IpAddr::V4(Ipv4Addr::LOCALHOST))
     };
 
     // 端口绑定策略：
-    // 1. 先对默认端口重试几次（处理开发热重载时旧进程尚未退出的瞬态冲突）
+    // 1. 先对默认端口重试几次（处理开发热重载或重启瞬间旧进程尚未完全释放的瞬态冲突）
     // 2. 若仍失败，尝试后续端口（port+1, port+2, ...）
     let listener = {
         let mut result = None;
 
         // Phase 1: 重试默认端口（最多 3 次，间隔 1s）
         for attempt in 0..3 {
-            let addr = format!("{}:{}", bind_host, port);
-            match tokio::net::TcpListener::bind(&addr).await {
+            if shutdown_rx.try_recv().is_ok() {
+                log::info!("Web server bind aborted due to shutdown");
+                return;
+            }
+            let addr = SocketAddr::new(bind_ip, port);
+            match bind_non_inheritable_listener(addr) {
                 Ok(l) => {
                     result = Some((l, port));
                     break;
@@ -394,7 +529,13 @@ pub async fn start_web_server(
                         port,
                         e
                     );
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = &mut shutdown_rx => {
+                            log::info!("Web server bind retry interrupted by shutdown");
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -402,11 +543,15 @@ pub async fn start_web_server(
         // Phase 2: 默认端口不可用，尝试递增端口
         if result.is_none() {
             for offset in 1..MAX_PORT_ATTEMPTS {
+                if shutdown_rx.try_recv().is_ok() {
+                    log::info!("Web server fallback bind aborted due to shutdown");
+                    return;
+                }
                 let Some(try_port) = port.checked_add(offset) else {
                     break;
                 };
-                let addr = format!("{}:{}", bind_host, try_port);
-                match tokio::net::TcpListener::bind(&addr).await {
+                let addr = SocketAddr::new(bind_ip, try_port);
+                match bind_non_inheritable_listener(addr) {
                     Ok(l) => {
                         result = Some((l, try_port));
                         break;
@@ -438,8 +583,17 @@ pub async fn start_web_server(
                     actual_port
                 );
             }
-            if let Err(e) = axum::serve(listener, app).await {
-                log::error!("Web server error: {}", e);
+            // 在 _running_guard 之前完成并释放 listener，确保 shutdown_web_server() 返回时
+            // 监听套接字已在内核关闭，新启动的进程能直接复用原端口。
+            tokio::select! {
+                res = axum::serve(listener, app) => {
+                    if let Err(e) = res {
+                        log::error!("Web server error: {}", e);
+                    }
+                }
+                _ = &mut shutdown_rx => {
+                    log::info!("Web server shutting down on port {}", actual_port);
+                }
             }
         }
         None => {
@@ -1421,5 +1575,138 @@ async fn handle_aggregator_clear(
     match state.aggregator.clear(endpoint).await {
         Ok(r) => Json(r).into_response(),
         Err(e) => aggregator_http_error(e),
+    }
+}
+
+#[cfg(test)]
+mod listener_lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn lifecycle_shutdown_releases_listener_immediately() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime");
+        let lifecycle = Arc::new(ServerLifecycle::new());
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+
+        let (bound_tx, bound_rx) = std::sync::mpsc::channel();
+        let lifecycle_task = Arc::clone(&lifecycle);
+        let handle = rt.spawn(async move {
+            let (mut shutdown_rx, _guard) = lifecycle_task.register().expect("register server");
+            let listener = bind_non_inheritable_listener(addr).expect("bind listener");
+            let port = listener.local_addr().expect("local addr").port();
+            bound_tx.send(port).expect("send port");
+
+            let app = Router::new().route("/ping", get(|| async { "pong" }));
+            tokio::select! {
+                _ = axum::serve(listener, app) => {}
+                _ = &mut shutdown_rx => {}
+            }
+        });
+
+        let port = bound_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("receive bound port");
+        // Shutdown must wait until the listener is dropped so the same port is immediately free.
+        lifecycle.shutdown(Duration::from_secs(2));
+        let rebound = rt.block_on(async {
+            bind_non_inheritable_listener(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port))
+        });
+        assert!(
+            rebound.is_ok(),
+            "expected port {} to be reusable immediately after shutdown, got {:?}",
+            port,
+            rebound.err()
+        );
+        rt.block_on(handle).expect("join server task");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bound_listener_is_not_inherited_by_spawned_child_process() {
+        use std::os::windows::io::AsRawSocket;
+        use std::process::{Command, Stdio};
+        use windows::Win32::Foundation::{GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime");
+
+        let (port, mut child) = rt.block_on(async {
+            let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+            let listener = bind_non_inheritable_listener(addr).expect("bind listener");
+            let port = listener.local_addr().expect("local addr").port();
+
+            let mut listener_flags: u32 = 0;
+            unsafe {
+                GetHandleInformation(
+                    HANDLE(listener.as_raw_socket() as *mut std::ffi::c_void),
+                    &mut listener_flags,
+                )
+                .expect("GetHandleInformation on listener");
+            }
+            assert_eq!(
+                listener_flags & HANDLE_FLAG_INHERIT.0,
+                0,
+                "listening socket must not be inheritable"
+            );
+
+            // Also verify an accepted socket inherits non-inheritability.
+            let client_fut = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+            let accept_fut = listener.accept();
+            let (client_res, accept_res) = tokio::join!(client_fut, accept_fut);
+            let _client = client_res.expect("connect to listener");
+            let (server_stream, _) = accept_res.expect("accept client");
+            let mut accepted_flags: u32 = 0;
+            unsafe {
+                GetHandleInformation(
+                    HANDLE(server_stream.as_raw_socket() as *mut std::ffi::c_void),
+                    &mut accepted_flags,
+                )
+                .expect("GetHandleInformation on accepted socket");
+            }
+            assert_eq!(
+                accepted_flags & HANDLE_FLAG_INHERIT.0,
+                0,
+                "accepted socket must not be inheritable"
+            );
+            drop(server_stream);
+            drop(_client);
+
+            // Spawn a child with piped stdio (forces bInheritHandles = TRUE on Windows)
+            // while the listener is open, then drop the listener while the child is alive.
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let child = Command::new("cmd.exe")
+                .args(["/c", "ping -n 6 127.0.0.1 >nul"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn child process");
+
+            drop(listener);
+            (port, child)
+        });
+
+        // While the child process is still running, the exact same port must be immediately
+        // re-bindable. If the child had inherited the socket handle, this bind would fail
+        // with AddrInUse.
+        let rebind_result = rt.block_on(async {
+            bind_non_inheritable_listener(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port))
+        });
+
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert!(
+            rebind_result.is_ok(),
+            "port {} stayed occupied while child process was alive: {:?}",
+            port,
+            rebind_result.err()
+        );
     }
 }

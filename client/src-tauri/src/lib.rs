@@ -364,6 +364,7 @@ pub fn run() {
             commands::system::is_autostart,
             commands::system::get_start_instance,
             commands::system::has_quit_after_run_flag,
+            commands::system::restart_app,
             commands::system::restart_as_admin,
             commands::system::maa_set_save_draw,
             commands::system::run_and_wait,
@@ -418,11 +419,10 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| {
-            // 退出前收尾遥测（结束 Session 与悬挂 Transaction 并 flush）
+        .run(|app_handle, event| {
+            // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测
             if matches!(event, tauri::RunEvent::Exit) {
-                mouse_guard::shutdown_server();
-                commands::telemetry::on_app_exit();
+                commands::system::cleanup_before_exit(app_handle);
             }
         });
 }

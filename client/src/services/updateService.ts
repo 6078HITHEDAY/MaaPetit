@@ -1462,14 +1462,28 @@ export function clearPendingUpdateInfo(): void {
 
 /**
  * 重启应用
- * 使用 Tauri 的 relaunch API 重启应用
+ * 先等待配置落盘，再交由后端优雅停服、清理 Agent 子进程并重启，
+ * 避免旧进程尚未释放端口或残留子进程导致新进程端口顺延。
  */
 export async function restartApp(): Promise<void> {
   try {
-    const { relaunch } = await import('@tauri-apps/plugin-process');
-    await relaunch();
+    const { flushSaveConfigAsync } = await import('@/stores/appStore.ts');
+    await flushSaveConfigAsync();
   } catch (error) {
-    log.error('重启应用失败:', error);
-    throw error;
+    log.warn('重启前同步保存配置失败（继续重启）:', error);
+  }
+
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('restart_app');
+  } catch (error) {
+    log.warn('restart_app 命令调用失败，回退 relaunch:', error);
+    try {
+      const { relaunch } = await import('@tauri-apps/plugin-process');
+      await relaunch();
+    } catch (fallbackError) {
+      log.error('重启应用失败:', fallbackError);
+      throw fallbackError;
+    }
   }
 }
