@@ -15,7 +15,7 @@ Design follows MaaNikki's resident exploration architecture:
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -26,7 +26,7 @@ import numpy as np
 
 from client_config import node_action_params
 from daily.runtime import RESOURCE, Runtime
-from game_view import DisplayProfile, GameFrameSizeError, require_game_frame
+from game_view import DisplayProfile, GameFrameSizeError, require_game_frame, scale_bottom_anchored_roi
 from navigation.controller import ForegroundInput, scroll_controller, swipe_controller
 from navigation.models import GameWindowClosed
 from scheduling import PeriodicSchedule
@@ -453,11 +453,25 @@ class DialogueHit:
 class DialogueDetector:
     """Fast (~1ms) background-invariant detector for 《星布谷地》 dialogue states."""
 
-    def __init__(self, image_root: Path = RESOURCE / "image" / "dialogue"):
+    def __init__(
+        self,
+        image_root: Path = RESOURCE / "image" / "dialogue",
+        *,
+        vertical_scale_fn: Callable[[], float] | None = None,
+    ):
         self._image_root = image_root
+        self._vertical_scale_fn = vertical_scale_fn
         self._quote_template: tuple[str, np.ndarray, np.ndarray] | None = None
         self._arrow_templates: list[tuple[str, np.ndarray, np.ndarray]] = []
         self._dots_templates: list[tuple[str, np.ndarray, np.ndarray]] = []
+        self._scaled_templates: dict[
+            float,
+            tuple[
+                tuple[str, np.ndarray, np.ndarray] | None,
+                list[tuple[str, np.ndarray, np.ndarray]],
+                list[tuple[str, np.ndarray, np.ndarray]],
+            ],
+        ] = {}
         self._load_templates()
 
     def _load_one(self, filename: str) -> tuple[str, np.ndarray, np.ndarray] | None:
@@ -485,6 +499,68 @@ class DialogueDetector:
         if item is not None:
             self._dots_templates.append(item)
 
+    def _resolve_vertical_scale(self, vertical_scale: float | None) -> float:
+        if vertical_scale is None:
+            scale_fn = getattr(self, "_vertical_scale_fn", None)
+            vertical_scale = scale_fn() if callable(scale_fn) else 1.0
+        v = max(0.5, min(1.5, float(vertical_scale)))
+        return 1.0 if abs(v - 1.0) < 1e-4 else round(v, 4)
+
+    @staticmethod
+    def _scale_template_vertical(
+        item: tuple[str, np.ndarray, np.ndarray],
+        vertical_scale: float,
+    ) -> tuple[str, np.ndarray, np.ndarray]:
+        name, bgr, alpha = item
+        if abs(vertical_scale - 1.0) < 1e-6:
+            return item
+        th, tw = bgr.shape[:2]
+        sh = max(2, int(round(th * vertical_scale)))
+        if sh == th:
+            return item
+        interp = cv2.INTER_AREA if sh < th else cv2.INTER_LINEAR
+        # Premultiply BGR by alpha before vertical resizing so unmasked transparent border
+        # pixels cannot bleed into edge weights of subtle watermarks like `bubble_quote.png`.
+        af = (alpha.astype(np.float32) / 255.0)[:, :, None]
+        premul = cv2.resize(bgr.astype(np.float32) * af, (tw, sh), interpolation=interp)
+        ra_f = cv2.resize(af[:, :, 0], (tw, sh), interpolation=interp)
+        safe_a = np.where(ra_f > 1e-4, ra_f, 1.0)[:, :, None]
+        sbgr = np.clip(np.round(premul / safe_a), 0, 255).astype(np.uint8)
+        salpha = np.where(ra_f >= 0.75, 255, 0).astype(np.uint8)
+        if not np.any(salpha):
+            salpha = np.where(ra_f >= 0.5, 255, 0).astype(np.uint8)
+        return (name, np.ascontiguousarray(sbgr), np.ascontiguousarray(salpha))
+
+    def _templates_for_scale(
+        self,
+        vertical_scale: float,
+    ) -> tuple[
+        tuple[str, np.ndarray, np.ndarray] | None,
+        list[tuple[str, np.ndarray, np.ndarray]],
+        list[tuple[str, np.ndarray, np.ndarray]],
+    ]:
+        if abs(vertical_scale - 1.0) < 1e-6:
+            return (self._quote_template, self._arrow_templates, self._dots_templates)
+        cache = getattr(self, "_scaled_templates", None)
+        if cache is None:
+            cache = {}
+            self._scaled_templates = cache
+        cached = cache.get(vertical_scale)
+        if cached is not None:
+            return cached
+        quote = (
+            self._scale_template_vertical(self._quote_template, vertical_scale)
+            if self._quote_template is not None
+            else None
+        )
+        arrows = [self._scale_template_vertical(item, vertical_scale) for item in self._arrow_templates]
+        dots = [self._scale_template_vertical(item, vertical_scale) for item in self._dots_templates]
+        scaled = (quote, arrows, dots)
+        if len(cache) >= 8:
+            cache.clear()
+        cache[vertical_scale] = scaled
+        return scaled
+
     @property
     def ready(self) -> bool:
         return bool(self._quote_template or self._arrow_templates or self._dots_templates)
@@ -500,20 +576,26 @@ class DialogueDetector:
         cc_score = float(cv2.minMaxLoc(cc_res)[1])
         return (sq_score, cc_score)
 
-    def _match_bubble_quote(self, frame: np.ndarray) -> tuple[float, float] | None:
-        if self._quote_template is None:
+    def _match_bubble_quote(
+        self,
+        frame: np.ndarray,
+        *,
+        vertical_scale: float = 1.0,
+    ) -> tuple[float, float] | None:
+        quote_tpl, _, _ = self._templates_for_scale(vertical_scale)
+        if quote_tpl is None:
             return None
-        qx, qy, qw, qh = QUOTE_ROI
+        qx, qy, qw, qh = scale_bottom_anchored_roi(QUOTE_ROI, vertical_scale, pad_y=4)
         crop = frame[qy : qy + qh, qx : qx + qw]
-        _, bgr, alpha = self._quote_template
+        _, bgr, alpha = quote_tpl
         sq, cc = self._match_masked(crop, bgr, alpha)
         if sq >= QUOTE_SQ_THRESHOLD and cc >= QUOTE_CC_THRESHOLD:
             return (sq, cc)
         return None
 
     @staticmethod
-    def _has_cream_bubble_body(frame: np.ndarray) -> bool:
-        x, y, w, h = BUBBLE_INTERIOR_ROI
+    def _has_cream_bubble_body(frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
+        x, y, w, h = scale_bottom_anchored_roi(BUBBLE_INTERIOR_ROI, vertical_scale)
         box = frame[y : y + h, x : x + w]
         b = box[:, :, 0].astype(np.int16)
         g = box[:, :, 1].astype(np.int16)
@@ -533,7 +615,11 @@ class DialogueDetector:
         return float(ink.mean()) >= MIN_BUBBLE_TEXT_RATIO
 
     @staticmethod
-    def _find_choice_pills(frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+    def _find_choice_pills(
+        frame: np.ndarray,
+        *,
+        vertical_scale: float = 1.0,
+    ) -> list[tuple[int, int, int, int]]:
         """Detect right-side dialogue choice capsules (golden quest pills & charcoal normal pills).
 
         Golden quest pills (solid BGR ~ [106, 211, 244] with dark text) are prioritized
@@ -544,6 +630,8 @@ class DialogueDetector:
         b = roi[:, :, 0].astype(np.int16)
         g = roi[:, :, 1].astype(np.int16)
         r = roi[:, :, 2].astype(np.int16)
+        min_h = max(20, int(round(30 * vertical_scale)))
+        max_h = max(min_h + 10, int(round(96 * vertical_scale)))
         found: list[tuple[int, int, int, int, int]] = []
 
         # 1. Golden quest / task completion pills (e.g. "家具做好了！", "关于友邻服饰。").
@@ -553,7 +641,7 @@ class DialogueDetector:
         count, _, stats, _ = cv2.connectedComponentsWithStats(gold.astype(np.uint8))
         for i in range(1, count):
             x, y, w, h, area = stats[i]
-            if w >= 85 and 30 <= h <= 96 and area / float(w * h) >= 0.50:
+            if w >= 85 and min_h <= h <= max_h and area / float(w * h) >= 0.50:
                 patch = roi[y : y + h, x : x + w]
                 dark = (patch[:, :, 0] < 120) & (patch[:, :, 1] < 120) & (patch[:, :, 2] < 130)
                 if float(dark.mean()) >= 0.015:
@@ -564,7 +652,7 @@ class DialogueDetector:
         count, _, stats, _ = cv2.connectedComponentsWithStats(charcoal.astype(np.uint8))
         for i in range(1, count):
             x, y, w, h, area = stats[i]
-            if w >= 85 and 30 <= h <= 96 and area / float(w * h) >= 0.50:
+            if w >= 85 and min_h <= h <= max_h and area / float(w * h) >= 0.50:
                 patch = roi[y : y + h, x : x + w]
                 white = (patch[:, :, 0] > 190) & (patch[:, :, 1] > 190) & (patch[:, :, 2] > 190)
                 if float(white.mean()) >= 0.015:
@@ -573,46 +661,58 @@ class DialogueDetector:
         found.sort(key=lambda item: (item[0], item[2]))
         return [(x, y, w, h) for _, x, y, w, h in found]
 
-    def _has_waiting_dots(self, frame: np.ndarray) -> bool:
+    def _has_waiting_dots(self, frame: np.ndarray, *, vertical_scale: float = 1.0) -> bool:
         """Detect the 3-dot waiting wave (`○ ○ ○`) that cannot be sped up with F.
 
         Uses both animation-invariant blob geometry (3 aligned dots inside the
         blank bottom-center strip of the bubble) and the `continue_dots.png` template.
         """
-        crop = frame[666:688, 610:672]
+        bx, by, bw, bh = scale_bottom_anchored_roi((610, 666, 62, 22), vertical_scale, pad_y=3)
+        crop = frame[by : by + bh, bx : bx + bw]
         b = crop[:, :, 0].astype(np.int16)
         g = crop[:, :, 1].astype(np.int16)
         r = crop[:, :, 2].astype(np.int16)
         diff = np.maximum(np.maximum(np.abs(b - 212), np.abs(g - 234)), np.abs(r - 236))
+        min_dh = max(5, int(round(8 * vertical_scale)))
+        max_dh = max(min_dh + 4, int(round(18 * vertical_scale)))
+        min_area = max(24, int(round(50 * vertical_scale)))
         count, _, stats, _ = cv2.connectedComponentsWithStats((diff > 25).astype(np.uint8))
         dots = [
             (stats[i][0], stats[i][1], stats[i][2], stats[i][3])
             for i in range(1, count)
-            if 8 <= stats[i][2] <= 18 and 8 <= stats[i][3] <= 18 and stats[i][4] >= 50
+            if 8 <= stats[i][2] <= 18 and min_dh <= stats[i][3] <= max_dh and stats[i][4] >= min_area
         ]
         if len(dots) >= 3:
             ys = [d[1] for d in dots]
             if max(ys) - min(ys) <= 4:
                 return True
 
-        dx, dy, dw, dh = DOTS_ROI
+        dx, dy, dw, dh = scale_bottom_anchored_roi(DOTS_ROI, vertical_scale, pad_y=4)
         dots_crop = frame[dy : dy + dh, dx : dx + dw]
-        for _, bgr, alpha in self._dots_templates:
+        _, _, dots_templates = self._templates_for_scale(vertical_scale)
+        for _, bgr, alpha in dots_templates:
             sq, cc = self._match_masked(dots_crop, bgr, alpha)
             if sq >= DOTS_SQ_THRESHOLD and cc >= DOTS_CC_THRESHOLD:
                 return True
         return False
 
-    def detect(self, frame: np.ndarray | None, *, include_waiting: bool = False) -> DialogueHit | None:
+    def detect(
+        self,
+        frame: np.ndarray | None,
+        *,
+        include_waiting: bool = False,
+        vertical_scale: float | None = None,
+    ) -> DialogueHit | None:
         if frame is None or getattr(frame, "ndim", 0) != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
-        if not self._has_cream_bubble_body(frame):
+        v_scale = self._resolve_vertical_scale(vertical_scale)
+        if not self._has_cream_bubble_body(frame, vertical_scale=v_scale):
             return None
-        quote_scores = self._match_bubble_quote(frame)
+        quote_scores = self._match_bubble_quote(frame, vertical_scale=v_scale)
         if self._quote_template is not None and quote_scores is None:
             return None
         # Return choice pills first so Exploration can click or pause per user setting.
-        pills = self._find_choice_pills(frame)
+        pills = self._find_choice_pills(frame, vertical_scale=v_scale)
         if pills:
             return DialogueHit(
                 "choice",
@@ -624,15 +724,16 @@ class DialogueDetector:
                 choice_boxes=tuple(pills),
             )
         # Pause cleanly on the 3-dot waiting indicator (`○ ○ ○`).
-        if self._has_waiting_dots(frame):
+        if self._has_waiting_dots(frame, vertical_scale=v_scale):
             if include_waiting:
                 return DialogueHit("waiting", "continue_dots.png", 1.0, 1.0)
             return None
 
-        ax, ay, aw, ah = ARROW_ROI
+        ax, ay, aw, ah = scale_bottom_anchored_roi(ARROW_ROI, v_scale, pad_y=4)
         arrow_crop = frame[ay : ay + ah, ax : ax + aw]
+        _, arrow_templates, _ = self._templates_for_scale(v_scale)
         best_arrow: DialogueHit | None = None
-        for name, bgr, alpha in self._arrow_templates:
+        for name, bgr, alpha in arrow_templates:
             sq, cc = self._match_masked(arrow_crop, bgr, alpha)
             if sq >= ARROW_SQ_THRESHOLD and cc >= ARROW_CC_THRESHOLD:
                 hit = DialogueHit("teardrop", name, sq, cc)
@@ -699,7 +800,7 @@ class Exploration(Runtime):
 
     def __init__(self, context):
         super().__init__(context)
-        self._detector = DialogueDetector()
+        self._detector = DialogueDetector(vertical_scale_fn=lambda: self.capture_vertical_scale)
         self._pickup = PickupDetector()
         self._fishing_vision = None
         self._food_vision = None
@@ -712,10 +813,14 @@ class Exploration(Runtime):
         self._last_frame_size_error: str | None = None
 
     @staticmethod
-    def _bubble_text_sig(frame: np.ndarray | None) -> np.ndarray | None:
+    def _bubble_text_sig(
+        frame: np.ndarray | None,
+        vertical_scale: float = 1.0,
+    ) -> np.ndarray | None:
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
-        crop = frame[540:668, 370:900]
+        x, y, w, h = scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale)
+        crop = frame[y : y + h, x : x + w]
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         return cv2.resize(gray, (64, 16), interpolation=cv2.INTER_AREA).astype(np.int16)
 
@@ -1633,7 +1738,7 @@ class Exploration(Runtime):
                                                 action_ts = wall_time.monotonic()
                                                 last_choice_sig = curr_choice_sig
                                                 last_choice_at = action_ts
-                                                last_teardrop_sig = self._bubble_text_sig(frame)
+                                                last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
                                                 last_teardrop_at = action_ts
                                                 schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
                                             else:
@@ -1647,7 +1752,7 @@ class Exploration(Runtime):
                                 _reset_choice_cache()
                                 last_choice_sig = None
                                 last_choice_at = 0.0
-                                sig = self._bubble_text_sig(frame)
+                                sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
                                 is_same_teardrop = (
                                     last_teardrop_sig is not None
                                     and (now_d - last_teardrop_at) < self.SAME_TEARDROP_RETRY_GUARD
@@ -1684,7 +1789,7 @@ class Exploration(Runtime):
                                 _reset_choice_cache()
                                 last_choice_sig = None
                                 last_choice_at = 0.0
-                                sig = self._bubble_text_sig(frame)
+                                sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
                                 is_closing_same_line = (
                                     last_teardrop_sig is not None
                                     and (now_d - last_teardrop_at) < self.CLOSING_LINE_GUARD

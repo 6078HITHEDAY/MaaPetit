@@ -61,6 +61,25 @@ class GameViewport:
 REFERENCE_VIEWPORT = GameViewport(REFERENCE_SIZE, 0, REFERENCE_SIZE[1])
 
 
+def scale_bottom_anchored_roi(
+    roi: tuple[int, int, int, int],
+    vertical_scale: float,
+    *,
+    pad_y: int = 0,
+) -> tuple[int, int, int, int]:
+    """Map a bottom-anchored 1280x720 UI ROI under a non-unit normalized vertical scale."""
+    scale = float(vertical_scale)
+    if abs(scale - 1.0) < 1e-6:
+        return roi
+    v = max(0.5, min(1.5, scale))
+    ref_h = REFERENCE_SIZE[1]
+    x, y, w, h = roi
+    pad = max(0, int(pad_y))
+    y0 = max(0, min(ref_h - 1, round(ref_h - (ref_h - y) * v) - pad))
+    y1 = max(y0 + 1, min(ref_h, round(ref_h - (ref_h - (y + h)) * v) + pad))
+    return (x, y0, w, y1 - y0)
+
+
 def _dark_bar(band: np.ndarray) -> bool:
     height, width = band.shape[:2]
     sample = band[::max(1, height // 8), ::max(1, width // 48), :3]

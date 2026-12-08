@@ -1542,7 +1542,7 @@ class BazaarBridgeFishingAction(CustomAction):
         fishing_vision = FishingVision(fullscreen=runtime.display_profile == DisplayProfile.FULLSCREEN)
         coastal_vision = CoastalVision()
         localizer = BazaarBridgeLocalizer()
-        detector = DialogueDetector()
+        detector = DialogueDetector(vertical_scale_fn=lambda: runtime.capture_vertical_scale)
         food_vision = FoodVision()
         sampler = CoastalSampleCollector(mode="bazaar", controller=runtime.controller)
         adapter = runtime._foreground_input()

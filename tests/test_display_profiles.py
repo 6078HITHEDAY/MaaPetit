@@ -5,15 +5,22 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+import cv2
 import numpy as np
 
 from _support import ROOT, ensure_runtime_stubs
 
 ensure_runtime_stubs()
 
-from daily.exploration import Exploration
+from daily.exploration import ARROW_ROI, DialogueDetector, Exploration, QUOTE_ROI
 from daily.runtime import Runtime
-from game_view import DisplayProfile, GameFrameSizeError, require_game_frame
+import fishing_vision as fv_mod
+from game_view import (
+    DisplayProfile,
+    GameFrameSizeError,
+    require_game_frame,
+    scale_bottom_anchored_roi,
+)
 
 
 class TestDisplayProfiles(unittest.TestCase):
@@ -83,6 +90,97 @@ class TestDisplayProfiles(unittest.TestCase):
                       reference_frame)
         with self.assertRaises(GameFrameSizeError):
             require_game_frame(np.zeros((720, 960, 3), dtype=np.uint8), DisplayProfile.FULLSCREEN)
+
+    @staticmethod
+    def _compose_dialogue_16x9(
+        detector: DialogueDetector,
+        *,
+        arrow_name: str | None = None,
+        waiting_dots: bool = False,
+        choice_pill: bool = False,
+    ) -> np.ndarray:
+        frame = np.full((720, 1280, 3), (60, 90, 70), dtype=np.uint8)
+        frame[520:685, 350:938] = (212, 234, 236)
+        frame[570:595, 420:760] = (55, 65, 80)
+
+        def _paste(tpl: tuple[str, np.ndarray, np.ndarray], x: int, y: int) -> None:
+            _, bgr, alpha = tpl
+            th, tw = bgr.shape[:2]
+            af = (alpha.astype(np.float32) / 255.0)[:, :, None]
+            dst = frame[y : y + th, x : x + tw].astype(np.float32)
+            frame[y : y + th, x : x + tw] = np.clip(bgr.astype(np.float32) * af + dst * (1.0 - af), 0, 255).astype(np.uint8)
+
+        assert detector._quote_template is not None
+        qx, qy, _, _ = QUOTE_ROI
+        _paste(detector._quote_template, qx + 16, qy + 10)
+        if arrow_name is not None:
+            tpl = next(item for item in detector._arrow_templates if item[0] == arrow_name)
+            ax, ay, _, _ = ARROW_ROI
+            _paste(tpl, ax + 14, ay + 11)
+        if waiting_dots:
+            for dx in (616, 636, 656):
+                frame[672:682, dx : dx + 10] = (90, 190, 235)
+        if choice_pill:
+            # 32px tall charcoal choice pill shrinks to ~29px in 16:10 native (0.9x).
+            frame[320:352, 920:1120] = (42, 46, 53)
+            frame[330:342, 950:1030] = (235, 235, 235)
+        return frame
+
+    @staticmethod
+    def _to_native_16x10_capture(frame_16x9: np.ndarray) -> np.ndarray:
+        """Simulate Unity MatchWidth (0.9x) bottom-anchored UI inside native 1152x720."""
+        ui_h = round(frame_16x9.shape[0] * 0.9)
+        ui = cv2.resize(frame_16x9, (1152, ui_h), interpolation=cv2.INTER_AREA)
+        raw = np.full((720, 1152, 3), (60, 90, 70), dtype=np.uint8)
+        raw[720 - ui_h : 720, :] = ui
+        return raw
+
+    def test_dialogue_detector_handles_native_16x10_fullscreen_states(self):
+        detector_base = DialogueDetector()
+        if not detector_base.ready or detector_base._quote_template is None:
+            self.skipTest("dialogue templates missing")
+
+        # Typing (new-fish bubble), teardrop (cream & gold), waiting dots, and choice pill.
+        cases = [
+            ("typing", dict()),
+            ("teardrop", dict(arrow_name="continue_cream.png")),
+            ("teardrop", dict(arrow_name="continue_gold.png")),
+            ("waiting", dict(waiting_dots=True)),
+            ("choice", dict(choice_pill=True)),
+        ]
+        for expected_kind, kwargs in cases:
+            frame_16x9 = self._compose_dialogue_16x9(detector_base, **kwargs)
+            raw_16x10 = self._to_native_16x10_capture(frame_16x9)
+            runtime = Runtime(self.make_context(raw_16x10, profile=DisplayProfile.FULLSCREEN))
+            norm_16x10 = runtime.capture()
+            self.assertAlmostEqual(runtime.capture_vertical_scale, 0.9)
+
+            detector = DialogueDetector(vertical_scale_fn=lambda: runtime.capture_vertical_scale)
+            hit = detector.detect(norm_16x10, include_waiting=True)
+            self.assertIsNotNone(hit, f"expected {expected_kind} hit in native 16:10")
+            assert hit is not None
+            self.assertEqual(hit.kind, expected_kind)
+            if expected_kind == "waiting":
+                self.assertIsNone(detector.detect(norm_16x10, include_waiting=False))
+
+    def test_recognize_catch_info_scales_dialogue_roi_only_for_non_unit_vertical_scale(self):
+        seen_rois: list[tuple[int, int, int, int]] = []
+        dummy_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        def _fake_ocr(*, roi, frame=None):
+            seen_rois.append(tuple(roi))
+            return [SimpleNamespace(text="第一次钓到了薄荷炫彩灯鱼。", box=(400, 580, 300, 24), score=0.95)]
+
+        rt_16x9 = SimpleNamespace(capture_vertical_scale=1.0, ocr=_fake_ocr)
+        info_16x9 = fv_mod.recognize_catch_info(rt_16x9, dialogue_frame=dummy_frame, live_fallback=False)
+        self.assertEqual(info_16x9.name, "薄荷炫彩灯鱼")
+        self.assertEqual(seen_rois[-1], fv_mod.DIALOGUE_TEXT_ROI)
+
+        rt_16x10 = SimpleNamespace(capture_vertical_scale=0.9, ocr=_fake_ocr)
+        info_16x10 = fv_mod.recognize_catch_info(rt_16x10, dialogue_frame=dummy_frame, live_fallback=False)
+        self.assertEqual(info_16x10.name, "薄荷炫彩灯鱼")
+        self.assertEqual(seen_rois[-1], scale_bottom_anchored_roi(fv_mod.DIALOGUE_TEXT_ROI, 0.9, pad_y=4))
+        self.assertGreater(seen_rois[-1][1], fv_mod.DIALOGUE_TEXT_ROI[1])
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ import numpy as np
 
 from daily.runtime import RESOURCE
 from fish_rarity import ALL_KNOWN_FISH_NAMES, normalize_fish_lookup_name
+from game_view import scale_bottom_anchored_roi
 
 
 BAG_FULL_KEYWORDS = ("背包已满", "背包空间不足", "背包满了", "鱼竿损坏", "工具耐久", "鱼饵不足", "没有鱼饵")
@@ -397,10 +398,15 @@ def recognize_catch_info(
     is_radiant = False
 
     if dialogue_frame is not None:
-        d_hits = runtime.ocr(roi=DIALOGUE_TEXT_ROI, frame=dialogue_frame)
+        dialogue_roi = scale_bottom_anchored_roi(
+            DIALOGUE_TEXT_ROI,
+            getattr(runtime, "capture_vertical_scale", 1.0),
+            pad_y=4,
+        )
+        d_hits = runtime.ocr(roi=dialogue_roi, frame=dialogue_frame)
         d_texts = filter_catch_ocr_hits(
             d_hits,
-            roi=DIALOGUE_TEXT_ROI,
+            roi=dialogue_roi,
             min_score=DIALOGUE_CATCH_MIN_OCR_SCORE,
             single_line=False,
         )
