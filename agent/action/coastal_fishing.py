@@ -1684,9 +1684,9 @@ class CoastalFishingAction(CustomAction):
                 init_pose.yaw_deg,
             )
             init_want = {
-                adapter.bindings[k]
+                b
                 for k in init_keys
-                if k in adapter.bindings and adapter.bindings[k] is not None
+                if (b := adapter.bindings.get(k)) is not None
             }
             if init_want:
                 _set_keys(init_want)
@@ -1768,9 +1768,9 @@ class CoastalFishingAction(CustomAction):
                     tx, ty = wps[wp_idx]
                     key_names = pier_world_delta_to_keys(tx - pose.x, ty - pose.y, pose.yaw_deg)
                     want = {
-                        adapter.bindings[k]
+                        b
                         for k in key_names
-                        if k in adapter.bindings and adapter.bindings[k] is not None
+                        if (b := adapter.bindings.get(k)) is not None
                     }
                     # On the final return leg, never cut seaward while the pier is still in side-front.
                     if on_return_leg and pier_in_side_front:

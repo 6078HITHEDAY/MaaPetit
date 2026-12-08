@@ -241,8 +241,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 pass
@@ -334,8 +345,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 pass
@@ -388,8 +410,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 pass
@@ -436,8 +469,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 pass
@@ -500,8 +544,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 pass
@@ -575,8 +630,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 active.clear()
@@ -657,8 +723,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 active.clear()
@@ -801,8 +878,19 @@ class TestCoastalAIHelpers(unittest.TestCase):
             def log(self, _m, **kw):
                 pass
 
+        class _GetOnlyBindings:
+            """Mirrors real `GameKeys` (`.get(name)` only, not iterable/subscriptable)."""
+
+            def __init__(self, mapping):
+                self._m = mapping
+
+            def get(self, name, default=None):
+                return self._m.get(name, default)
+
         class _FakeAdapter:
-            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            bindings = _GetOnlyBindings(
+                {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+            )
 
             def release(self):
                 active.clear()
