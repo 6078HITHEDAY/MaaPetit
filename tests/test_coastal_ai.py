@@ -1931,6 +1931,81 @@ class TestCoastalAIHelpers(unittest.TestCase):
         total_dy = sum(dy for _, dy in moves)
         self.assertGreaterEqual(total_dy, 2400)
 
+    def test_pier_lost_pose_handoff_refreshes_live_feet_state_and_finishes_cleanly(self) -> None:
+        import coastal_pier_pose as pp
+
+        action = cf_mod.CoastalFishingAction()
+        key_events: list[str] = []
+        active: set[str] = set()
+
+        class _FakeRuntime:
+            stopped = False
+            controller = SimpleNamespace()
+
+            def capture(self):
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s):
+                pass
+
+            def log(self, _m, **kw):
+                pass
+
+        class _FakeAdapter:
+            bindings = {"forward": "forward", "backward": "backward", "left": "left", "right": "right"}
+
+            def release(self):
+                active.clear()
+
+            def _down(self, key):
+                key_events.append(f"down:{key}")
+                active.add(key)
+
+            def _up(self, key):
+                key_events.append(f"up:{key}")
+                active.discard(key)
+
+        full_ocean = np.zeros((720, 1280), dtype=np.uint8)
+        full_ocean[:, :480] = 255
+        p_behind = np.zeros((720, 1280), dtype=np.uint8)
+        p_behind[500:700, 40:500] = 255  # pier already behind feet, near_feet_px == 0!
+        p_empty = np.zeros((720, 1280), dtype=np.uint8)
+
+        seq = iter([
+            (full_ocean, p_behind),  # fresh_f live check after lost pose -> near_feet_px=0 (no backward!)
+            (full_ocean, p_behind),  # Phase 1 tick 1 -> trailing_passed once forward_s >= 0.45
+            (full_ocean, p_behind),  # Phase 1 tick 2 -> trailing_passed!
+            (full_ocean, p_empty),   # Phase 2 tick 1 -> reacquired shoreline!
+        ])
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.50
+            return t_now[0]
+
+        fake_loc = SimpleNamespace(
+            ready=True,
+            estimate_pose=lambda *_a, **_kw: pp.PierPose(x=180.0, y=320.0, yaw_deg=175.0, inliers=20, keyframe="v2_0060"),
+        )
+        with (
+            patch.object(cf_mod, "get_coastal_pier_localizer", return_value=fake_loc),
+            patch.object(action, "_bypass_pier_with_pose", return_value="lost"),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (full_ocean, p_empty))),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+        ):
+            ok = action._bypass_pier_obstacle(
+                _FakeRuntime(),
+                _FakeAdapter(),
+                "left",
+                desired_offset_px=55.0,
+                near_feet_px=30000,  # stale pre-pose on-deck value!
+            )
+
+        self.assertTrue(ok)
+        # Must NOT blindly back up on stale pre-pose near_feet_px after 3-DOF already moved off deck!
+        self.assertNotIn("down:backward", key_events)
+
 
 if __name__ == "__main__":
     unittest.main()

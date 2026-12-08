@@ -1957,7 +1957,7 @@ class CoastalFishingAction(CustomAction):
                 if runtime.stopped:
                     return "stopped"
                 now_t = task_time.monotonic()
-                if (now_t - t_start) >= 8.5:
+                if (now_t - t_start) >= 11.0:
                     break
 
                 cur_f = runtime.capture()
@@ -2070,11 +2070,20 @@ class CoastalFishingAction(CustomAction):
                         last_valid_keys = set(want)
                 else:
                     pose_miss_ticks += 1
-                    passed_ramp = reached_inland_corridor and (
-                        (not pier_in_side_front)
-                        or (
-                            (ocean_side == "right" and last_pose.y >= 20.0)
-                            or (ocean_side == "left" and last_pose.y <= -20.0)
+                    pier_visibly_behind = (
+                        p_st.total_px >= 3500
+                        and (not pier_in_side_front)
+                        and p_st.pier_top_y is not None
+                        and p_st.pier_top_y >= player_feet_y
+                    )
+                    passed_ramp = pier_visibly_behind or (
+                        reached_inland_corridor
+                        and (
+                            (not pier_in_side_front)
+                            or (
+                                (ocean_side == "right" and last_pose.y >= 20.0)
+                                or (ocean_side == "left" and last_pose.y <= -20.0)
+                            )
                         )
                     )
                     if passed_ramp and wp_idx < len(wps) - 1:
@@ -2155,6 +2164,7 @@ class CoastalFishingAction(CustomAction):
             return False
 
         # Prefer metric 3-DOF Bird's-Eye SIFT pier pose bypass when available and locked.
+        pose_lost_midway = False
         pier_loc = get_coastal_pier_localizer()
         if pier_loc is not None and pier_loc.ready and not runtime.stopped:
             probe_f = init_frame if init_frame is not None else runtime.capture()
@@ -2173,7 +2183,13 @@ class CoastalFishingAction(CustomAction):
                     return True
                 if pose_outcome in ("blocked", "stopped"):
                     return False
+                pose_lost_midway = True
                 runtime.log("码头 3-DOF 位姿中途丢失，平滑切回分割轮廓绕行兜底。", detail=True)
+                # Refresh live feet-on-pier state after 3-DOF motion so Step 0 never backs up on stale data.
+                fresh_f = runtime.capture()
+                if fresh_f is not None and getattr(fresh_f, "size", 0) > 0:
+                    _, fresh_pr = segment_coastal_scene(fresh_f, tracker=tracker)
+                    near_feet_px = analyze_pier_obstacle(fresh_pr).near_feet_px
 
         player_x = 640.0
         player_feet_y = 420.0
@@ -2233,10 +2249,10 @@ class CoastalFishingAction(CustomAction):
 
         # 1. Continuous pier-watching glide: clear ramp tip and walk right past the pier.
         stalled = False
-        seen_pier_beside = False
+        seen_pier_beside = pose_lost_midway
         cleared_pier = False
         forward_s = 0.0
-        inland_moved_s = 0.0
+        inland_moved_s = 1.0 if pose_lost_midway else 0.0
         prev_f = runtime.capture()
         stall_ticks = 0
         t_last = task_time.monotonic()
