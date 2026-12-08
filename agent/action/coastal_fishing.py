@@ -2164,6 +2164,7 @@ class CoastalFishingAction(CustomAction):
             return False
 
         # Prefer metric 3-DOF Bird's-Eye SIFT pier pose bypass when available and locked.
+        self._last_pier_bypass_mode = "blocked"
         pose_lost_midway = False
         pier_loc = get_coastal_pier_localizer()
         if pier_loc is not None and pier_loc.ready and not runtime.stopped:
@@ -2180,8 +2181,10 @@ class CoastalFishingAction(CustomAction):
                     tracker=tracker,
                 )
                 if pose_outcome == "ok":
+                    self._last_pier_bypass_mode = "3dof"
                     return True
                 if pose_outcome in ("blocked", "stopped"):
+                    self._last_pier_bypass_mode = "blocked"
                     return False
                 pose_lost_midway = True
                 runtime.log("码头 3-DOF 位姿中途丢失，平滑切回分割轮廓绕行兜底。", detail=True)
@@ -2432,7 +2435,10 @@ class CoastalFishingAction(CustomAction):
             desired_offset_px=desired_offset_px,
             ocean_mask=final_oc,
         )
-        return reacquired or final_coast.ocean_ratio >= 0.10
+        ok = reacquired or final_coast.ocean_ratio >= 0.10
+        if ok:
+            self._last_pier_bypass_mode = "3dof_lost_fallback" if pose_lost_midway else "2d_fallback"
+        return ok
 
     def _turn_around(
         self,
@@ -3035,7 +3041,18 @@ class CoastalFishingAction(CustomAction):
 
         params = parse_custom_param(argv.custom_action_param)
         node_name = str(getattr(argv, "node_name", "") or "")
-        patrol_only = bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
+        pier_shuttle_test = bool(params.get("pier_shuttle_test", False)) or node_name == "MaaPetit_PierBypassTest"
+        patrol_only = pier_shuttle_test or bool(params.get("patrol_only", False)) or node_name == "MaaPetit_CoastalPatrolTest"
+        shuttle_post_pass_s = max(0.8, min(12.0, float(params.get("shuttle_post_pass_s", 2.5))))
+        if pier_shuttle_test:
+            sampler = type(
+                "_NoopSampler",
+                (),
+                {
+                    "submit": staticmethod(lambda *a, **kw: None),
+                    "maybe_capture_lighting_shift": staticmethod(lambda *a, **kw: None),
+                },
+            )()
         patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "contour_2d"))
         use_contour_2d = patrol_profile in ("contour_2d", "contour_2d_walk")
         legacy_v0117 = patrol_profile == "v0117"
@@ -3058,7 +3075,11 @@ class CoastalFishingAction(CustomAction):
                 runtime.log("缺少抛竿落点模板 resource/image/fishing/cast_bobber_*.png，无法启动海岸巡逻钓鱼。")
                 return False
 
-        if patrol_only:
+        if pier_shuttle_test:
+            runtime.log(
+                f"开始木码头往返绕行测试（仅在码头两侧往返绕行、不钓鱼；过码头后续行 {shuttle_post_pass_s:.1f}s 自动掉头折返）……"
+            )
+        elif patrol_only:
             profile_label = {
                 "contour_2d": "方案一：2D 距离场等高线纯追踪（智能弯道控速）",
                 "contour_2d_walk": "方案一：2D 距离场等高线纯追踪（纯步行）",
@@ -3086,6 +3107,11 @@ class CoastalFishingAction(CustomAction):
         eats = 0
         turnarounds = 0
         pier_bypasses = 0
+        pier_shuttle_3dof = 0
+        pier_shuttle_fallback = 0
+        pier_shuttle_blocked = 0
+        shuttle_turn_at_walk: float | None = None
+        shuttle_initial_flip_done = False
         pier_seen_ticks = 0
         pier_bypass_cooldown_until = 0.0
         ever_saw_coast = False
@@ -3848,6 +3874,44 @@ class CoastalFishingAction(CustomAction):
                 # Enabled in both legacy and 2D contour modes so raised wooden piers/stairs/posts are bypassed
                 # cleanly inland instead of hugging the L-shaped stair corner too tightly.
                 pier_state = analyze_pier_obstacle(pier_mask)
+                if pier_shuttle_test and not pier_state.detected:
+                    if shuttle_turn_at_walk is not None and walk_time >= shuttle_turn_at_walk:
+                        shuttle_turn_at_walk = None
+                        _sync_sprint(frame, now, want=False)
+                        if walking:
+                            adapter._up(fwd_b)
+                            walking = False
+                        runtime.log("已驶离木码头一段距离，自动平滑掉头折返准备下一轮绕码头测试……")
+                        if not _turn_with_smooth_fallback(
+                            sample_frame=None,
+                            backoff_s=0.0,
+                            label="往返测试折返点",
+                        ):
+                            break
+                        pier_bypass_cooldown_until = 0.0
+                        quick_stall_streak = 0
+                        continue
+                    if (
+                        not shuttle_initial_flip_done
+                        and (pier_bypasses + pier_shuttle_blocked) == 0
+                        and shuttle_turn_at_walk is None
+                        and walk_time >= 12.0
+                    ):
+                        shuttle_initial_flip_done = True
+                        _sync_sprint(frame, now, want=False)
+                        if walking:
+                            adapter._up(fwd_b)
+                            walking = False
+                        runtime.log("开局 12s 内未遇到木码头，自动掉头沿反方向寻找木码头……")
+                        if not _turn_with_smooth_fallback(
+                            sample_frame=None,
+                            backoff_s=0.0,
+                            label="开局寻码头折返",
+                        ):
+                            break
+                        pier_bypass_cooldown_until = 0.0
+                        quick_stall_streak = 0
+                        continue
                 if pier_state.detected and now >= pier_bypass_cooldown_until:
                     _sync_sprint(frame, now, want=False)
                     pier_seen_ticks += 1
@@ -3872,19 +3936,20 @@ class CoastalFishingAction(CustomAction):
                         )
                         if runtime.stopped:
                             return False
-                        sampler.submit(
-                            frame,
-                            "turnaround",
-                            meta={
-                                "sub_event": "pier_bypass_ok" if bypassed else "pier_bypass_blocked",
-                                "frame_kind": "patrol",
-                                "ocean_side": ocean_side,
-                                "pier_ahead_px": int(pier_state.ahead_px),
-                                "pier_near_px": int(pier_state.near_feet_px),
-                            },
-                            priority=True,
-                        )
-                        pier_bypass_cooldown_until = task_time.monotonic() + 10.0
+                        if not pier_shuttle_test:
+                            sampler.submit(
+                                frame,
+                                "turnaround",
+                                meta={
+                                    "sub_event": "pier_bypass_ok" if bypassed else "pier_bypass_blocked",
+                                    "frame_kind": "patrol",
+                                    "ocean_side": ocean_side,
+                                    "pier_ahead_px": int(pier_state.ahead_px),
+                                    "pier_near_px": int(pier_state.near_feet_px),
+                                },
+                                priority=True,
+                            )
+                        pier_bypass_cooldown_until = task_time.monotonic() + (4.0 if pier_shuttle_test else 10.0)
                         if bypassed:
                             pier_bypasses += 1
                             stall_ticks = 0
@@ -3895,10 +3960,38 @@ class CoastalFishingAction(CustomAction):
                             place_warned = False
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 2.2
-                            runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
+                            if pier_shuttle_test:
+                                mode_tag = getattr(self, "_last_pier_bypass_mode", "2d_fallback")
+                                if mode_tag == "3dof":
+                                    pier_shuttle_3dof += 1
+                                    mode_cn = "3-DOF 闭环"
+                                elif mode_tag == "3dof_lost_fallback":
+                                    pier_shuttle_fallback += 1
+                                    mode_cn = "3-DOF 中途切兜底"
+                                else:
+                                    pier_shuttle_fallback += 1
+                                    mode_cn = "普通兜底"
+                                side_cn = "左侧" if ocean_side == "left" else "右侧"
+                                round_no = pier_bypasses + pier_shuttle_blocked
+                                shuttle_turn_at_walk = walk_time + shuttle_post_pass_s
+                                runtime.log(
+                                    f"第 {round_no} 轮绕码头成功（{mode_cn}，海面位于{side_cn}），"
+                                    f"续行 {shuttle_post_pass_s:.1f}s 后自动掉头折返。"
+                                )
+                            else:
+                                runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
                             continue
-                        runtime.log("码头内陆绕行受阻，回退为安全掉头。", detail=True)
-                        if not _do_turnaround(sample_frame=frame):
+                        if pier_shuttle_test:
+                            pier_shuttle_blocked += 1
+                            side_cn = "左侧" if ocean_side == "left" else "右侧"
+                            round_no = pier_bypasses + pier_shuttle_blocked
+                            shuttle_turn_at_walk = walk_time + shuttle_post_pass_s
+                            runtime.log(
+                                f"第 {round_no} 轮绕码头受阻（海面位于{side_cn}），先安全掉头并续行 {shuttle_post_pass_s:.1f}s 后再次折返测试。"
+                            )
+                        else:
+                            runtime.log("码头内陆绕行受阻，回退为安全掉头。", detail=True)
+                        if not _do_turnaround(sample_frame=None if pier_shuttle_test else frame):
                             break
                         continue
                 else:
@@ -4318,7 +4411,7 @@ class CoastalFishingAction(CustomAction):
                         )
                         if runtime.stopped:
                             return False
-                        pier_bypass_cooldown_until = task_time.monotonic() + 10.0
+                        pier_bypass_cooldown_until = task_time.monotonic() + (4.0 if pier_shuttle_test else 10.0)
                         if bypassed:
                             pier_bypasses += 1
                             stall_ticks = 0
@@ -4329,7 +4422,18 @@ class CoastalFishingAction(CustomAction):
                             place_warned = False
                             prev_motion_frame = None
                             stall_grace_until = task_time.monotonic() + 2.2
-                            runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
+                            if pier_shuttle_test:
+                                mode_tag = getattr(self, "_last_pier_bypass_mode", "2d_fallback")
+                                if mode_tag == "3dof":
+                                    pier_shuttle_3dof += 1
+                                else:
+                                    pier_shuttle_fallback += 1
+                                shuttle_turn_at_walk = walk_time + shuttle_post_pass_s
+                                runtime.log(
+                                    f"第 {pier_bypasses + pier_shuttle_blocked} 轮绕码头成功，续行 {shuttle_post_pass_s:.1f}s 后自动掉头折返。"
+                                )
+                            else:
+                                runtime.log("已绕过前方码头并回到海岸线，继续同向巡逻。", detail=True)
                             continue
                     nudge_stages, nudge_min_ocean = _select_inland_nudge_budget(
                         use_contour_2d=use_contour_2d,
@@ -4439,6 +4543,15 @@ class CoastalFishingAction(CustomAction):
             adapter.release()
             if runtime.stopped and not patrol_only and casts > 0:
                 runtime.log(_summary("已停止"), after_stop=True)
+
+        if pier_shuttle_test:
+            total_rounds = pier_bypasses + pier_shuttle_blocked
+            runtime.log(
+                f"木码头往返测试结束：共测试 {total_rounds} 轮，成功 {pier_bypasses} 次"
+                f"（3-DOF 闭环 {pier_shuttle_3dof} 次 / 兜底 {pier_shuttle_fallback} 次），"
+                f"受阻 {pier_shuttle_blocked} 次，累计步行 {walk_time:.1f}s。"
+            )
+            return True
 
         if patrol_only:
             runtime.log(

@@ -606,6 +606,65 @@
         }
       ]
     },
+    "PierBypassTest_PostPassDistance": {
+      "type": "select",
+      "label": "$option.PierBypassTest_PostPassDistance.label",
+      "description": "$option.PierBypassTest_PostPassDistance.description",
+      "default_case": "normal",
+      "cases": [
+        {
+          "name": "short",
+          "label": "$option.PierBypassTest_PostPassDistance.case.short",
+          "pipeline_override": {
+            "MaaPetit_PierBypassTest": {
+              "custom_action_param": {
+                "patrol_only": true,
+                "pier_shuttle_test": true,
+                "shuttle_post_pass_s": 1.8,
+                "patrol_profile": "contour_2d",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
+              }
+            }
+          }
+        },
+        {
+          "name": "normal",
+          "label": "$option.PierBypassTest_PostPassDistance.case.normal",
+          "pipeline_override": {
+            "MaaPetit_PierBypassTest": {
+              "custom_action_param": {
+                "patrol_only": true,
+                "pier_shuttle_test": true,
+                "shuttle_post_pass_s": 2.5,
+                "patrol_profile": "contour_2d",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
+              }
+            }
+          }
+        },
+        {
+          "name": "long",
+          "label": "$option.PierBypassTest_PostPassDistance.case.long",
+          "pipeline_override": {
+            "MaaPetit_PierBypassTest": {
+              "custom_action_param": {
+                "patrol_only": true,
+                "pier_shuttle_test": true,
+                "shuttle_post_pass_s": 4.0,
+                "patrol_profile": "contour_2d",
+                "auto_eat": false,
+                "record_harvest": false,
+                "coast_offset_px": 45
+              }
+            }
+          }
+        }
+      ]
+    },
     "Inspect_Tag": {
       "type": "input",
       "label": "$option.Inspect_Tag.label",
@@ -701,6 +760,23 @@
       ],
       "option": [
         "CoastalPatrolTest_Profile"
+      ]
+    },
+    {
+      "name": "pier_bypass_test",
+      "label": "$task.pier_bypass_test.label",
+      "description": "$task.pier_bypass_test.description",
+      "group": [
+        "developer"
+      ],
+      "developer_only": true,
+      "default_check": false,
+      "entry": "MaaPetit_PierBypassTest",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "PierBypassTest_PostPassDistance"
       ]
     },
     {

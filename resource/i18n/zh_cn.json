@@ -56,6 +56,8 @@
   "task.auto_cook.description": "在灶台打开烹饪界面并选好目标菜谱后启动：不触碰数量条、即使不足 5 份也会继续制作；每轮点击「开始烹饪」前连续双帧校验右侧全部食材槽位底色均为普通品质，点击后若弹出「高品质食材」确认提醒则立即点击「取消」并安全停机，绝不误烧紫/金素材。",
   "task.coastal_patrol_test.label": "海岸巡逻跑图测试（不钓鱼）",
   "task.coastal_patrol_test.description": "开发者调试任务：复用海岸巡逻自动钓鱼的完整循岸、奔跑、绕障、平滑掉头与偏航返海逻辑，但不切钓竿、不扫描鱼影、不抛竿也不计入渔获统计，专门用于测试各类地形的绕海稳定性。",
+  "task.pier_bypass_test.label": "木码头往返绕行测试（不钓鱼）",
+  "task.pier_bypass_test.description": "开发者调试任务：在木码头附近海边启动后自动绕过木码头，过码头后再沿海岸续行一小段即自动平滑掉头折返，在木码头左右两侧持续来回跑并实时统计 3-DOF 位姿与兜底绕行成功率，不切钓竿也不钓鱼。",
   "task.inspect_daily_ui.label": "一键采图与 OCR 校准导出",
   "task.inspect_daily_ui.description": "保存当前 1280×720（自动遮挡 UID）截图及全屏 OCR 坐标到 debug/calibration/，便于快速校准模板。",
   "task.daily_routine.label": "日常一条龙（开发中占位）",
@@ -258,5 +260,10 @@
   "option.CoastalPatrolTest_Profile.case.current": "原一维扫描线（含自动奔跑）",
   "option.CoastalPatrolTest_Profile.case.no_sprint": "原一维扫描线（关闭自动奔跑）",
   "option.CoastalPatrolTest_Profile.case.v0118": "v0.1.18 规则（纯步行 + 原版转向 + 分层内陆绕障）",
-  "option.CoastalPatrolTest_Profile.case.v0117": "v0.1.17 原版规则（纯步行 + 原版转向/单步轻绕/掉头）"
+  "option.CoastalPatrolTest_Profile.case.v0117": "v0.1.17 原版规则（纯步行 + 原版转向/单步轻绕/掉头）",
+  "option.PierBypassTest_PostPassDistance.label": "过码头后续行时长",
+  "option.PierBypassTest_PostPassDistance.description": "每次绕过木码头回到海岸线后继续向前走多久再自动掉头折返（越长助跑越充分）。",
+  "option.PierBypassTest_PostPassDistance.case.short": "短距（1.8 秒）",
+  "option.PierBypassTest_PostPassDistance.case.normal": "标准（2.5 秒，推荐）",
+  "option.PierBypassTest_PostPassDistance.case.long": "长距（4.0 秒）"
 }

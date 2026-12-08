@@ -2006,6 +2006,100 @@ class TestCoastalAIHelpers(unittest.TestCase):
         # Must NOT blindly back up on stale pre-pose near_feet_px after 3-DOF already moved off deck!
         self.assertNotIn("down:backward", key_events)
 
+    def test_pier_shuttle_test_mode_bypasses_walks_runout_and_flips_180(self) -> None:
+        action = cf_mod.CoastalFishingAction()
+        logs: list[str] = []
+        turn_calls: list[str] = []
+        bypass_calls: list[str] = []
+        t_now = [0.0]
+
+        def _fake_mono():
+            t_now[0] += 0.6
+            return t_now[0]
+
+        class _ShuttleAdapter:
+            bindings = {"forward": "W", "backward": "S", "left": "A", "right": "D", "sprint": "Shift"}
+
+            def check(self):
+                pass
+
+            def release(self):
+                pass
+
+            def _down(self, _k):
+                pass
+
+            def _up(self, _k):
+                pass
+
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        right_oc = np.zeros((720, 1280), dtype=np.uint8)
+        right_oc[:, 760:] = 255
+        pier_ahead = np.zeros((720, 1280), dtype=np.uint8)
+        pier_ahead[20:260, 320:1020] = 255
+        empty = np.zeros((720, 1280), dtype=np.uint8)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            display_profile=cf_mod.DisplayProfile.WINDOWED,
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _s: None,
+            log=lambda m, **kw: logs.append(str(m)),
+            _foreground_input=lambda: _ShuttleAdapter(),
+        )
+
+        # First 2 patrol ticks see pier -> trigger bypass; then 4 clear ticks walk past shuttle_post_pass_s (1.8s)
+        # -> auto smooth turnaround -> stop cleanly!
+        seg_step = [0]
+
+        def _seg(_f, **_kw):
+            seg_step[0] += 1
+            if seg_step[0] <= 2:
+                return (right_oc, pier_ahead)
+            return (right_oc, empty)
+
+        def _fake_bypass(_rt, _ad, side, **_kw):
+            bypass_calls.append(side)
+            action._last_pier_bypass_mode = "3dof"
+            return True
+
+        def _fake_smooth(_rt, _ad, old_side, **_kw):
+            turn_calls.append(old_side)
+            rt.stopped = True
+            return ("smooth_turned", "left" if old_side == "right" else "right", 0)
+
+        fake_argv = SimpleNamespace(
+            node_name="MaaPetit_PierBypassTest",
+            custom_action_param='{"patrol_only": true, "pier_shuttle_test": true, "shuttle_post_pass_s": 1.8}',
+        )
+        with (
+            patch.object(cf_mod, "Runtime", return_value=rt),
+            patch.object(cf_mod, "FishingVision", return_value=SimpleNamespace(bite_ready=False, tool_tab_ready=False)),
+            patch.object(cf_mod, "CoastalVision", return_value=SimpleNamespace(reticle_ready=False)),
+            patch.object(cf_mod, "FoodVision", return_value=SimpleNamespace(ready=False)),
+            patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not upload telemetry in shuttle test")))),
+            patch.object(cf_mod, "DialogueDetector", return_value=SimpleNamespace(detect=lambda _f: None)),
+            patch.object(cf_mod, "segment_open_ocean", return_value=right_oc),
+            patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg),
+            patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
+            patch.object(cf_mod, "detect_ocean_side", return_value="right"),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
+            patch.object(cf_mod, "is_idle_hud", return_value=True),
+            patch.object(cf_mod, "relative_camera"),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
+            patch.object(action, "_pitch_to_top_down"),
+            patch.object(action, "_bypass_pier_obstacle", side_effect=_fake_bypass),
+            patch.object(action, "_try_smooth_turn_with_streak", side_effect=_fake_smooth),
+        ):
+            ok = action.run(object(), fake_argv)
+
+        self.assertTrue(ok)
+        self.assertEqual(bypass_calls, ["right"])
+        self.assertEqual(turn_calls, ["right"])
+        self.assertTrue(any("3-DOF 闭环 1 次" in m for m in logs))
+
 
 if __name__ == "__main__":
     unittest.main()
