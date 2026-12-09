@@ -2499,14 +2499,14 @@ class CoastalFishingAction(CustomAction):
                     (not pose_lost_midway)
                     and pier_loc is not None
                     and pier_loc.ready
-                    and reprobe_attempts < 8
+                    and reprobe_attempts < 12
                     and has_pier
                     and (p_st.ahead_px >= 16000 or p_st.total_px >= 25000)
                     and now_t >= next_reprobe_at
-                    and (now_t - t_start) <= 4.20
+                    and (now_t - t_start) <= 6.50
                 ):
                     reprobe_attempts += 1
-                    next_reprobe_at = now_t + 0.45
+                    next_reprobe_at = now_t + 0.50
                     re_pose, re_vo_anchor = _probe_pier_pose(cur_f, oc_c)
                     if re_pose is not None:
                         _set_keys(set())
@@ -2538,14 +2538,19 @@ class CoastalFishingAction(CustomAction):
 
                 # Stop early before marching deep into an inland village/forest behind a wide pier.
                 # Only trigger while still actively moving inland (never once we already cleared the
-                # ramp tip and switched to pure forward), and allow ~4.0s of effective lateral travel
-                # while the pier is still visible beside us so wide ramps finish rounding cleanly.
-                inland_abort_s = 4.0 if has_pier else 3.0
+                # ramp tip and switched to pure forward), and allow ~6.0s of effective lateral travel
+                # while the pier is still visible beside us so wide upgraded ramps finish rounding cleanly.
+                inland_abort_s = 6.0 if has_pier else 3.0
                 if (
                     inland_b in held_set
                     and inland_moved_s >= inland_abort_s
                     and float(np.mean(oc_c > 0)) < 0.04
                 ):
+                    runtime.log(
+                        f"码头 2D 绕行内陆偏移达上限退出（inland={inland_moved_s:.2f}s, "
+                        f"pier={p_st.total_px}, 耗时={now_t - t_start:.2f}s）。",
+                        detail=True,
+                    )
                     stalled = True
                     break
 
@@ -2577,9 +2582,19 @@ class CoastalFishingAction(CustomAction):
                 else:
                     stall_ticks = 0
                 if stall_ticks >= 6:
+                    runtime.log(
+                        f"码头 2D 绕行卡阻退出（mot={mot:.1f}, pier={p_st.total_px}, "
+                        f"clr={clr}, 耗时={now_t - t_start:.2f}s）。",
+                        detail=True,
+                    )
                     stalled = True
                     break
-                if (now_t - t_start) >= 6.0:
+                if (now_t - t_start) >= 9.5:
+                    runtime.log(
+                        f"码头 2D 绕行超时退出（inland={inland_moved_s:.2f}s, fwd={forward_s:.2f}s, "
+                        f"pier={p_st.total_px}, clr={clr}, 耗时={now_t - t_start:.2f}s）。",
+                        detail=True,
+                    )
                     break
                 runtime.sleep(0.10)
 
