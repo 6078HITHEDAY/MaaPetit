@@ -783,6 +783,82 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertEqual(res.outcome, "caught")
         self.assertNotIn(0, adapter.buttons)
 
+    def test_dismiss_fishing_blocking_popup_closes_phone_menu_and_quick_food_panel(self) -> None:
+        from food_vision import VK_ESCAPE
+
+        pressed: list[int] = []
+
+        class _MenuRuntime:
+            stopped = False
+
+            def __init__(self, frames, ocr_map):
+                self._frames = list(frames)
+                self._ocr_map = ocr_map
+
+            def capture(self):
+                return self._frames.pop(0) if self._frames else "hud_rod"
+
+            def ocr(self, *, roi=None, frame=None):
+                del roi
+                return list(self._ocr_map.get(frame, ()))
+
+            def press_key(self, vk: int, *, post_delay: float = 0.0) -> bool:
+                del post_delay
+                pressed.append(vk)
+                return True
+
+            def click(self, x: int, y: int, *, post_delay: float = 0.0) -> bool:
+                raise AssertionError(f"must press Esc, not click ({x}, {y})")
+
+            def log(self, text: str, *, detail: bool = False) -> None:
+                del text, detail
+
+        # 1. Left-side Phone menu (`Esc`) closes via Esc and lets ensure_fishing_rod_equipped succeed.
+        rt_phone = _MenuRuntime(
+            frames=["hud_rod"],
+            ocr_map={
+                "phone": [
+                    _FakeOCRHit("奇物商城", box=(130, 240, 60, 20)),
+                    _FakeOCRHit("星海唤舟", box=(223, 248, 60, 21)),
+                    _FakeOCRHit("活动中心", box=(315, 248, 60, 21)),
+                ],
+                "hud_rod": [],
+            },
+        )
+        fv = _FakeFishingVision(equipped_frames={"hud_rod"}, tab_visible_frames={"hud_rod"})
+        ok = ensure_fishing_rod_equipped(rt_phone, adapter=object(), vision=fv, frame="phone")
+        self.assertTrue(ok)
+        self.assertEqual(pressed, [VK_ESCAPE])
+
+        # 2. Right-side gameplay HUD keywords (box.x >= 560) must NOT falsely trigger phone_menu Esc.
+        pressed.clear()
+        rt_hud = _MenuRuntime(
+            frames=["hud_other"],
+            ocr_map={
+                "hud_other": [
+                    _FakeOCRHit("星海唤舟", box=(920, 70, 60, 20)),
+                    _FakeOCRHit("活动中心", box=(840, 70, 60, 20)),
+                    _FakeOCRHit("络米足迹", box=(1060, 70, 60, 20)),
+                ],
+            },
+        )
+        cleared_hud, _ = dismiss_fishing_blocking_popup(rt_hud, "hud_other")
+        self.assertFalse(cleared_hud)
+        self.assertEqual(pressed, [])
+
+        # 3. Quick-food / backpack panel ("力气耗尽时可依次食用") closes via Esc.
+        rt_food = _MenuRuntime(
+            frames=["hud_rod"],
+            ocr_map={
+                "food_panel": [_FakeOCRHit("力气耗尽时可依次食用", box=(200, 541, 173, 18))],
+                "hud_rod": [],
+            },
+        )
+        cleared_food, latest_food = dismiss_fishing_blocking_popup(rt_food, "food_panel")
+        self.assertTrue(cleared_food)
+        self.assertEqual(latest_food, "hud_rod")
+        self.assertEqual(pressed, [VK_ESCAPE])
+
 
 if __name__ == "__main__":
     unittest.main()

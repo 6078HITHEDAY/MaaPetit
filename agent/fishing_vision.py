@@ -45,6 +45,20 @@ BLOCKING_OVERLAY_TITLE_KEYWORDS = (
 BLOCKING_OVERLAY_FORBID_KEYWORDS = ("购买", "续费", "充值", "前往", "退出游戏", "确定退出")
 BLOCKING_EXIT_FORBID_KEYWORDS = ("退出游戏", "确定退出")
 FRIEND_SUMMARY_KEYWORDS = ("好友互动总结", "难忘的互动记录", "更多卫星待解锁")
+PHONE_MENU_APP_KEYWORDS = (
+    "奇物商城",
+    "星海唤舟",
+    "活动中心",
+    "络米足迹",
+    "万象收藏",
+    "友呼",
+    "星湾",
+    "问田",
+    "星订单",
+    "备忘录",
+    "小街角",
+)
+QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用",)
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
 BLOCKING_PROMPT_ROI = (360, 620, 560, 95)
@@ -569,15 +583,16 @@ def format_harvest_summary(
     return body
 
 
-# Normalized 1280x720 ROIs (scaled 2/3 from 1920x1080 verified coordinates).
+# Normalized 1280x720 ROIs (scaled 2/3 from 1920x1080 verified coordinates, with upward/left
+# tolerance for ~21-25 px bordered-window titlebar/DPI capture offsets).
 BITE_SEARCH_ROI = (80, 40, 1120, 620)
-TOOL_TAB_ROI = (1175, 570, 90, 60)
-ROD_ACTION_ROI = (1118, 632, 74, 80)
+TOOL_TAB_ROI = (1160, 535, 110, 95)
+ROD_ACTION_ROI = (1104, 598, 90, 114)
 # While aiming (holding LMB) or with the line cast in water, jump & Tab hide and
 # the same white fishing-rod action silhouette shifts +70 px to the right (x: 1133 -> 1203).
-ROD_ACTION_ACTIVE_ROI = (1188, 632, 74, 80)
-WHEEL_SEARCH_ROI = (400, 140, 480, 460)
-WHEEL_BADGE_ROI = (1050, 70, 220, 80)
+ROD_ACTION_ACTIVE_ROI = (1176, 598, 90, 114)
+WHEEL_SEARCH_ROI = (390, 115, 500, 485)
+WHEEL_BADGE_ROI = (1035, 40, 235, 110)
 WHEEL_CENTER_XY = (640, 360)
 WHEEL_ROD_DEFAULT_XY = (642, 206)
 RED_LINE_ROI = (80, 100, 1120, 480)
@@ -2155,7 +2170,7 @@ def _is_map_blocking(runtime, frame) -> bool:
 
 
 def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
-    """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary') if OCR matches a safe AFK blocking popup."""
+    """Return overlay kind ('monthly_card' | 'reward_overlay' | 'friend_summary' | 'phone_menu' | 'quick_food_panel') if OCR matches a safe AFK blocking popup."""
     lines = [t.strip() for t in texts if isinstance(t, str) and t.strip()]
     if not lines:
         return None
@@ -2164,6 +2179,10 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
         return None
     if any(kw in joined for kw in FRIEND_SUMMARY_KEYWORDS):
         return "friend_summary"
+    if sum(1 for kw in PHONE_MENU_APP_KEYWORDS if kw in joined) >= 2:
+        return "phone_menu"
+    if any(kw in joined for kw in QUICK_FOOD_PANEL_KEYWORDS):
+        return "quick_food_panel"
     if any(bad in joined for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
         return None
     if any(kw in joined for kw in ("种星月卡每日福利", "种星月卡", "点击任意处领取奖励", "点击任意位置领取奖励", "点击任意处领取", "点击屏幕领取")):
@@ -2190,7 +2209,7 @@ def dismiss_fishing_blocking_popup(
     *,
     max_steps: int = 4,
 ) -> tuple[bool, np.ndarray | None]:
-    """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, or overeat popups.
+    """Safely claim/dismiss daily-reset monthly card, item-reward, friend-summary, overeat, phone-menu, or quick-food popups.
 
     Intended to be called only when the normal fishing HUD is missing/blocked or when a fast visual
     popup detector triggers, so normal gameplay incurs 0 OCR cost.
@@ -2224,12 +2243,39 @@ def dismiss_fishing_blocking_popup(
             prompt_hits = runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)
             prompt_texts = [getattr(h, "text", "") for h in prompt_hits]
             kind = _matches_blocking_overlay_texts(prompt_texts)
+            if kind == "phone_menu":
+                kind = None
             if kind is None:
                 modal_hits = runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=curr)
                 modal_texts = [getattr(h, "text", "") for h in modal_hits]
                 kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
+                if kind == "phone_menu":
+                    left_joined = "".join(
+                        getattr(h, "text", "")
+                        for h in modal_hits
+                        if getattr(h, "box", None) is None or h.box[0] < 560
+                    )
+                    if sum(1 for kw in PHONE_MENU_APP_KEYWORDS if kw in left_joined) < 2:
+                        kind = None
         if kind is None:
             break
+
+        if kind in ("phone_menu", "quick_food_panel"):
+            press_fn = getattr(runtime, "press_key", None)
+            if callable(press_fn):
+                press_fn(VK_ESCAPE, post_delay=0.60)
+            else:
+                ctrl = getattr(runtime, "controller", None)
+                if ctrl is not None and callable(getattr(ctrl, "post_click_key", None)):
+                    ctrl.post_click_key(VK_ESCAPE).wait()
+                    runtime.sleep(0.60)
+                else:
+                    break
+            dismissed_any = True
+            label = "手机菜单" if kind == "phone_menu" else "快捷食物/背包栏"
+            runtime.log(f"检测到{label}处于打开状态，已自动按 Esc 关闭并继续挂机。", detail=True)
+            curr = runtime.capture()
+            continue
 
         if kind == "friend_summary":
             close_xy = visual_close_xy
@@ -2274,7 +2320,7 @@ def ensure_fishing_rod_equipped(
     vision: FishingVision,
     *,
     frame: np.ndarray | None = None,
-    max_attempts: int = 2,
+    max_attempts: int = 3,
 ) -> bool:
     """Auto-switch to the fishing rod via the tool wheel if another tool is equipped.
 
@@ -2317,8 +2363,9 @@ def ensure_fishing_rod_equipped(
         if chk is not None:
             curr = chk
 
-    # If the bottom-right Tab HUD is hidden at startup (e.g. 06:00 monthly card overlay or
-    # lingering overeat confirmation dialog), clear it before trying to open the tool wheel.
+    # If the bottom-right Tab HUD is hidden at startup (e.g. Esc phone menu, quick-food/bag
+    # panel, 06:00 monthly card overlay, or lingering overeat confirmation dialog), clear it
+    # before trying to open the tool wheel.
     if (
         curr is not None
         and getattr(vision, "tool_tab_ready", False)
@@ -2334,6 +2381,7 @@ def ensure_fishing_rod_equipped(
     from navigation.controller import relative_camera
 
     tool_vk = _resolve_tool_ring_vk(runtime)
+    attempts = max(1, int(max_attempts))
 
     def _wheel_open(img: np.ndarray) -> bool:
         if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=img) is not None:
@@ -2347,13 +2395,19 @@ def ensure_fishing_rod_equipped(
         label_roi = (max(0, sx - 75), max(0, sy - 95), 150, 68)
         return runtime.find_text(("钓竿", "鱼竿"), roi=label_roi, frame=img) is not None
 
-    for _attempt in range(max(1, max_attempts)):
+    for _attempt in range(attempts):
         if runtime.stopped:
             return False
+        fg_fn = getattr(adapter, "foreground", None)
+        was_fg = bool(fg_fn()) if callable(fg_fn) else True
         adapter.check()
+        if not was_fg:
+            # Give Unity ~180ms after regaining OS focus so Raw Input re-binds before Tab down.
+            runtime.sleep(0.18)
 
         # Hold tool-ring key to open radial tool wheel, always releasing safely in finally.
         tab_held = False
+        wheel_opened = False
         slot_xy = WHEEL_ROD_DEFAULT_XY
         try:
             if adapter.controller.post_key_down(tool_vk).wait().succeeded:
@@ -2362,31 +2416,55 @@ def ensure_fishing_rod_equipped(
             runtime.sleep(0.28)
             wheel_frame = runtime.capture()
             if not _wheel_open(wheel_frame):
-                runtime.sleep(0.20)
+                runtime.sleep(0.22)
                 wheel_frame = runtime.capture()
                 if not _wheel_open(wheel_frame):
-                    continue
+                    wheel_opened = False
+                else:
+                    wheel_opened = True
+            else:
+                wheel_opened = True
 
-            detected_slot = vision.find_wheel_rod_slot(wheel_frame)
-            if detected_slot is not None:
-                slot_xy = detected_slot
+            if wheel_opened:
+                detected_slot = vision.find_wheel_rod_slot(wheel_frame)
+                if detected_slot is not None:
+                    slot_xy = detected_slot
 
-            vx = int(slot_xy[0] - WHEEL_CENTER_XY[0])
-            vy = round((slot_xy[1] - WHEEL_CENTER_XY[1]) / getattr(runtime, "capture_vertical_scale", 1.0))
-            relative_camera(runtime.controller, vx, vy)
-            runtime.sleep(0.15)
-            sel_frame = runtime.capture()
-            if not _rod_highlighted(sel_frame, slot_xy):
-                # Stronger relative nudge (for locked pointer) + direct move (for unlocked cursor).
-                relative_camera(runtime.controller, int(round(vx * 1.4)), int(round(vy * 1.4)))
-                runtime.sleep(0.12)
+                vx = int(slot_xy[0] - WHEEL_CENTER_XY[0])
+                vy = round((slot_xy[1] - WHEEL_CENTER_XY[1]) / getattr(runtime, "capture_vertical_scale", 1.0))
+                relative_camera(runtime.controller, vx, vy)
+                runtime.sleep(0.15)
                 sel_frame = runtime.capture()
-            if not _rod_highlighted(sel_frame, slot_xy):
-                runtime.move(*slot_xy)
-                runtime.sleep(0.14)
+                if not _rod_highlighted(sel_frame, slot_xy):
+                    # Stronger relative nudge (for locked pointer) + direct move (for unlocked cursor).
+                    relative_camera(runtime.controller, int(round(vx * 1.4)), int(round(vy * 1.4)))
+                    runtime.sleep(0.12)
+                    sel_frame = runtime.capture()
+                if not _rod_highlighted(sel_frame, slot_xy):
+                    runtime.move(*slot_xy)
+                    runtime.sleep(0.14)
         finally:
             if tab_held:
                 adapter.release_key(tool_vk)
+
+        if not wheel_opened:
+            if _attempt + 1 < attempts and not runtime.stopped:
+                # Cool down briefly after Tab release so retries never fire back-to-back in 2 ms,
+                # and re-check for a menu (e.g. Esc phone mid-slide at frame 0) that finished opening.
+                runtime.sleep(0.18)
+                retry_frame = runtime.capture()
+                if retry_frame is not None:
+                    if vision.is_fishing_rod_equipped(retry_frame):
+                        return True
+                    if (
+                        getattr(vision, "tool_tab_ready", False)
+                        and not vision.is_tool_visible(retry_frame)
+                        and callable(getattr(runtime, "ocr", None))
+                    ):
+                        cleared, refreshed = dismiss_fishing_blocking_popup(runtime, retry_frame)
+                        if cleared and refreshed is not None and vision.is_fishing_rod_equipped(refreshed):
+                            return True
+            continue
 
         runtime.sleep(0.42)
         after_frame = runtime.capture()
@@ -2403,6 +2481,13 @@ def ensure_fishing_rod_equipped(
         if vision.is_fishing_rod_equipped(after_frame):
             runtime.log("检测到当前未手持钓竿，已自动通过工具轮盘切换为钓竿。")
             return True
+
+        if _attempt + 1 < attempts and not runtime.stopped:
+            runtime.sleep(0.22)
+            recheck_frame = runtime.capture()
+            if recheck_frame is not None and vision.is_fishing_rod_equipped(recheck_frame):
+                runtime.log("检测到当前未手持钓竿，已自动通过工具轮盘切换为钓竿。")
+                return True
 
     runtime.log("未能自动切换为钓竿，请确认工具轮盘中已有钓竿或手动切出钓竿后重试。")
     return False
