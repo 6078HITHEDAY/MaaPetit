@@ -82,6 +82,7 @@ from fishing_vision import (
     inspect_catch_toast_rarity,
     is_cast_line_active,
     is_idle_hud,
+    is_line_snap_after_reel,
     make_idle_hud_ready_fn,
     make_pre_eat_ready_fn,
     finish_catch_dialogue,
@@ -247,7 +248,7 @@ class BazaarBridgeFishingAction(CustomAction):
         if runtime.stopped:
             return (False, 0)
         toast_chk = (
-            (lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f) is not None)
+            (lambda f: runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True) is not None)
             if callable(getattr(runtime, "find_text", None))
             else None
         )
@@ -698,7 +699,7 @@ class BazaarBridgeFishingAction(CustomAction):
             runtime.sleep(0.12)
             check_frame = runtime.capture()
             if vision.tool_tab_ready and not vision.is_tool_visible(check_frame):
-                if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
+                if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True) is not None:
                     exhausted_toast = True
                 else:
                     cast_confirmed = True
@@ -709,14 +710,14 @@ class BazaarBridgeFishingAction(CustomAction):
 
         if not exhausted_toast and not cast_confirmed:
             check_frame = runtime.capture()
-            if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
+            if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True) is not None:
                 exhausted_toast = True
 
         if exhausted_toast:
             return ("stamina", check_frame)
 
         if not cast_confirmed:
-            if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame) is not None:
+            if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True) is not None:
                 runtime.log("本次抛竿提示距离水面过远，重新扫描运河鱼影。", detail=True)
             else:
                 runtime.log(f"第 {cast_idx} 次抛竿未确认入水，继续巡逻。", detail=True)
@@ -830,7 +831,7 @@ class BazaarBridgeFishingAction(CustomAction):
                         cast_cancelled = True
                         if (
                             self._is_zero_hunger(food_vision, frame)
-                            or runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None
+                            or runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None
                         ):
                             cancelled_by_stamina = True
                         break
@@ -918,6 +919,7 @@ class BazaarBridgeFishingAction(CustomAction):
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
         toast_catch_frames: tuple = ()
+        reel_toast_detected = False
         if bite_hit is not None:
             runtime.log(
                 f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
@@ -965,6 +967,7 @@ class BazaarBridgeFishingAction(CustomAction):
             if reel_result.dialogue_frame is not None:
                 dialogue_catch_frame = reel_result.dialogue_frame
             toast_catch_frames = reel_result.catch_toast_frames
+            reel_toast_detected = bool(getattr(reel_result, "toast_detected", False))
 
         if runtime.stopped or reel_outcome == "stopped":
             return ("stopped", None)
@@ -998,6 +1001,9 @@ class BazaarBridgeFishingAction(CustomAction):
             return ("caught", None)
 
         if reel_outcome == "caught":
+            if is_line_snap_after_reel(runtime, toast_detected=reel_toast_detected):
+                runtime.log(f"第 {cast_idx} 竿检测到断线/脱钩提示，记为脱钩。", detail=True)
+                return ("escaped", None)
             catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = None
             caught_radiant = False
@@ -1166,7 +1172,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 if spot_net.recovered:
                     return ("network_recovered", catches_added, casts_added, eats_added)
             sampler.maybe_capture_lighting_shift(frame)
-            if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None:
+            if runtime.find_text(BAG_FULL_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
                 runtime.log("检测到背包已满或钓具状态提示，街市绕桥钓鱼安全停止。")
                 return ("stop", catches_added, casts_added, eats_added)
 
