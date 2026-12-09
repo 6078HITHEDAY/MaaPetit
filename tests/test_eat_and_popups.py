@@ -859,6 +859,79 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         self.assertEqual(latest_food, "hud_rod")
         self.assertEqual(pressed, [VK_ESCAPE])
 
+    def test_coastal_reel_dismiss_popup_callback_handles_tuple_and_bool(self) -> None:
+        from collections import Counter
+        from unittest.mock import patch
+        import action.coastal_fishing as cf_mod
+
+        fake_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        observed: list[bool] = []
+
+        class _FakeRuntime:
+            stopped = False
+
+            def capture(self):
+                return fake_frame
+
+            def sleep(self, _dt: float) -> None:
+                return None
+
+            def log(self, *_args, **_kwargs) -> None:
+                return None
+
+            def find_text(self, *_args, **_kwargs):
+                return None
+
+        class _FakeVision:
+            tool_tab_ready = False
+
+            def detect_bite(self, _frame):
+                return SimpleNamespace(scale=1.0)
+
+            def is_tool_visible(self, _frame) -> bool:
+                return False
+
+        class _FakeDetector:
+            def detect(self, _frame):
+                return None
+
+        def _fake_run_reel_loop(*_args, dismiss_blocking_popup=None, **_kwargs):
+            self.assertIsNotNone(dismiss_blocking_popup)
+            observed.append(dismiss_blocking_popup(fake_frame))
+            observed.append(dismiss_blocking_popup(fake_frame))
+            observed.append(dismiss_blocking_popup(fake_frame))
+            return SimpleNamespace(
+                outcome="caught",
+                red_events=0,
+                dialogue_frame=None,
+                catch_toast_frames=(),
+                toast_detected=False,
+            )
+
+        action = cf_mod.CoastalFishingAction()
+        with (
+            patch.object(cf_mod, "run_reel_loop", side_effect=_fake_run_reel_loop),
+            patch.object(
+                cf_mod,
+                "dismiss_fishing_blocking_popup",
+                side_effect=[(True, fake_frame), (False, None), False],
+            ),
+        ):
+            outcome, _ = action._finish_cast_and_reel(
+                _FakeRuntime(),
+                SimpleNamespace(),
+                _FakeVision(),
+                _FakeDetector(),
+                SimpleNamespace(),
+                bite_timeout=1.0,
+                reel_timeout=1.0,
+                record_harvest=False,
+                harvest_counts=Counter(),
+                cast_idx=1,
+            )
+        self.assertEqual(outcome, "caught")
+        self.assertEqual(observed, [True, False, False])
+
 
 if __name__ == "__main__":
     unittest.main()

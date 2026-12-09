@@ -1064,6 +1064,10 @@ class CoastalFishingAction(CustomAction):
                 f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
                 detail=True,
             )
+            def _dismiss_reel_popup(img) -> bool:
+                pop_res = dismiss_fishing_blocking_popup(runtime, img)
+                return bool(pop_res[0] if isinstance(pop_res, tuple) else pop_res)
+
             reel_result = run_reel_loop(
                 adapter,
                 vision,
@@ -1076,11 +1080,7 @@ class CoastalFishingAction(CustomAction):
                 reel_timeout=reel_timeout,
                 allow_background=False,
                 red_line_bounds=COAST_RED_LINE_ROI,
-                dismiss_blocking_popup=lambda img: bool(
-                    (res := dismiss_fishing_blocking_popup(runtime, img))[0]
-                    if isinstance(res, tuple)
-                    else res
-                ),
+                dismiss_blocking_popup=_dismiss_reel_popup,
             )
             reel_outcome = reel_result.outcome
             red_pauses = reel_result.red_events
