@@ -2758,6 +2758,81 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertFalse(any("backward" in s for s in held_history))
         self.assertFalse(any("right" in s for s in held_history))
 
+        # 4. Once well past the ramp (`ocean_side="left"`, `y <= -200`) on the return leg,
+        #    an offshore dock in far-left water (`blocking_center=False`, large `side_front_px`)
+        #    must NOT trap the player in pure `forward` inland; it must cut seaward (`forward+left`)
+        #    and exit cleanly once back on the shoreline lane.
+        held_history.clear()
+        active.clear()
+        offshore_dock_st = PierObstacleState(
+            detected=True,
+            ahead_px=25000,
+            near_feet_px=0,
+            total_px=104000,
+            pier_cx=220.0,
+            pier_bottom_y=512.0,
+            blocking_center=False,
+            pier_left_x=0.0,
+            pier_right_x=380.0,
+            pier_top_y=76.0,
+            side_front_px=89000,
+        )
+        coast_inland = SimpleNamespace(
+            ocean_side="left",
+            ocean_ratio=0.05,
+            ahead_x=200.0,
+            side_x=200.0,
+            steer_err_x=-350.0,
+            ahead_rows=10,
+            side_rows=10,
+            has_ahead_coast=True,
+            front_ocean_ratio=0.0,
+            inland_ocean_ratio=0.0,
+        )
+        coast_shore_l = SimpleNamespace(
+            ocean_side="left",
+            ocean_ratio=0.16,
+            ahead_x=560.0,
+            side_x=575.0,
+            steer_err_x=-20.0,
+            ahead_rows=20,
+            side_rows=20,
+            has_ahead_coast=True,
+            front_ocean_ratio=0.0,
+            inland_ocean_ratio=0.0,
+        )
+        poses_offshore = iter([
+            pp.PierPose(x=130.0, y=-240.0, yaw_deg=-178.0, inliers=20, keyframe="p2_l11"),
+            None,
+            None,
+        ])
+        coasts_offshore = iter([coast_inland, coast_inland, coast_shore_l])
+
+        class _LocOff:
+            ready = True
+
+            def estimate_pose_tracked(self, *_a, **_kw):
+                return (next(poses_offshore, None), None)
+
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, empty)),
+            patch.object(cf_mod, "analyze_pier_obstacle", return_value=offshore_dock_st),
+            patch.object(cf_mod, "analyze_coastline", side_effect=lambda *_a, **_kw: next(coasts_offshore, coast_shore_l)),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_mono),
+        ):
+            res_off = action._bypass_pier_with_pose(
+                rt,
+                _Adapter(),
+                "left",
+                pp.PierPose(x=-50.0, y=-115.0, yaw_deg=-178.0, inliers=24, keyframe="p2_l07"),
+                _LocOff(),
+                desired_offset_px=45.0,
+            )
+        self.assertEqual(res_off, "ok")
+        self.assertIn(frozenset({"forward", "left"}), held_history)
+
 
 if __name__ == "__main__":
     unittest.main()

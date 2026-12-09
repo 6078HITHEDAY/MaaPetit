@@ -2115,8 +2115,23 @@ class CoastalFishingAction(CustomAction):
                         wp_idx = len(wps) - 1
 
                     on_return_leg = wp_idx == len(wps) - 1
+                    well_past_ramp = (
+                        (ocean_side == "left" and pose.y <= -200.0)
+                        or (ocean_side == "right" and pose.y >= 180.0)
+                    )
+                    return_side_blocked = pier_in_side_front and (
+                        bool(p_st.blocking_center) or not well_past_ramp
+                    )
                     if on_return_leg and not is_pose_on_pier_deck(pose):
-                        if shore_reacquired:
+                        if shore_reacquired or (
+                            (not return_side_blocked)
+                            and _pier_return_shoreline_reacquired(
+                                coast_c,
+                                ocean_side,
+                                pier_in_side_front=False,
+                                pier_total_px=p_st.total_px,
+                            )
+                        ):
                             reacquired = True
                             break
                         passed_return_wp = (
@@ -2130,7 +2145,7 @@ class CoastalFishingAction(CustomAction):
                             )
                             and coast_c.ocean_ratio >= 0.08
                             and (coast_c.ocean_ratio >= 0.10 or coast_c.has_ahead_coast)
-                            and not pier_in_side_front
+                            and not return_side_blocked
                         ):
                             reacquired = True
                             break
@@ -2155,8 +2170,9 @@ class CoastalFishingAction(CustomAction):
                         for k in key_names
                         if (b := adapter.bindings.get(k)) is not None
                     }
-                    # On the final return leg, never cut seaward while the pier is still in side-front.
-                    if on_return_leg and pier_in_side_front:
+                    # On the final return leg, never cut seaward while the ramp is still in side-front,
+                    # but ignore offshore dock extensions once well past the ramp (`well_past_ramp`).
+                    if on_return_leg and return_side_blocked:
                         want = {fwd_b}
                     if want:
                         _set_keys(want)
@@ -2183,11 +2199,26 @@ class CoastalFishingAction(CustomAction):
                         wp_idx = len(wps) - 1
                     on_return_leg = wp_idx == len(wps) - 1
                     if on_return_leg:
-                        if shore_reacquired:
+                        well_past_ramp = (
+                            (ocean_side == "left" and last_pose.y <= -200.0)
+                            or (ocean_side == "right" and last_pose.y >= 180.0)
+                        )
+                        return_side_blocked = pier_in_side_front and (
+                            bool(p_st.blocking_center) or not well_past_ramp
+                        )
+                        if shore_reacquired or (
+                            (not return_side_blocked)
+                            and _pier_return_shoreline_reacquired(
+                                coast_c,
+                                ocean_side,
+                                pier_in_side_front=False,
+                                pier_total_px=p_st.total_px,
+                            )
+                        ):
                             reacquired = True
                             break
                         # Pier naturally scrolled off screen after clearing ramp -> hold diagonal return!
-                        _set_keys({fwd_b} if pier_in_side_front else {fwd_b, seaward_b})
+                        _set_keys({fwd_b} if return_side_blocked else {fwd_b, seaward_b})
                     else:
                         # Bound blind dead-reckoning by real wall-clock time (`<= 0.65s`) so high
                         # stutter/low FPS never turns 5 miss ticks into 2+ seconds of blind marching.
@@ -2241,14 +2272,28 @@ class CoastalFishingAction(CustomAction):
         if reacquired:
             return "ok"
         final_f = runtime.capture()
-        final_oc, _ = segment_coastal_scene(final_f, tracker=tracker)
+        final_oc, final_pr = segment_coastal_scene(final_f, tracker=tracker)
+        final_p = analyze_pier_obstacle(final_pr)
+        final_coast_oc = (
+            extend_ocean_with_surf(final_f, final_oc, pier_mask=final_pr)
+            if final_p.total_px < 3500
+            else final_oc
+        )
         final_coast = analyze_coastline(
             final_f,
             ocean_side,
             desired_offset_px=desired_offset_px,
-            ocean_mask=final_oc,
+            ocean_mask=final_coast_oc,
         )
-        return "ok" if (wp_idx == len(wps) - 1 and final_coast.ocean_ratio >= 0.10) else "blocked"
+        ok_timeout = wp_idx == len(wps) - 1 and final_coast.ocean_ratio >= 0.10
+        if not ok_timeout:
+            runtime.log(
+                f"码头 3-DOF 绕行超时退出（pos=({last_pose.x:+.0f},{last_pose.y:+.0f}), "
+                f"朝向={last_pose.yaw_deg:+.0f}°, wp={wp_idx}/{len(wps)}, "
+                f"oc={final_coast.ocean_ratio:.2f}, pier={final_p.total_px}, 耗时={task_time.monotonic() - t_start:.2f}s）。",
+                detail=True,
+            )
+        return "ok" if ok_timeout else "blocked"
 
     def _bypass_pier_obstacle(
         self,
