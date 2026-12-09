@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
+import threading
 import time as wall_time
 import traceback
 from weakref import WeakSet
@@ -35,6 +36,17 @@ def active_session():
     return _ACTIVE.get()
 
 
+def active_clock():
+    """Return a non-blocking pause-adjusted clock for live telemetry.
+
+    Falls back explicitly to the plain monotonic clock when no task session is
+    active, so callers that run outside the agent loop (for example the resident
+    helper) keep their previous wall-clock semantics.
+    """
+    session = active_session()
+    return session.active_seconds if session is not None else wall_time.monotonic
+
+
 class ForegroundSession:
     def __init__(self, context):
         self.context = context
@@ -44,6 +56,8 @@ class ForegroundSession:
         self.inputs = WeakSet()
         self.started = False
         self.paused_seconds = 0.0
+        self._pause_started_at = None
+        self._pause_lock = threading.Lock()
         self.generation = 0
         self.waiting = False
         self._stop_poll_interval = DEFAULT_STOP_POLL_INTERVAL
@@ -74,6 +88,39 @@ class ForegroundSession:
     def notify(self, message):
         self.context.run_task("MaaPetit_Daily_Message", {
             "MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": message}}})
+
+    def _begin_pause(self):
+        """Start the single shared pause interval; False when another caller owns it."""
+        with self._pause_lock:
+            if self._pause_started_at is not None:
+                return False
+            self._pause_started_at = wall_time.monotonic()
+            self.waiting = True
+            return True
+
+    def _end_pause(self):
+        """Settle the active pause exactly once, including stop/exception exits."""
+        with self._pause_lock:
+            started_at = self._pause_started_at
+            if started_at is not None:
+                self.paused_seconds += wall_time.monotonic() - started_at
+                self._pause_started_at = None
+            self.waiting = False
+
+    def active_seconds(self):
+        """Return a non-blocking pause-adjusted running-time snapshot.
+
+        Unlike `task_time.monotonic()` this never calls `wait()`, so stats can
+        flush while a foreground pause is still in progress. The in-flight
+        interval is subtracted without being settled here, keeping the value
+        continuous when `_end_pause()` later commits it.
+        """
+        with self._pause_lock:
+            now = wall_time.monotonic()
+            paused = self.paused_seconds
+            if self._pause_started_at is not None:
+                paused += now - self._pause_started_at
+        return now - paused
 
     def validate_frame(self, frame):
         """Reject incompatible coordinates once, before any recovery can click."""
@@ -217,8 +264,8 @@ class ForegroundSession:
                 raise TaskStopped("任务已停止。")
             if not adapter.minimized():
                 return
-            begin = wall_time.monotonic()
-            self.waiting = True
+            if not self._begin_pause():
+                return
             try:
                 self.notify("游戏窗口已最小化，任务暂停；恢复窗口后自动继续（无需置于前台）。")
                 while adapter.minimized():
@@ -230,8 +277,7 @@ class ForegroundSession:
                 self.generation += 1
                 self.notify("游戏窗口已恢复，任务继续。")
             finally:
-                self.paused_seconds += wall_time.monotonic() - begin
-                self.waiting = False
+                self._end_pause()
             return
         if self._background_observation and not require_foreground:
             if self.stopped():
@@ -247,8 +293,8 @@ class ForegroundSession:
             return
         if self.stopped():
             raise TaskStopped("任务已停止。")
-        begin = wall_time.monotonic()
-        self.waiting = True
+        if not self._begin_pause():
+            return
         try:
             for inputs in list(self.inputs):
                 inputs.release()
@@ -277,8 +323,7 @@ class ForegroundSession:
             self.generation += 1
             self.notify("游戏已回到前台，任务继续。")
         finally:
-            self.paused_seconds += wall_time.monotonic()-begin
-            self.waiting = False
+            self._end_pause()
 
 
 @contextmanager
@@ -341,9 +386,10 @@ def task_session(context, task_id):
 class TaskTime:
     def monotonic(self):
         session = active_session()
-        if session is not None:
-            session.wait()
-        return wall_time.monotonic()-(session.paused_seconds if session else 0)
+        if session is None:
+            return wall_time.monotonic()
+        session.wait()
+        return session.active_seconds()
 
     def sleep(self, seconds):
         if active_session() is None:
