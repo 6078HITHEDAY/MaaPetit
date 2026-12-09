@@ -2796,6 +2796,47 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(res_off, "ok")
         self.assertIn(frozenset({"forward", "left"}), held_history)
 
+        # 5. If a static HUD popup (e.g. area-building card) freezes `live_vo` at the same
+        #    pose while ground motion is high (`mot=8.0`), `_bypass_pier_with_pose` must reject
+        #    the frozen VO lock instead of marching straight inland forever, and must drop
+        #    `live_vo` immediately once the pier leaves view (`total_px == 0`) to cut seaward.
+        held_history.clear()
+        active.clear()
+        frozen_vo = pp.PierPose(x=-50.0, y=40.0, yaw_deg=-178.0, inliers=55, keyframe="live_vo")
+        saw_vo_anchor_after_clear: list[object] = []
+
+        class _LocFrozenVo:
+            ready = True
+
+            def estimate_pose_tracked(self, *_a, **kw):
+                saw_vo_anchor_after_clear.append(kw.get("vo_anchor"))
+                return (frozen_vo, kw.get("vo_anchor"))
+
+        coasts_clear = iter([coast_inland, coast_shore_l])
+        with (
+            patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, empty)),
+            patch.object(cf_mod, "analyze_coastline", side_effect=lambda *_a, **_kw: next(coasts_clear, coast_shore_l)),
+            patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
+            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(cf_mod.task_time, "monotonic", side_effect=_mono),
+        ):
+            res_clear = action._bypass_pier_with_pose(
+                rt,
+                _Adapter(),
+                "left",
+                pp.PierPose(x=-50.0, y=40.0, yaw_deg=-178.0, inliers=24, keyframe="p2_l06"),
+                _LocFrozenVo(),
+                desired_offset_px=45.0,
+                init_vo_anchor=pp.PierVoAnchor(
+                    pose=frozen_vo,
+                    pts=np.zeros((24, 2), dtype=np.float32),
+                    desc=np.zeros((24, 128), dtype=np.float32),
+                ),
+            )
+        self.assertEqual(res_clear, "ok")
+        self.assertEqual(saw_vo_anchor_after_clear[0], None)
+        self.assertIn(frozenset({"forward", "left"}), held_history)
+
 
 if __name__ == "__main__":
     unittest.main()

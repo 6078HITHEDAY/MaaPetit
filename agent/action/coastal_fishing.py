@@ -1942,6 +1942,7 @@ class CoastalFishingAction(CustomAction):
         last_pose = init_pose
         vo_anchor = init_vo_anchor
         vo_hits = 0
+        vo_frozen_ticks = 0
         stall_anchor_xy = (init_pose.x, init_pose.y)
         reached_inland_corridor = (not is_pose_on_pier_deck(init_pose)) and init_pose.x <= -28.0
         pose_miss_ticks = 0
@@ -2045,6 +2046,13 @@ class CoastalFishingAction(CustomAction):
                     pier_total_px=p_st.total_px,
                 )
 
+                if p_st.total_px < 3500:
+                    # Pier has scrolled off screen: never run open-loop live_vo on blank sand or
+                    # static HUD overlays (e.g. left-side area-building cards) which would freeze
+                    # the pose and keep marching inland instead of returning seaward.
+                    vo_anchor = None
+                    vo_frozen_ticks = 0
+
                 if use_tracked_vo:
                     pose, vo_anchor = pier_loc.estimate_pose_tracked(
                         cur_f,
@@ -2053,6 +2061,25 @@ class CoastalFishingAction(CustomAction):
                         ocean_side=ocean_side,
                         vo_anchor=vo_anchor,
                     )
+                    if pose is not None and pose.keyframe == "live_vo":
+                        vo_step_px = math.hypot(pose.x - last_pose.x, pose.y - last_pose.y)
+                        vo_step_yaw = abs(
+                            ((pose.yaw_deg - last_pose.yaw_deg + 180.0) % 360.0) - 180.0
+                        )
+                        if p_st.total_px < 3500:
+                            pose = None
+                            vo_anchor = None
+                            vo_frozen_ticks = 0
+                        elif mot >= 2.5 and vo_step_px < 3.0 and vo_step_yaw < 1.0:
+                            vo_frozen_ticks += 1
+                            if vo_frozen_ticks >= 3:
+                                pose = None
+                                vo_anchor = None
+                                vo_frozen_ticks = 0
+                        else:
+                            vo_frozen_ticks = 0
+                    elif pose is not None:
+                        vo_frozen_ticks = 0
                 else:
                     pose = pier_loc.estimate_pose(
                         cur_f,

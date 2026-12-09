@@ -235,7 +235,7 @@ class CoastalPierLocalizer:
         im = bgr if (bgr.shape[1] == 1280 and bgr.shape[0] == 720) else cv2.resize(bgr, (1280, 720))
         mask = np.full((720, 1280), 255, dtype=np.uint8)
         mask[:92, :180] = 0
-        mask[:230, :225] = 0
+        mask[:395, :255] = 0
         mask[:92, 830:] = 0
         mask[610:, :225] = 0
         mask[515:, 955:] = 0
