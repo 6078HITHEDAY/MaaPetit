@@ -167,17 +167,19 @@ def plan_pier_bypass_waypoints(
         wps.append((-50.0, 10.0))
 
     if ocean_side == "right":
-        # Patrol advances toward +Y (north).
-        if not (start_pose.y >= -95.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
-            wps.append((-52.0, -105.0))
+        # Patrol advances toward +Y (north). If already north of the ramp (`y >= 110`),
+        # skip both inland bypass waypoints and return directly seaward to the shoreline.
         if start_pose.y < 110.0:
+            if not (start_pose.y >= -95.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
+                wps.append((-52.0, -105.0))
             wps.append((-52.0, 115.0))
         wps.append((185.0, 245.0))
     else:
-        # Patrol advances toward -Y (south, passing clear of the umbrella / curved promenade).
-        if not (start_pose.y <= 110.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
-            wps.append((-52.0, 120.0))
+        # Patrol advances toward -Y (south). If already south of the ramp (`y <= -105`),
+        # skip both inland bypass waypoints and return directly seaward to the shoreline.
         if start_pose.y > -105.0:
+            if not (start_pose.y <= 110.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
+                wps.append((-52.0, 120.0))
             wps.append((-52.0, -110.0))
         wps.append((210.0, -280.0))
     return wps

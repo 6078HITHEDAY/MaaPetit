@@ -2112,6 +2112,10 @@ class CoastalFishingAction(CustomAction):
                         tx, ty = wps[wp_idx]
                         dist = math.hypot(tx - pose.x, ty - pose.y)
                         inland_clear = (tx > -30.0) or (pose.x <= -28.0)
+                        past_entire_ramp = (not is_pose_on_pier_deck(pose)) and (
+                            (ocean_side == "right" and pose.y >= 135.0)
+                            or (ocean_side == "left" and pose.y <= -135.0)
+                        )
                         cleared_axis = (
                             pose.x <= -28.0
                             and not is_pose_on_pier_deck(pose)
@@ -2120,7 +2124,7 @@ class CoastalFishingAction(CustomAction):
                                 or (ocean_side == "left" and pose.y <= ty + 12.0)
                             )
                         )
-                        if (dist <= 55.0 and inland_clear) or cleared_axis:
+                        if (dist <= 55.0 and inland_clear) or cleared_axis or past_entire_ramp:
                             wp_idx += 1
                         else:
                             break

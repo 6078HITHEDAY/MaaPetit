@@ -2837,6 +2837,17 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(saw_vo_anchor_after_clear[0], None)
         self.assertIn(frozenset({"forward", "left"}), held_history)
 
+        # 6. Late 3-DOF reprobe after already clearing the ramp (e.g. `(+48, +228)` on right
+        #    or `(+40, -145)` on left) must go straight to return WP3, NEVER prepend WP1 behind player!
+        wps_past_r = pp.plan_pier_bypass_waypoints(
+            "right", pp.PierPose(x=48.0, y=228.0, yaw_deg=28.0, inliers=27, keyframe="p2_r10")
+        )
+        self.assertEqual(wps_past_r, [(185.0, 245.0)])
+        wps_past_l = pp.plan_pier_bypass_waypoints(
+            "left", pp.PierPose(x=40.0, y=-145.0, yaw_deg=-175.0, inliers=24, keyframe="p2_l08")
+        )
+        self.assertEqual(wps_past_l, [(210.0, -280.0)])
+
 
 if __name__ == "__main__":
     unittest.main()
