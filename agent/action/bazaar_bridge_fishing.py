@@ -74,8 +74,8 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
-    detect_friend_summary_popup,
     dismiss_fishing_blocking_popup,
+    has_fishing_social_popup,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -774,7 +774,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 break
             if (now_b - last_popup_check_at) >= 1.2:
                 last_popup_check_at = now_b
-                friend_hit = detect_friend_summary_popup(frame) is not None
+                friend_hit = has_fishing_social_popup(frame)
                 rod_occluded = False
                 if (
                     not friend_hit
@@ -1179,7 +1179,7 @@ class BazaarBridgeFishingAction(CustomAction):
 
             if (
                 (fishing_vision.tool_tab_ready and not fishing_vision.is_tool_visible(frame))
-                or detect_friend_summary_popup(frame) is not None
+                or has_fishing_social_popup(frame)
             ):
                 cleared, _ = dismiss_fishing_blocking_popup(runtime, frame)
                 if cleared:

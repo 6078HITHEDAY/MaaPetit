@@ -97,9 +97,9 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
-    detect_friend_summary_popup,
     detect_incoming_call_popup,
     dismiss_fishing_blocking_popup,
+    has_fishing_social_popup,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -1005,7 +1005,7 @@ class CoastalFishingAction(CustomAction):
                 break
             if (now_b - last_popup_check_at) >= 1.2:
                 last_popup_check_at = now_b
-                friend_hit = detect_friend_summary_popup(frame) is not None
+                friend_hit = has_fishing_social_popup(frame)
                 rod_occluded = False
                 if (
                     not friend_hit
@@ -3651,7 +3651,7 @@ class CoastalFishingAction(CustomAction):
                     or getattr(fishing_vision, "rod_action_ready", False)
                 )
             )
-            if detect_friend_summary_popup(init_frame) is not None or (
+            if has_fishing_social_popup(init_frame) or (
                 init_hud_checkable and not is_idle_hud(fishing_vision, init_frame)
             ):
                 pop_res = dismiss_fishing_blocking_popup(runtime, init_frame)
@@ -3847,7 +3847,7 @@ class CoastalFishingAction(CustomAction):
                         or getattr(fishing_vision, "rod_action_ready", False)
                     )
                 )
-                friend_popup_hint = detect_friend_summary_popup(frame) is not None
+                friend_popup_hint = has_fishing_social_popup(frame)
                 # Guard against translucent/blurred modals (e.g. monthly card) where the blurred Tab
                 # icon still satisfies `is_tool_visible` while the crisp idle rod icon disappears.
                 if (
@@ -3878,7 +3878,7 @@ class CoastalFishingAction(CustomAction):
                         fish_confirm_streak = 0
                         stall_grace_until = task_time.monotonic() + 2.0
                         continue
-                    rechk_friend_popup = detect_friend_summary_popup(rechk) is not None
+                    rechk_friend_popup = has_fishing_social_popup(rechk)
                     if (
                         not runtime.stopped
                         and detector.detect(rechk) is None

@@ -97,6 +97,9 @@ BLOCKING_DISMISS_ALT_POINTS = ((640, 590), (640, 675))
 FRIEND_SUMMARY_TITLE_ROI = (190, 80, 450, 155)
 FRIEND_SUMMARY_CLOSE_ROI = (1024, 78, 72, 130)
 FRIEND_SUMMARY_CLOSE_POINT = (1062, 123)
+FRIENDSHIP_STARS_ROI = (530, 120, 220, 136)
+FRIENDSHIP_TITLE_ROI = (386, 309, 508, 104)
+FRIENDSHIP_PROMPT_ROI = (365, 550, 550, 148)
 # Left-side item gain toast (1280x720 verified on real catch recordings):
 # Circular fish icon sits at x=22..62, y=390..432; bold white fish name starts at x≈69, y≈400.
 CATCH_TOAST_ROI = (64, 386, 236, 52)
@@ -1493,7 +1496,7 @@ def make_pre_eat_ready_fn(
             return False
         if check_call_popup and (
             detect_incoming_call_popup(frame) is not None
-            or detect_friend_summary_popup(frame) is not None
+            or has_fishing_social_popup(frame)
         ):
             return False
         if has_dialogue and detect_dialogue(frame) is not None:
@@ -1921,14 +1924,14 @@ def run_reel_loop(
                 else:
                     tab_visible_streak = 0
 
-            # Priority 2.5: Blocking modal (friend-visit summary or 06:00 monthly card) occluding the water & HUD.
+            # Priority 2.5: Blocking modal (social overlay or 06:00 monthly card) occluding the water & HUD.
             if (
                 dismiss_blocking_popup is not None
                 and elapsed >= 0.60
                 and (now - last_popup_check_at) >= 1.0
             ):
                 last_popup_check_at = now
-                friend_modal = detect_friend_summary_popup(frame) is not None
+                friend_modal = has_fishing_social_popup(frame)
                 rod_occluded = False
                 if (
                     not friend_modal
@@ -2350,6 +2353,56 @@ def _matches_blocking_overlay_texts(texts: Iterable[str]) -> str | None:
     return None
 
 
+def _has_friendship_completion_cue(frame: np.ndarray | None) -> bool:
+    """Find the paired yellow stars above the friendship completion heading."""
+    if (frame is None or getattr(frame, "ndim", 0) != 3
+            or frame.shape[:2] != (720, 1280) or frame.shape[2] < 3):
+        return False
+    x, y, w, h = FRIENDSHIP_STARS_ROI
+    hsv = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)
+    yellow = cv2.inRange(hsv, (17, 110, 175), (44, 255, 255))
+    if cv2.countNonZero(yellow) < 1800:
+        return False
+    _, _, components, _ = cv2.connectedComponentsWithStats(yellow)
+    return any(
+        72 <= width <= 170 and 40 <= height <= 106 and 1800 <= area <= 9000
+        for _, _, width, height, area in components[1:]
+    )
+
+
+def has_fishing_social_popup(frame: np.ndarray | None) -> bool:
+    """Gate OCR for the two social popups that can cover the fishing HUD."""
+    return detect_friend_summary_popup(frame) is not None or _has_friendship_completion_cue(frame)
+
+
+def _matches_friendship_completion(runtime, frame: np.ndarray) -> bool:
+    def letters(roi: tuple[int, int, int, int]) -> str:
+        hits = runtime.ocr(roi=roi, frame=frame)
+        return re.sub(r"[^a-z]", "", "".join(hit.text for hit in hits).casefold())
+
+    title = letters(FRIENDSHIP_TITLE_ROI)
+    if not any(phrase in title for phrase in ("yourenowfriends", "youarenowfriends")):
+        return False
+    footer = letters(FRIENDSHIP_PROMPT_ROI)
+    return any(phrase in footer for phrase in ("clickanywheretoclose", "tapanywheretoclose"))
+
+
+def _dismiss_friendship_completion(runtime, *, max_attempts: int) -> tuple[bool, np.ndarray | None]:
+    """Click the confirmation's empty lower band and verify that its text has cleared."""
+    latest = None
+    for attempt in range(max(1, max_attempts)):
+        if getattr(runtime, "stopped", False):
+            break
+        runtime.click(*BLOCKING_DISMISS_POINT, hold_alt=attempt > 0, post_delay=0.75)
+        latest = runtime.capture()
+        if latest is None:
+            break
+        if not _matches_friendship_completion(runtime, latest):
+            runtime.log("已关闭「成为好友」遮罩，继续自动钓鱼。", detail=True)
+            return True, latest
+    return False, latest
+
+
 def _click_blocking_point(runtime, xy: tuple[int, int], *, post_delay: float = 0.75, hold_alt: bool = False) -> None:
     """Click a safe overlay dismiss coordinate, gracefully falling back if test stubs omit `hold_alt`."""
     if hold_alt:
@@ -2412,12 +2465,22 @@ def dismiss_fishing_blocking_popup(
     friend_summary_attempts = 0
     prev_overlay_kind: str | None = None
     same_overlay_attempts = 0
-    for _ in range(max(1, int(max_steps))):
+    steps = max(1, int(max_steps))
+    for step in range(steps):
         if getattr(runtime, "stopped", False) or curr is None:
             break
         if _is_map_blocking(runtime, curr):
             runtime.log("检测到当前处于 M 大地图界面，跳过弹窗点击避免误点地图。", detail=True)
             break
+
+        if _has_friendship_completion_cue(curr) and _matches_friendship_completion(runtime, curr):
+            closed, curr = _dismiss_friendship_completion(runtime, max_attempts=min(steps - step, 2))
+            if not closed:
+                break
+            dismissed_any = True
+            prev_overlay_kind = None
+            same_overlay_attempts = 0
+            continue
 
         visual_close_xy = detect_friend_summary_popup(curr) if isinstance(curr, np.ndarray) else None
         kind: str | None = None

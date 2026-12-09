@@ -64,8 +64,8 @@ from fishing_vision import (
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
     REJECT_CAST_KEYWORDS,
-    detect_friend_summary_popup,
     dismiss_fishing_blocking_popup,
+    has_fishing_social_popup,
     ensure_fishing_rod_equipped,
     extract_catch_name,
     format_harvest_summary,
@@ -330,7 +330,7 @@ class FishingAction(CustomAction):
                         and not is_idle_hud(vision, pre_frame)
                         and not is_cast_line_active(vision, pre_frame)
                     )
-                    or detect_friend_summary_popup(pre_frame) is not None
+                    or has_fishing_social_popup(pre_frame)
                 ):
                     cleared, refreshed = dismiss_fishing_blocking_popup(runtime, pre_frame)
                     if cleared and refreshed is not None:
@@ -665,7 +665,7 @@ class FishingAction(CustomAction):
 
                     if (now_b - last_popup_check_at) >= 1.2:
                         last_popup_check_at = now_b
-                        friend_hit = detect_friend_summary_popup(frame) is not None
+                        friend_hit = has_fishing_social_popup(frame)
                         rod_occluded = False
                         if (
                             not friend_hit

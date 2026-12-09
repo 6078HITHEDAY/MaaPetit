@@ -1079,7 +1079,7 @@ class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
         with (
             patch.object(cf_mod.task_time, "monotonic", side_effect=lambda: (clock.__setitem__("t", clock["t"] + 1.3), clock["t"])[1]),
             patch.object(cf_mod, "dismiss_fishing_blocking_popup", side_effect=_fake_dismiss),
-            patch.object(cf_mod, "detect_friend_summary_popup", return_value=None),
+            patch.object(cf_mod, "has_fishing_social_popup", return_value=False),
             patch.object(
                 cf_mod,
                 "run_reel_loop",
