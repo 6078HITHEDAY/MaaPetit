@@ -1145,16 +1145,42 @@ class FishingVision:
         if not crop.size:
             return 0.0
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        white_mask = ((hsv[:, :, 2] >= min_brightness) & (hsv[:, :, 1] <= 60)).astype(np.uint8) * 255
-        if int(np.count_nonzero(white_mask)) < 80:
-            return 0.0
-        h, w = white_mask.shape
-        return max(
-            (float(cv2.matchTemplate(white_mask, template, cv2.TM_CCOEFF_NORMED).max())
-             for template in self._rod_action_templates
-             if template.shape[0] <= h and template.shape[1] <= w),
-            default=0.0,
-        )
+        v = hsv[:, :, 2]
+        s = hsv[:, :, 1]
+        h, w = v.shape
+
+        def _match(mask: np.ndarray) -> float:
+            if int(np.count_nonzero(mask)) < 80:
+                return 0.0
+            return max(
+                (
+                    float(cv2.matchTemplate(mask, template, cv2.TM_CCOEFF_NORMED).max())
+                    for template in self._rod_action_templates
+                    if template.shape[0] <= h and template.shape[1] <= w
+                ),
+                default=0.0,
+            )
+
+        white_mask = ((v >= min_brightness) & (s <= 60)).astype(np.uint8) * 255
+        nz = int(np.count_nonzero(white_mask))
+        best = _match(white_mask) if nz >= 80 else 0.0
+        if best >= ROD_ACTION_CC_THRESHOLD:
+            return best
+
+        # Bright winter snow / pale pavement (V~195..215, low S) floods `white_mask` and drowns
+        # out the thin white rod silhouette. Re-segment using a tighter highlight cutoff and a
+        # local-contrast morphological white top-hat stroke mask so bright ground stays excluded.
+        fill_ratio = float(nz) / float(max(1, white_mask.size))
+        if fill_ratio >= 0.14:
+            hi_v = max(int(min_brightness) + 30, 225)
+            hi_mask = ((v >= hi_v) & (s <= 55)).astype(np.uint8) * 255
+            best = max(best, _match(hi_mask))
+            if best < ROD_ACTION_CC_THRESHOLD:
+                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+                tophat = cv2.morphologyEx(v, cv2.MORPH_TOPHAT, kernel)
+                th_mask = ((tophat >= 12) & (v >= min_brightness) & (s <= 65)).astype(np.uint8) * 255
+                best = max(best, _match(th_mask))
+        return best
 
     def is_fishing_rod_equipped(self, frame: np.ndarray) -> bool:
         """Return True when the bottom-right HUD shows the fishing rod as the idle active tool."""
@@ -2801,10 +2827,10 @@ def ensure_fishing_rod_equipped(
         after_frame = runtime.capture()
 
         # Fallback if tool-ring acts as a toggle wheel (still open after release): click the rod slot directly.
-        if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
+        if _wheel_open(after_frame):
             runtime.click(int(slot_xy[0]), int(slot_xy[1]), post_delay=0.42)
             after_frame = runtime.capture()
-            if runtime.find_text(("工具焕新", "工具换新"), roi=WHEEL_BADGE_ROI, frame=after_frame) is not None:
+            if _wheel_open(after_frame):
                 runtime.controller.post_click_key(tool_vk).wait()
                 runtime.sleep(0.25)
                 after_frame = runtime.capture()
