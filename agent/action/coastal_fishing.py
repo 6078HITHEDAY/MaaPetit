@@ -1942,6 +1942,7 @@ class CoastalFishingAction(CustomAction):
         last_pose = init_pose
         vo_anchor = init_vo_anchor
         vo_hits = 0
+        vo_streak = 0
         stall_anchor_xy = (init_pose.x, init_pose.y)
         reached_inland_corridor = (not is_pose_on_pier_deck(init_pose)) and init_pose.x <= -28.0
         pose_miss_ticks = 0
@@ -2046,10 +2047,14 @@ class CoastalFishingAction(CustomAction):
                 )
 
                 if use_tracked_vo:
+                    # Every 4th consecutive live-VO tick without a static atlas hit, drop `hint_xy`
+                    # for one full-hemisphere atlas scan so drifted VO or a cross-skin entry lock
+                    # snaps immediately back to ground-truth coordinates.
+                    query_hint = None if (vo_streak >= 4 and vo_streak % 4 == 0) else (last_pose.x, last_pose.y)
                     pose, vo_anchor = pier_loc.estimate_pose_tracked(
                         cur_f,
                         ocean_mask=oc_c,
-                        hint_xy=(last_pose.x, last_pose.y),
+                        hint_xy=query_hint,
                         ocean_side=ocean_side,
                         vo_anchor=vo_anchor,
                     )
@@ -2064,6 +2069,9 @@ class CoastalFishingAction(CustomAction):
                 if pose is not None:
                     if pose.keyframe == "live_vo":
                         vo_hits += 1
+                        vo_streak += 1
+                    else:
+                        vo_streak = 0
                     if math.hypot(pose.x - stall_anchor_xy[0], pose.y - stall_anchor_xy[1]) >= 14.0:
                         pose_moved = True
                         stall_anchor_xy = (pose.x, pose.y)

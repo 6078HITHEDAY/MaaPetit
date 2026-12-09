@@ -339,7 +339,7 @@ class CoastalPierLocalizer:
                     # Prioritize the active pier skin so dense clusters from another pier skin
                     # never starve nearest-keyframe lookup, while keeping a few cross-skin slots.
                     other_kfs = [kf for kf in ordered if _keyframe_variant(kf[0]) != prefer_variant]
-                    keep_other = min(len(other_kfs), max(2, max_hint_kfs // 4))
+                    keep_other = min(len(other_kfs), max(3, max_hint_kfs // 3))
                     keep_pref = max(1, max_hint_kfs - keep_other)
                     selected = by_variant[prefer_variant][:keep_pref]
                     selected.extend(other_kfs[: max_hint_kfs - len(selected)])
@@ -402,7 +402,7 @@ class CoastalPierLocalizer:
         vo_anchor: PierVoAnchor | None = None,
         min_inliers: int = 10,
         vo_min_inliers: int = 12,
-        max_vo_hops: int = 18,
+        max_vo_hops: int = 10,
         vo_promote_dist_px: float = 65.0,
         vo_promote_yaw_deg: float = 15.0,
     ) -> tuple[PierPose | None, PierVoAnchor | None]:
@@ -424,16 +424,25 @@ class CoastalPierLocalizer:
                 return (None, vo_anchor)
 
             prefer_variant = ""
+            hint_cap: int | None = 10 if hint_xy is not None else None
             if vo_anchor is not None:
-                prefer_variant = vo_anchor.variant or (
-                    _keyframe_variant(vo_anchor.pose.keyframe)
-                    if vo_anchor.pose.keyframe != "live_vo"
-                    else ""
-                )
+                if vo_anchor.hops >= 2:
+                    # Multiple consecutive VO hops without an atlas hit suggest either a cross-skin
+                    # entry lock (e.g. shared north-shore legacy keyframe on an upgraded pier) or
+                    # lighting shift; search both skins broadly instead of pinning to the old skin.
+                    prefer_variant = ""
+                    if hint_xy is not None:
+                        hint_cap = 18
+                else:
+                    prefer_variant = vo_anchor.variant or (
+                        _keyframe_variant(vo_anchor.pose.keyframe)
+                        if vo_anchor.pose.keyframe != "live_vo"
+                        else ""
+                    )
             ordered = self._select_ordered_keyframes(
                 hint_xy=hint_xy,
                 ocean_side=ocean_side,
-                max_hint_kfs=10 if hint_xy is not None else None,
+                max_hint_kfs=hint_cap,
                 prefer_variant=prefer_variant,
             )
 
