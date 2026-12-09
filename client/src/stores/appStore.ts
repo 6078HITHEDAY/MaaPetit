@@ -30,6 +30,7 @@ import {
   clampAddTaskPanelHeight,
   DEFAULT_MAX_LOGS_PER_INSTANCE,
   defaultAddTaskPanelHeight,
+  defaultExternalNotificationSettings,
   defaultMirrorChyanSettings,
   normalizeAutoUpdateInterval,
   defaultWindowSize,
@@ -54,6 +55,10 @@ import {
   getPretaskItem,
   resolveCompatTaskDef,
 } from '@/types/pretasks';
+import {
+  loadExternalNotificationSettings,
+  serializeExternalNotificationSettings,
+} from '@/utils/notificationConfig';
 import {
   decryptPasswordOptionValues,
   encryptPasswordOptionValues,
@@ -1633,7 +1638,10 @@ export const useAppStore = create<AppState>()(
         onboardingCompleted: config.settings.onboardingCompleted ?? false,
         setupVersion: config.settings.setupVersion ?? 0,
         preflightAcks: config.settings.preflightAcks ?? [],
-        runResultWebhook: config.settings.runResultWebhook ?? '',
+        externalNotification: loadExternalNotificationSettings(
+          config.settings,
+          get().projectInterface?.name,
+        ),
         preActionConnectDelaySec: config.settings.preActionConnectDelaySec ?? 5,
         hotkeys: config.settings.hotkeys ?? {
           startTasks: 'F10',
@@ -2271,8 +2279,37 @@ export const useAppStore = create<AppState>()(
           : [...state.preflightAcks, id],
       })),
 
-    runResultWebhook: '',
-    setRunResultWebhook: (url) => set({ runResultWebhook: url }),
+    externalNotification: defaultExternalNotificationSettings,
+    setExternalNotificationDelivery: (patch) =>
+      set((state) => ({
+        externalNotification: {
+          ...state.externalNotification,
+          delivery: { ...state.externalNotification.delivery, ...patch },
+        },
+      })),
+    addExternalNotificationConfig: (config) =>
+      set((state) => ({
+        externalNotification: {
+          ...state.externalNotification,
+          configs: [...state.externalNotification.configs, config],
+        },
+      })),
+    updateExternalNotificationConfig: (id, config) =>
+      set((state) => ({
+        externalNotification: {
+          ...state.externalNotification,
+          configs: state.externalNotification.configs.map((c) => (c.id === id ? config : c)),
+        },
+      })),
+    removeExternalNotificationConfig: (id) =>
+      set((state) => ({
+        externalNotification: {
+          ...state.externalNotification,
+          configs: state.externalNotification.configs.filter((c) => c.id !== id),
+        },
+      })),
+    lastNotificationDispatch: null,
+    setLastNotificationDispatch: (value) => set({ lastNotificationDispatch: value }),
 
     // 前置动作连接延迟（默认 5 秒）
     preActionConnectDelaySec: 5,
@@ -2708,7 +2745,10 @@ function generateConfig(): MxuConfig {
           onboardingCompleted: state.onboardingCompleted,
           setupVersion: state.setupVersion,
           preflightAcks: state.preflightAcks,
-          runResultWebhook: state.runResultWebhook,
+          externalNotification: serializeExternalNotificationSettings(
+            state.externalNotification,
+            state.projectInterface?.name,
+          ),
           preActionConnectDelaySec: state.preActionConnectDelaySec,
           hotkeys: state.hotkeys,
         },
@@ -2844,7 +2884,7 @@ useAppStore.subscribe(
       onboardingCompleted: state.onboardingCompleted,
       setupVersion: state.setupVersion,
       preflightAcks: state.preflightAcks,
-      runResultWebhook: state.runResultWebhook,
+      externalNotification: state.externalNotification,
       hotkeys: state.hotkeys,
       recentlyClosed: state.recentlyClosed,
       newTaskNames: state.newTaskNames,
