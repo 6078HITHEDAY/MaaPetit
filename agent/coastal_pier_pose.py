@@ -59,14 +59,6 @@ class PierVoAnchor:
     pts: np.ndarray
     desc: np.ndarray
     hops: int = 0
-    variant: str = ""
-
-
-def _keyframe_variant(name: str) -> str:
-    """Group pier atlas keyframes by visual pier skin (`legacy`, `p2`, ...) for balanced lookup."""
-    if len(name) >= 3 and name[0] == "p" and name[1].isdigit() and name[2] == "_":
-        return name[:2]
-    return "legacy"
 
 
 def wrap_angle_deg(angle_deg: float) -> float:
@@ -314,8 +306,6 @@ class CoastalPierLocalizer:
         *,
         hint_xy: tuple[float, float] | None,
         ocean_side: str | None,
-        max_hint_kfs: int | None = None,
-        prefer_variant: str = "",
     ) -> list[tuple[str, tuple[float, float, float], np.ndarray, np.ndarray]]:
         if ocean_side == "right":
             ordered = [k for k in self._keyframes if abs(k[1][2]) <= 100.0] or self._keyframes
@@ -329,36 +319,6 @@ class CoastalPierLocalizer:
                 ordered,
                 key=lambda k: (k[1][0] - hx) ** 2 + (k[1][1] - hy) ** 2,
             )
-            if max_hint_kfs is not None and max_hint_kfs > 0:
-                by_variant: dict[str, list[tuple[str, tuple[float, float, float], np.ndarray, np.ndarray]]] = {}
-                for kf in ordered:
-                    by_variant.setdefault(_keyframe_variant(kf[0]), []).append(kf)
-                if len(by_variant) <= 1:
-                    ordered = ordered[:max_hint_kfs]
-                elif prefer_variant and prefer_variant in by_variant:
-                    # Prioritize the active pier skin so dense clusters from another pier skin
-                    # never starve nearest-keyframe lookup, while keeping a few cross-skin slots.
-                    other_kfs = [kf for kf in ordered if _keyframe_variant(kf[0]) != prefer_variant]
-                    keep_other = min(len(other_kfs), max(3, max_hint_kfs // 3))
-                    keep_pref = max(1, max_hint_kfs - keep_other)
-                    selected = by_variant[prefer_variant][:keep_pref]
-                    selected.extend(other_kfs[: max_hint_kfs - len(selected)])
-                    ordered = selected
-                else:
-                    # Cold `hint_xy` without known pier skin: interleave nearest keyframes per skin.
-                    selected: list[tuple[str, tuple[float, float, float], np.ndarray, np.ndarray]] = []
-                    buckets = list(by_variant.values())
-                    depth = 0
-                    while len(selected) < max_hint_kfs:
-                        added = False
-                        for bucket in buckets:
-                            if depth < len(bucket) and len(selected) < max_hint_kfs:
-                                selected.append(bucket[depth])
-                                added = True
-                        if not added:
-                            break
-                        depth += 1
-                    ordered = selected
         return ordered
 
     def _match_live_vo_anchor(
@@ -408,8 +368,10 @@ class CoastalPierLocalizer:
     ) -> tuple[PierPose | None, PierVoAnchor | None]:
         """Hybrid Atlas + same-lighting live BEV visual odometry 3-DOF pose estimation.
 
-        1. First searches the static pier atlas (bounded to the 10 nearest keyframes when
-           `hint_xy` is supplied to keep latency low under CPU/GPU stutter).
+        1. First searches all same-hemisphere keyframes in the unified pier atlas (sorted by
+           distance to `hint_xy` when available, with early exit once a strong `>= 22`-inlier
+           lock is found) so legacy and upgraded piers never starve each other or require skin
+           classification.
         2. Whenever the atlas hits, resets the live VO anchor to eliminate cumulative drift.
         3. Whenever the atlas misses (e.g., night/overcast/sunset mid-pier corridor not yet
            present in the static atlas), reuses the already-extracted BEV SIFT features to
@@ -423,27 +385,9 @@ class CoastalPierLocalizer:
             if qdesc is None or len(qpts) < min_inliers:
                 return (None, vo_anchor)
 
-            prefer_variant = ""
-            hint_cap: int | None = 10 if hint_xy is not None else None
-            if vo_anchor is not None:
-                if vo_anchor.hops >= 2:
-                    # Multiple consecutive VO hops without an atlas hit suggest either a cross-skin
-                    # entry lock (e.g. shared north-shore legacy keyframe on an upgraded pier) or
-                    # lighting shift; search both skins broadly instead of pinning to the old skin.
-                    prefer_variant = ""
-                    if hint_xy is not None:
-                        hint_cap = 18
-                else:
-                    prefer_variant = vo_anchor.variant or (
-                        _keyframe_variant(vo_anchor.pose.keyframe)
-                        if vo_anchor.pose.keyframe != "live_vo"
-                        else ""
-                    )
             ordered = self._select_ordered_keyframes(
                 hint_xy=hint_xy,
                 ocean_side=ocean_side,
-                max_hint_kfs=hint_cap,
-                prefer_variant=prefer_variant,
             )
 
             best: PierPose | None = None
@@ -456,13 +400,7 @@ class CoastalPierLocalizer:
 
             if best is not None:
                 next_anchor = (
-                    PierVoAnchor(
-                        pose=best,
-                        pts=qpts,
-                        desc=qdesc,
-                        hops=0,
-                        variant=_keyframe_variant(best.keyframe),
-                    )
+                    PierVoAnchor(pose=best, pts=qpts, desc=qdesc, hops=0)
                     if len(qpts) >= 20
                     else vo_anchor
                 )
@@ -487,13 +425,7 @@ class CoastalPierLocalizer:
                         )
                     )
                     next_anchor = (
-                        PierVoAnchor(
-                            pose=vo_pose,
-                            pts=qpts,
-                            desc=qdesc,
-                            hops=vo_anchor.hops + 1,
-                            variant=prefer_variant,
-                        )
+                        PierVoAnchor(pose=vo_pose, pts=qpts, desc=qdesc, hops=vo_anchor.hops + 1)
                         if should_promote
                         else vo_anchor
                     )
