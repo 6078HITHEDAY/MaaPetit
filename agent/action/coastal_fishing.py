@@ -2073,7 +2073,7 @@ class CoastalFishingAction(CustomAction):
                     if (not is_pose_on_pier_deck(pose)) and pose.x <= -28.0:
                         reached_inland_corridor = True
                     eff_yaw = pose.yaw_deg
-                    if pose.inliers >= 12:
+                    if pose.inliers >= 11:
                         align_dx = pier_yaw_align_dx(ocean_side, pose.yaw_deg, **yaw_scale_kw)
                         if align_dx != 0:
                             relative_camera(runtime.controller, align_dx, 0)
@@ -2292,15 +2292,25 @@ class CoastalFishingAction(CustomAction):
             if pier_loc is None or not pier_loc.ready:
                 return (None, None)
             if callable(getattr(pier_loc, "estimate_pose_tracked", None)):
-                return pier_loc.estimate_pose_tracked(
+                pose, anchor = pier_loc.estimate_pose_tracked(
                     frame,
                     ocean_mask=ocean_mask,
                     ocean_side=ocean_side,
+                    min_inliers=12,
                 )
-            return (
-                pier_loc.estimate_pose(frame, ocean_mask=ocean_mask, ocean_side=ocean_side),
-                None,
-            )
+            else:
+                pose, anchor = (
+                    pier_loc.estimate_pose(
+                        frame,
+                        ocean_mask=ocean_mask,
+                        ocean_side=ocean_side,
+                        min_inliers=12,
+                    ),
+                    None,
+                )
+            if pose is not None and int(getattr(pose, "inliers", 0)) < 12:
+                return (None, None)
+            return (pose, anchor)
 
         if pier_loc is not None and pier_loc.ready and not runtime.stopped:
             probe_f = init_frame if init_frame is not None else runtime.capture()
@@ -2396,11 +2406,12 @@ class CoastalFishingAction(CustomAction):
         stall_ticks = 0
         t_last = task_time.monotonic()
         t_start = t_last
-        # If frame 0 triggered slightly far away (e.g. 38k-48k px at night on ocean_side="right")
-        # and missed the atlas threshold by a few inliers, re-probe 3-DOF up to twice while
-        # gliding closer so we still lock on and finish with deterministic waypoint guidance.
+        # If frame 0 triggered slightly far away (e.g. 38k-48k px at sunset/night on ocean_side="right")
+        # and missed the cold entry threshold, re-probe 3-DOF periodically throughout Phase 1 as the
+        # player approaches the high-feature ramp corridor so we lock on, square the skewed camera,
+        # and finish with deterministic waypoint guidance.
         reprobe_attempts = 0
-        next_reprobe_at = t_start + 0.22
+        next_reprobe_at = t_start + 0.35
 
         try:
             while not runtime.stopped:
@@ -2443,14 +2454,14 @@ class CoastalFishingAction(CustomAction):
                     (not pose_lost_midway)
                     and pier_loc is not None
                     and pier_loc.ready
-                    and reprobe_attempts < 3
+                    and reprobe_attempts < 8
                     and has_pier
-                    and p_st.ahead_px >= 25000
+                    and (p_st.ahead_px >= 16000 or p_st.total_px >= 25000)
                     and now_t >= next_reprobe_at
-                    and (now_t - t_start) <= 1.40
+                    and (now_t - t_start) <= 4.20
                 ):
                     reprobe_attempts += 1
-                    next_reprobe_at = now_t + 0.28
+                    next_reprobe_at = now_t + 0.45
                     re_pose, re_vo_anchor = _probe_pier_pose(cur_f, oc_c)
                     if re_pose is not None:
                         _set_keys(set())
