@@ -356,6 +356,9 @@ def _is_pier_in_side_front(
         return True
     if int(getattr(pier_state, "ahead_px", 0)) >= 4000:
         return True
+    side_front_px = getattr(pier_state, "side_front_px", None)
+    if side_front_px is not None and int(side_front_px) < 2000:
+        return False
     top_y = getattr(pier_state, "pier_top_y", None)
     return top_y is not None and float(top_y) < float(player_feet_y) + _PIER_RETURN_CLEAR_FOOT_MARGIN_PX
 
@@ -1940,7 +1943,7 @@ class CoastalFishingAction(CustomAction):
         vo_anchor = init_vo_anchor
         vo_hits = 0
         stall_anchor_xy = (init_pose.x, init_pose.y)
-        reached_inland_corridor = (not is_pose_on_pier_deck(init_pose)) and init_pose.x <= -15.0
+        reached_inland_corridor = (not is_pose_on_pier_deck(init_pose)) and init_pose.x <= -28.0
         pose_miss_ticks = 0
         stall_ticks = 0
         last_mot = 0.0
@@ -2057,7 +2060,7 @@ class CoastalFishingAction(CustomAction):
                     last_pose = pose
                     last_pose_at = now_t
                     pose_miss_ticks = 0
-                    if (not is_pose_on_pier_deck(pose)) and pose.x <= -15.0:
+                    if (not is_pose_on_pier_deck(pose)) and pose.x <= -28.0:
                         reached_inland_corridor = True
                     eff_yaw = pose.yaw_deg
                     if pose.inliers >= 12:
@@ -2066,18 +2069,21 @@ class CoastalFishingAction(CustomAction):
                             relative_camera(runtime.controller, align_dx, 0)
                             eff_yaw += align_dx / float(yaw_scale_kw.get("px_per_deg", 8.0))
                     # Advance through reached waypoints (or waypoints already cleared inland along travel axis).
+                    # Never skip an inland-corridor waypoint (`tx <= -30`) while still seaward of `x = -28`,
+                    # otherwise approaching near `x = -17` would snap straight `W` into the ramp bevel.
                     while wp_idx < len(wps) - 1:
                         tx, ty = wps[wp_idx]
                         dist = math.hypot(tx - pose.x, ty - pose.y)
+                        inland_clear = (tx > -30.0) or (pose.x <= -28.0)
                         cleared_axis = (
-                            pose.x <= -15.0
+                            pose.x <= -28.0
                             and not is_pose_on_pier_deck(pose)
                             and (
                                 (ocean_side == "right" and pose.y >= ty - 12.0)
                                 or (ocean_side == "left" and pose.y <= ty + 12.0)
                             )
                         )
-                        if dist <= 55.0 or cleared_axis:
+                        if (dist <= 55.0 and inland_clear) or cleared_axis:
                             wp_idx += 1
                         else:
                             break
@@ -2103,15 +2109,31 @@ class CoastalFishingAction(CustomAction):
                         if shore_reacquired:
                             reacquired = True
                             break
+                        passed_return_wp = (
+                            (ocean_side == "left" and pose.y <= wps[-1][1] + 55.0)
+                            or (ocean_side == "right" and pose.y >= wps[-1][1] - 55.0)
+                        )
                         if (
-                            math.hypot(wps[-1][0] - pose.x, wps[-1][1] - pose.y) <= 65.0
-                            and coast_c.ocean_ratio >= 0.10
+                            (
+                                math.hypot(wps[-1][0] - pose.x, wps[-1][1] - pose.y) <= 65.0
+                                or (passed_return_wp and pose.x >= 165.0)
+                            )
+                            and coast_c.ocean_ratio >= 0.08
+                            and (coast_c.ocean_ratio >= 0.10 or coast_c.has_ahead_coast)
                             and not pier_in_side_front
                         ):
                             reacquired = True
                             break
 
                     tx, ty = wps[wp_idx]
+                    if on_return_leg and not is_pose_on_pier_deck(pose):
+                        # Final return leg only advances forward/seaward toward the shoreline —
+                        # never pull backwards or back inland to orbit `WP3` if already past it.
+                        tx = max(tx, pose.x)
+                        if ocean_side == "left" and pose.y <= ty + 40.0:
+                            ty = pose.y - 180.0
+                        elif ocean_side == "right" and pose.y >= ty - 40.0:
+                            ty = pose.y + 180.0
                     key_names = pier_world_delta_to_keys(
                         tx - pose.x,
                         ty - pose.y,

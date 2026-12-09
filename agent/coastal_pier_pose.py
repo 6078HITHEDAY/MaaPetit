@@ -162,11 +162,11 @@ def plan_pier_bypass_waypoints(
 ) -> list[tuple[float, float]]:
     """Return ordered `(x, y)` pier-world waypoints to smoothly bypass the pier on open sand.
 
-    All waypoints lie strictly inside the verified 23-keyframe atlas visibility zone (safe sand
-    corridor `x = -32` clears the wooden ramp tip at `x = 0` while keeping the entire ramp in
-    view for continuous SIFT tracking):
-    - `ocean_side == "right"`: travels in `+Y` (`WP1=(-32, -90) -> WP2=(-32, +105) -> WP3=(+185, +210)`).
-    - `ocean_side == "left"`: travels in `-Y` (`WP1=(-32, +115) -> WP2=(-32, -95) -> WP3=(+210, -280)`).
+    All waypoints lie inside the verified atlas visibility zone (safe sand corridor `x = -52`
+    cleanly clears both the legacy wooden ramp tip at `x = 0` and the upgraded pier's beveled
+    inland trim at `x ≈ -20`, while keeping the entire ramp in view for continuous SIFT tracking):
+    - `ocean_side == "right"`: travels in `+Y` (`WP1=(-52, -105) -> WP2=(-52, +115) -> WP3=(+185, +210)`).
+    - `ocean_side == "left"`: travels in `-Y` (`WP1=(-52, +120) -> WP2=(-52, -110) -> WP3=(+210, -280)`).
     - If `start_pose` is already on the raised wooden ramp/deck, prepends a straight ramp-exit
       waypoint `(-50, 10)` so the player walks cleanly down the ramp centerline onto sand first.
     """
@@ -176,17 +176,17 @@ def plan_pier_bypass_waypoints(
 
     if ocean_side == "right":
         # Patrol advances toward +Y (north).
-        if not (start_pose.y >= -80.0 and start_pose.x <= -18.0) and not is_pose_on_pier_deck(start_pose):
-            wps.append((-32.0, -90.0))
-        if start_pose.y < 100.0:
-            wps.append((-32.0, 105.0))
-        wps.append((185.0, 210.0))
+        if not (start_pose.y >= -95.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
+            wps.append((-52.0, -105.0))
+        if start_pose.y < 110.0:
+            wps.append((-52.0, 115.0))
+        wps.append((185.0, 245.0))
     else:
-        # Patrol advances toward -Y (south, passing clear of the white sun umbrella).
-        if not (start_pose.y <= 105.0 and start_pose.x <= -18.0) and not is_pose_on_pier_deck(start_pose):
-            wps.append((-32.0, 115.0))
-        if start_pose.y > -90.0:
-            wps.append((-32.0, -95.0))
+        # Patrol advances toward -Y (south, passing clear of the umbrella / curved promenade).
+        if not (start_pose.y <= 110.0 and start_pose.x <= -28.0) and not is_pose_on_pier_deck(start_pose):
+            wps.append((-52.0, 120.0))
+        if start_pose.y > -105.0:
+            wps.append((-52.0, -110.0))
         wps.append((210.0, -280.0))
     return wps
 
