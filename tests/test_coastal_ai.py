@@ -2538,6 +2538,70 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(probe_calls[0], 2)
         mock_3dof.assert_called_once()
 
+    def test_pier_atlas_supports_both_legacy_and_upgraded_piers_without_starvation(self) -> None:
+        import coastal_pier_pose as pp
+
+        loc = pp.CoastalPierLocalizer()
+        self.assertTrue(loc.ready)
+
+        left_legacy = [k for k in loc._keyframes if abs(k[1][2]) >= 80.0 and not k[0].startswith("p2_")]
+        left_p2 = [k for k in loc._keyframes if abs(k[1][2]) >= 80.0 and k[0].startswith("p2_")]
+        right_legacy = [k for k in loc._keyframes if abs(k[1][2]) <= 100.0 and not k[0].startswith("p2_")]
+        right_p2 = [k for k in loc._keyframes if abs(k[1][2]) <= 100.0 and k[0].startswith("p2_")]
+        self.assertGreaterEqual(len(left_legacy), 10)
+        self.assertGreaterEqual(len(right_legacy), 15)
+        self.assertGreaterEqual(len(left_p2), 8)
+        self.assertGreaterEqual(len(right_p2), 8)
+
+        # Inside a dense legacy right-approach cluster, cold hint_xy must include both pier skins.
+        cold_right = loc._select_ordered_keyframes(
+            hint_xy=(292.0, -414.0), ocean_side="right", max_hint_kfs=10
+        )
+        self.assertEqual(len(cold_right), 10)
+        self.assertTrue(any(k[0].startswith("p2_") for k in cold_right))
+        self.assertTrue(any(not k[0].startswith("p2_") for k in cold_right))
+
+        # Active p2 tracking must prioritize nearest p2 keyframes ahead of legacy backups.
+        pref_p2 = loc._select_ordered_keyframes(
+            hint_xy=(292.0, -414.0), ocean_side="right", max_hint_kfs=10, prefer_variant="p2"
+        )
+        self.assertEqual(len(pref_p2), 10)
+        self.assertTrue(all(k[0].startswith("p2_") for k in pref_p2[:6]))
+        self.assertTrue(any(not k[0].startswith("p2_") for k in pref_p2))
+
+        # Active legacy tracking must likewise keep nearest legacy keyframes first.
+        pref_legacy = loc._select_ordered_keyframes(
+            hint_xy=(170.0, 312.0), ocean_side="left", max_hint_kfs=10, prefer_variant="legacy"
+        )
+        self.assertEqual(len(pref_legacy), 10)
+        self.assertTrue(all(not k[0].startswith("p2_") for k in pref_legacy[:6]))
+
+        # VO anchor must retain the matched pier variant across live_vo anchor promotions.
+        pts = np.zeros((32, 2), dtype=np.float32)
+        desc = np.zeros((32, 128), dtype=np.float32)
+        p_init = pp.PierPose(x=276.0, y=-387.0, yaw_deg=7.5, inliers=40, keyframe="p2_r02")
+        p_vo = pp.PierPose(x=250.0, y=-300.0, yaw_deg=6.0, inliers=28, keyframe="live_vo")
+        dummy = np.zeros((720, 1280, 3), dtype=np.uint8)
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_match_keyframe", return_value=p_init),
+        ):
+            _, anchor1 = loc.estimate_pose_tracked(dummy, ocean_side="right")
+        assert anchor1 is not None
+        self.assertEqual(anchor1.variant, "p2")
+
+        with (
+            patch.object(loc, "_extract_bev_features", return_value=(pts, desc)),
+            patch.object(loc, "_match_keyframe", return_value=None),
+            patch.object(loc, "_match_live_vo_anchor", return_value=p_vo),
+        ):
+            _, anchor2 = loc.estimate_pose_tracked(
+                dummy, hint_xy=(276.0, -387.0), ocean_side="right", vo_anchor=anchor1
+            )
+        assert anchor2 is not None
+        self.assertEqual(anchor2.hops, 1)
+        self.assertEqual(anchor2.variant, "p2")
+
 
 if __name__ == "__main__":
     unittest.main()
