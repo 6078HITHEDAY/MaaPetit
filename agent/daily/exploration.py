@@ -2380,6 +2380,8 @@ class Exploration(Runtime):
                                         swipe_fn=lambda x1, y1, x2, y2, dur, d: self._assist_swipe(
                                             adapter, x1, y1, x2, y2, dur, d
                                         ),
+                                        sleep_fn=self._assist_pause,
+                                        now_fn=wall_time.monotonic,
                                         is_stopped=lambda: self.stopped or not adapter.foreground(),
                                     )
                                 elif in_value_page:
@@ -2389,6 +2391,8 @@ class Exploration(Runtime):
                                         return_to_main=False,
                                         capture_fn=self._capture_assist,
                                         click_fn=lambda x, y, d: self._assist_click(adapter, x, y, d),
+                                        sleep_fn=self._assist_pause,
+                                        now_fn=wall_time.monotonic,
                                         is_stopped=lambda: self.stopped or not adapter.foreground(),
                                     )
                                 else:
