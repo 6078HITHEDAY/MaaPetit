@@ -903,6 +903,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(pp.pier_yaw_align_dx("right", 2.0), 0)
         self.assertEqual(pp.pier_yaw_align_dx("left", -168.0), -62)
         self.assertEqual(pp.pier_yaw_align_dx("left", 168.0), 62)
+        # Heavily skewed entries (e.g. +80° facing the pier wall) still square back smoothly, while 90°+ is rejected.
+        self.assertEqual(pp.pier_yaw_align_dx("right", 80.0), -180)
         self.assertEqual(pp.pier_yaw_align_dx("right", 90.0), 0)  # outlier rejected
 
     def test_pier_bypass_with_3dof_pose_tracks_waypoints_and_hands_off_on_exit(self) -> None:

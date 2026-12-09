@@ -1982,6 +1982,16 @@ class CoastalFishingAction(CustomAction):
                 if init_align_dx != 0:
                     relative_camera(runtime.controller, init_align_dx, 0)
                     init_eff_yaw += init_align_dx / float(yaw_scale_kw.get("px_per_deg", 8.0))
+                    # On heavily skewed entries (>= ~30° off shore-parallel, e.g. right after a
+                    # curved-coast turnaround), take one brief extra pre-align step before walking
+                    # so WASD starts with a near-square camera instead of crab-walking into the pier.
+                    if abs(init_align_dx) >= 160 and not runtime.stopped:
+                        runtime.sleep(0.06)
+                        if not runtime.stopped:
+                            second_dx = pier_yaw_align_dx(ocean_side, init_eff_yaw, **yaw_scale_kw)
+                            if second_dx != 0:
+                                relative_camera(runtime.controller, second_dx, 0)
+                                init_eff_yaw += second_dx / float(yaw_scale_kw.get("px_per_deg", 8.0))
 
             # Start moving immediately on tick 0 using the already-locked initial pose.
             init_keys = pier_world_delta_to_keys(
@@ -2433,11 +2443,11 @@ class CoastalFishingAction(CustomAction):
                     (not pose_lost_midway)
                     and pier_loc is not None
                     and pier_loc.ready
-                    and reprobe_attempts < 2
+                    and reprobe_attempts < 3
                     and has_pier
-                    and p_st.ahead_px >= 35000
+                    and p_st.ahead_px >= 25000
                     and now_t >= next_reprobe_at
-                    and (now_t - t_start) <= 0.90
+                    and (now_t - t_start) <= 1.40
                 ):
                     reprobe_attempts += 1
                     next_reprobe_at = now_t + 0.28

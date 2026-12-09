@@ -81,7 +81,7 @@ def pier_yaw_align_dx(
     px_per_deg: float = 8.0,
     gain: float = 0.65,
     deadband_deg: float = 4.5,
-    max_err_deg: float = 55.0,
+    max_err_deg: float = 85.0,
     max_step_dx: int = 180,
 ) -> int:
     """Return bounded horizontal camera mouse delta `dx` to square the camera parallel to the pier.
