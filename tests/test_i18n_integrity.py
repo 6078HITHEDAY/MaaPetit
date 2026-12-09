@@ -101,9 +101,9 @@ class I18nIntegrityTests(unittest.TestCase):
             "All recipes should have confirmed stamina values",
         )
         self.assertEqual(
-            [r["name"] for r in recipes if not isinstance(r.get("price"), int) or r["price"] <= 0],
+            [r["name"] for r in recipes if "price" in r],
             [],
-            "All recipes should have positive base sell prices",
+            "Recipes should derive material cost dynamically instead of hardcoding static price",
         )
         self.assertEqual(
             [
@@ -115,7 +115,6 @@ class I18nIntegrityTests(unittest.TestCase):
             [],
             "Buff chances must be null or integer percentages between 1 and 100",
         )
-
 
 if __name__ == "__main__":
     unittest.main()
