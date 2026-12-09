@@ -26,6 +26,7 @@ class ForegroundChanged(RuntimeError):
 
 _ACTIVE = ContextVar("foreground_task", default=None)
 REFOCUS_INTERVAL = 3
+DEFAULT_STOP_POLL_INTERVAL = 0.1
 _SESSIONS = OrderedDict()
 _RUNNING = {}
 
@@ -45,7 +46,7 @@ class ForegroundSession:
         self.paused_seconds = 0.0
         self.generation = 0
         self.waiting = False
-        self._stop_poll_interval = 0.0
+        self._stop_poll_interval = DEFAULT_STOP_POLL_INTERVAL
         self._stop_checked_at = None
         self._cached_stopping = False
         self._background_observation = False
@@ -328,6 +329,8 @@ def task_session(context, task_id):
             # only pause accounting across successive pipeline nodes.
             session.inputs.clear()
             session._allow_background = False
+            session._stop_checked_at = None
+            session._cached_stopping = False
             session.evidence.release_frame()
             session.frame_validated = False
             session.adapter = session._controller = session.context = None

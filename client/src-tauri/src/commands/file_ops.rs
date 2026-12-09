@@ -1106,6 +1106,14 @@ pub async fn export_logs(
         .map_err(|e| format!("导出任务执行失败: {}", e))?
 }
 
+fn is_maafw_log_path(path: &Path) -> bool {
+    has_extension(path, &["log"])
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase().starts_with("maafw"))
+}
+
 fn export_logs_blocking(
     project_name: Option<String>,
     project_version: Option<String>,
@@ -1151,7 +1159,7 @@ fn export_logs_blocking(
         let Some(archive_name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
             continue;
         };
-        let target = if archive_name.starts_with("maafw") && has_extension(&path, &["log"]) {
+        let target = if is_maafw_log_path(&path) {
             &mut maafw_logs
         } else {
             &mut other_logs
@@ -1162,10 +1170,13 @@ fn export_logs_blocking(
         });
     }
 
-    other_logs.extend(collect_debug_subdir_files(
-        &debug_dir,
-        &["log", "json", "dmp"],
-    )?);
+    for entry in collect_debug_subdir_files(&debug_dir, &["log", "json", "dmp"])? {
+        if is_maafw_log_path(&entry.source_path) {
+            maafw_logs.push(entry);
+        } else {
+            other_logs.push(entry);
+        }
+    }
     let collection_entries = collect_recent_collection_files(&data_dir)?;
     other_logs.extend(
         collection_entries
@@ -1208,15 +1219,43 @@ fn export_logs_blocking(
 
     let mut omitted_context = archive.add_entries(context, CONTEXT_BUDGET_BYTES);
 
-    // 最新一份 MaaFW 日志必须留下，但要为失败现场图片让出预算。
-    let mut maafw_logs = maafw_logs.into_iter();
+    // 客户端与 Agent 各自最新一份 MaaFW 日志都优先保留，同时为失败现场图片留出预算。
+    let mut primary_maafw = Vec::with_capacity(2);
+    let mut older_maafw = Vec::new();
+    let mut has_root_primary = false;
+    let mut has_agent_primary = false;
+    for entry in maafw_logs {
+        let is_agent = entry.archive_name.starts_with("agent/");
+        if is_agent && !has_agent_primary {
+            has_agent_primary = true;
+            primary_maafw.push(entry);
+        } else if !is_agent && !has_root_primary {
+            has_root_primary = true;
+            primary_maafw.push(entry);
+        } else {
+            older_maafw.push(entry);
+        }
+    }
+
     let mut omitted_maafw = Vec::new();
     let mut maafw_full = false;
-    if let Some(newest) = maafw_logs.next() {
-        let fit = archive.add_log_or_tail(&newest, MAX_ARCHIVE_BYTES - IMAGE_BUDGET_BYTES);
-        maafw_full = !matches!(fit, LogFit::Whole | LogFit::Unreadable);
+    let pre_image_ceiling = MAX_ARCHIVE_BYTES - IMAGE_BUDGET_BYTES;
+    for (idx, newest) in primary_maafw.iter().enumerate() {
+        let remaining_primary = primary_maafw.len() - idx;
+        let limit = if remaining_primary > 1 {
+            let remaining_budget = pre_image_ceiling.saturating_sub(archive.used_bytes());
+            archive
+                .used_bytes()
+                .saturating_add(remaining_budget / remaining_primary as u64)
+        } else {
+            pre_image_ceiling
+        };
+        let fit = archive.add_log_or_tail(newest, limit);
+        if !matches!(fit, LogFit::Whole | LogFit::Unreadable) {
+            maafw_full = true;
+        }
         if matches!(fit, LogFit::Unreadable | LogFit::Omitted) {
-            omitted_maafw.push(newest);
+            omitted_maafw.push(newest.clone());
         }
     }
 
@@ -1225,7 +1264,7 @@ fn export_logs_blocking(
 
     // 更早的 MaaFW 日志按时间连续保留：第一份放不下的只留结尾，再往前的全部舍弃，
     // 时间线上不会出现跳过大文件造成的空洞。
-    for log in maafw_logs {
+    for log in older_maafw {
         if maafw_full {
             omitted_maafw.push(log);
             continue;
@@ -1550,5 +1589,21 @@ mod config_redaction_tests {
         drop(guard);
         assert!(!temp_dir.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recognizes_maafw_logs_in_root_and_agent_subdir() {
+        use std::path::Path;
+
+        assert!(super::is_maafw_log_path(Path::new("debug/maafw.log")));
+        assert!(super::is_maafw_log_path(Path::new(
+            "debug/agent/maafw.bak.2026.12.09.log"
+        )));
+        assert!(!super::is_maafw_log_path(Path::new(
+            "debug/2026-12-09-1.log"
+        )));
+        assert!(!super::is_maafw_log_path(Path::new(
+            "debug/agent/maafw.json"
+        )));
     }
 }

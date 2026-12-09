@@ -323,6 +323,7 @@ pub fn run() {
             commands::file_ops::get_data_dir,
             commands::file_ops::clear_log_files,
             commands::file_ops::cleanup_expired_logs,
+            commands::storage_cleanup::trim_log_budgets,
             commands::storage_cleanup::get_storage_usage,
             commands::storage_cleanup::cleanup_cache_artifacts,
             commands::storage_cleanup::clear_unused_webview2_runtime,
