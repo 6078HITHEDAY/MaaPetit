@@ -113,6 +113,22 @@ _HARVEST_IGNORE_SUBSTRINGS = (
     "培育",
     "鲜花",
     "焕彩",
+    "显示",
+    "布景",
+    "提示",
+    "前往",
+    "进度",
+    "追踪",
+    "委托",
+    "广场",
+    "商店",
+    "对话",
+    "聊天",
+    "采访",
+    "收集",
+    "放置",
+    "建造",
+    "装饰",
 )
 
 
@@ -212,6 +228,7 @@ def extract_catch_info(texts: Iterable[str], *, dialogue_only: bool = False) -> 
             if not any(bad in candidate for bad in _HARVEST_IGNORE_SUBSTRINGS):
                 return CatchOcrResult(name=candidate, is_radiant=is_radiant)
 
+    cleaned_lines: list[tuple[str, str]] = []
     for raw in lines:
         cleaned = _RADIANT_SUFFIX_RE.sub("", raw)
         cleaned = _LEADING_PREFIX_RE.sub("", cleaned)
@@ -219,9 +236,18 @@ def extract_catch_info(texts: Iterable[str], *, dialogue_only: bool = False) -> 
         cleaned = _NON_NAME_CHARS_RE.sub("", cleaned)
         if not cleaned:
             continue
+        cleaned_lines.append((raw, cleaned))
+
+    # Prefer any known catalog fish across all lines before falling back to arbitrary text
+    # (prevents left-side quest/building tracker text above a stacked catch toast from winning).
+    for _raw, cleaned in cleaned_lines:
         norm = normalize_fish_lookup_name(cleaned)
         if norm in ALL_KNOWN_FISH_NAMES:
             return CatchOcrResult(name=norm, is_radiant=is_radiant)
+
+    for raw, cleaned in cleaned_lines:
+        if "%" in raw or "％" in raw or any(ch.isdigit() for ch in cleaned):
+            continue
         if not (2 <= len(cleaned) <= 10) or not _CJK_RE.search(cleaned):
             continue
         if any(bad in cleaned for bad in _HARVEST_IGNORE_SUBSTRINGS):

@@ -129,6 +129,14 @@ class CatchOcrFilteringTests(unittest.TestCase):
             "红鲤鱼",
         )
 
+    def test_extract_catch_name_filters_left_hud_tracker_and_prefers_known_fish(self) -> None:
+        self.assertIsNone(fv_mod.extract_catch_name(["显示布景提示"]))
+        self.assertIsNone(fv_mod.extract_catch_name(["户外餐厅地 (13%)", "显示布景提示"]))
+        self.assertEqual(
+            fv_mod.extract_catch_name(["户外餐厅地", "显示布景提示", "蓝带荷包鱼"]),
+            "蓝带荷包鱼",
+        )
+
     def test_filter_catch_ocr_hits_rejects_full_roi_fallback_and_low_score(self) -> None:
         roi = fv_mod.CATCH_TOAST_ROI
         hits = [
