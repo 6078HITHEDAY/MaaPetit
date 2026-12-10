@@ -81,7 +81,7 @@ from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.network_recovery import NetworkReconnectGuard
-from maapetit.agent.fishing_stats import FishingSessionTracker
+from maapetit.agent.fishing_stats import FishingSessionTracker, try_bind_tracker_account
 from maapetit.agent.fishing_stop import (
     FishingStopController,
     format_stop_reason_tag,
@@ -3520,6 +3520,8 @@ class CoastalFishingAction(CustomAction):
                 clock=active_clock(),
             )
         )
+        if stats_tracker is not None:
+            try_bind_tracker_account(stats_tracker, runtime)
 
         walking = False
         walk_time = 0.0
@@ -4318,6 +4320,7 @@ class CoastalFishingAction(CustomAction):
                                 catches += 1
                                 if best_fish.is_gold:
                                     gold_catches += 1
+                                try_bind_tracker_account(stats_tracker, runtime, frame=last_patrol_frame)
                                 stats_tracker.note_catch_rarity(c_name, c_rarity)
                                 if getattr(self, "_last_catch_radiant", False):
                                     stats_tracker.note_catch_radiant(c_name)
