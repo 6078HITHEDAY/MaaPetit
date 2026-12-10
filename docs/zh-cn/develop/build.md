@@ -9,7 +9,7 @@
 - **pnpm**：固定为 **`10.28.0`**，由 `client/package.json` 的 `packageManager` 字段（含 SHA-512 校验串）锁定。构建脚本通过 `npm` 将该版本直接安装到 `.build/build-tools/` 并在后续构建中复用，无需全局手动安装；前端依赖安装强制启用 `--frozen-lockfile`（冻结 `client/pnpm-lock.yaml`）。
 - **Rust**：固定为 **`1.99.0`**，由根目录 `rust-toolchain.toml` 锁定。安装 Rust 时须选择 `x86_64-pc-windows-msvc` 工具链；构建桌面端时强制使用 `Cargo.lock` 与 `--locked`。若仓库 `.build/cargo/bin/cargo.exe` 存在局部工具链，构建脚本会临时切换 `CARGO_HOME` 与 `RUSTUP_HOME` 至 `.build/` 下，运行结束后恢复原环境变量，不改动系统 `PATH`。
 - **C++ 编译工具链**：Visual Studio 2022 或 Visual Studio Build Tools 2022，勾选「使用 C++ 的桌面开发」工作负载及 Windows 10/11 SDK。
-- **Python**：构建主机需安装 Python **`3.11` 或更高版本**（仅调用标准库执行校验与组装脚本）；打包产出的便携运行包则使用独立下载的嵌入式 Python **`3.12.10`**。
+- **Python 与 uv**：推荐安装 [uv](https://docs.astral.sh/uv/)（自动按 `.python-version` 准备 CPython **`3.12.10`** 并按 `uv.lock` 安装锁定依赖；组装运行包时由 `scripts/release.py` 调用 `uv` 安装 wheels）；打包产出的便携运行包自带独立下载的嵌入式 Python **`3.12.10`**。
 - **终端与网络**：PowerShell（推荐使用 PowerShell 7 `pwsh`，也兼容系统自带的 `powershell`），并具备访问 `registry.npmjs.org`、`crates.io`、`files.pythonhosted.org`、`www.python.org` 与 `github.com` 的网络连接。
 
 > [!TIP]
@@ -92,7 +92,6 @@ pnpm --dir client run build:app
 | 参数 | 可选值 / 默认值 | 用途 |
 | --- | --- | --- |
 | `-Action` | `Package`（默认）、`Check`、`Runtime`、`Build`、`Local` | 指定要执行的构建阶段 |
-| `-Python` | 默认 `'python'` | 指定构建主机使用的 Python 3.11+ 可执行文件路径（例如已装好运行目录的 `F:/MaaPetit/python/python.exe`） |
 | `-ClientCache` | 默认空字符串 | `Package` 模式下若指定预编译客户端缓存目录且校验通过，则跳过前端与 Rust 编译直接组装运行包 |
 | `-SaveClientCache` | 默认空字符串 | `Package` 编译成功后将桌面客户端二进制与许可证元数据写入指定缓存目录 |
 | `-PnpmStore` | 默认空字符串 | 覆盖 `pnpm install --store-dir` 路径（相对路径基于仓库根目录解析，便于 CI 缓存） |
@@ -109,7 +108,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Package
 
 1. 验证主机 Python 版本 `>= 3.11`，调用 `python scripts/release.py check` 核对源码清单、三端版本号、JSON/Python 语法与 OCR 模型 SHA-256。
 2. 核对 Node.js `v24.13.0` 与 pnpm `10.28.0`，在 `client/` 下执行 `pnpm install --frozen-lockfile` 与 `pnpm build:app`（调用 `tauri build --no-bundle -- --locked`）。
-3. 按 `build/runtime.lock.json` 从锁定地址下载嵌入式 Python `3.12.10`、MaaFramework SDK `5.14.2` 及全部 Windows x64 Python wheels，逐个核对 SHA-256（下载缓存保存在 `.build/downloads/`）。
+3. 按 `build/runtime.lock.json` 从锁定地址下载嵌入式 Python `3.12.10` 与 MaaFramework SDK `5.14.2`（核对 SHA-256，缓存在 `.build/downloads/`），再通过 `uv export --frozen --no-default-groups` 与 `uv pip install --target --require-hashes` 将 6 个锁定 Windows x64 Python wheels 安装进嵌入式运行环境。
 4. 组装临时运行环境目录 `.build/runtime-<随机GUID>/`，在真实内嵌 Python 下执行 Agent 模块导入与 MaaFramework 资源加载自检（`verify-runtime`），收集第三方依赖许可证。
 5. 在 `artifacts/` 下产出运行包、源码包、可选传统安装包与校验清单：
    - `artifacts/MaaPetit-v<interface版本>-win-x86_64.zip`：开箱即用的 Windows x64 便携运行包。
@@ -148,7 +147,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 当你在本地解压了运行环境并直接在仓库根目录调试桌面程序时，运行：
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local -Python F:/MaaPetit/python/python.exe
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local
 ```
 
 `Local` 在完成客户端编译后会执行 `Update-LocalClient` 安全替换流程：
@@ -167,15 +166,18 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Local -P
 
 ## 运行时依赖锁与模型锁
 
-### Python 与 MaaFramework 锁定（`build/runtime.lock.json`）
+### Python 与 MaaFramework 锁定（`build/runtime.lock.json` 与 `uv.lock`）
 
-`build/runtime.lock.json` 固定了 `windows-x86_64` 运行包所需的全部二进制下载地址、精确版本与 SHA-256：
+`build/runtime.lock.json` 仅记录两个非 PyPI Windows x64 二进制压缩包的 SHA-256 校验值（版本号与下载地址分别由 `.python-version` 和 `uv.lock` 推导，避免重复声明版本号）：
 
-- CPython 嵌入式包：`python-3.12.10-embed-amd64.zip`
-- MaaFramework 原生 SDK：`MAA-win-x86_64-v5.14.2.zip`
-- 6 个预编译 Python wheels：`maafw==5.14.2`、`MaaAgentBinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`、`scipy==1.13.1`、`StrEnum==0.4.15`
+- CPython 嵌入式包（`python_embed_sha256`）：按 `.python-version` 推导 `python-{version}-embed-amd64.zip`
+- MaaFramework 原生 SDK（`maafw_sdk_sha256`）：按 `uv.lock` 中的 `maafw` 版本推导 `MAA-win-x86_64-v{version}.zip`
 
-根目录 `requirements.txt` 声明同一组包名与版本，`requirements.lock` 记录同一组版本与 `--hash=sha256:...`。`scripts/release.py` 在打包时校验完 SHA-256 后直接把 wheel 解压展开进嵌入式 Python 环境，运行包内无需安装 `pip`，也无需在用户机器上联网拉取依赖。更新任何 Python 依赖时，必须同步更新 `build/runtime.lock.json`、`requirements.txt` 与 `requirements.lock`。
+根目录 `pyproject.toml` 与 `uv.lock` 作为 Python 依赖的单一真源（`[project].dependencies` 仅包含 6 个运行时依赖，`pillow` 等发版/开发辅助依赖隔离在 `[dependency-groups]` 中，不会进入运行包）：
+
+- `maafw==5.14.2`、`MaaAgentBinary==1.0.1`、`numpy==1.26.4`、`opencv-python==4.10.0.84`、`scipy==1.13.1`、`StrEnum==0.4.15`
+
+`scripts/release.py` 在打包时执行 `uv export --frozen --no-default-groups` 并通过 `uv pip install --target --require-hashes --only-binary :all:` 直接将锁定 wheel 写入嵌入式 `python/Lib/site-packages`（同时移除与 `maafw/` 重复的 `maa/bin/` DLL），运行包内无需安装 `pip`，也无需在用户机器上联网拉取依赖。更新 Python 依赖时只需更新 `pyproject.toml` 并执行 `uv lock`；若升级 `maafw` 或 Python 版本，须同步更新 `.python-version` 与 `build/runtime.lock.json`。
 
 ### OCR 模型锁定（`build/resource-models.lock.json`）
 
