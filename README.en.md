@@ -15,7 +15,7 @@
 [![QQ Group](https://img.shields.io/badge/QQ%20Group-1131051992%20%7C%201139251633-4c8bf5)](#community--feedback)
 [![License](https://img.shields.io/badge/license-AGPL--3.0--only-54665e)](LICENSE)
 
-Built on MaaFramework and local vision models for *Petit Planet* on Windows: daily reward claims, 3D beacon navigation, multi-scenario auto-fishing, safe auto-cooking, 12 resident exploration helpers, Windows HDR tone-mapped capture, and three offline planning workbenches for crops & compost, flower hybridizing, and cooking recipes.
+Built on MaaFramework and local vision models for *Petit Planet*: daily reward claims, 3D beacon navigation, multi-scenario auto-fishing, safe auto-cooking, 12 resident exploration helpers, Windows HDR tone-mapped capture, and a six-in-one offline handbook & planning suite covering crops & compost, flower hybridizing, cooking recipes, neighbors, creatures, and Starsea islands.
 
 Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https://github.com/MistEO/MXU)
 
@@ -44,8 +44,9 @@ See [Quick Start & Install](docs/en-us/manual/quick-start.md) and [Connection, D
 - 🍲 **Safe Auto-Cooking**: Batch-cooks selected recipes at a stove without touching the quantity slider, backed by two-frame ingredient slot rarity verification and instant cancellation if a high-quality purple/gold confirmation prompt appears.
 - 🧭 **Resident Assist (12 Items)**: Toggle anytime with a global hotkey (default `F9` or mouse side buttons). Includes 12 independent helpers: Auto-Dialogue (with Neighbor/function menu protection & custom blacklists), Auto-Pickup (3 exact sub-toggles for standard pickup, mature crops, and snowballs + allow/block lists), Auto-Reel Fishing, Auto-Eat Food, Auto-Jump, Auto-Sprint, Auto-Clamming, Auto-Bug Catching, Alai Stage Auto-Rhythm Challenge, Cooking Assist, Footprints Auto-Claim, and Encyclopedia Auto-Claim.
 - 🌱 **Crop & Compost Workbench**: Covers all 17 crops and 68 Radiant King mutations (including 17 rare materials) with `3x3` color-tag layouts & 5-step pity tracker, a hidden N-P-K compost tier and overflow calculator across Planting Lv. 1-12, Glenn's Market `12:00` / `20:00` profit & visit-split planner, and a 153-fruit collection tracker.
-- 🌸 **Flower Hybrid Workbench**: Covers all 13 flower families (6 standard, 6 Starsea, and 1 seasonal) with multi-generation breeding trees, a dual-constraint layout solver (`4` to `300` plants, paintable terrain obstacles, strict anti-cross-contamination, and next-day bud distribution estimates), and local collection tracking.
+- 🌸 **Flower Hybrid Workbench**: Covers all 14 flower families (93 colors) with multi-generation breeding trees, a dual-constraint layout solver (`4` to `300` plants, paintable terrain obstacles, strict anti-cross-contamination, and next-day bud distribution estimates), and local collection tracking.
 - 🍳 **Cooking Recipe Workbench**: Indexes all 165 dishes (44 Simple, 43 Signature, 32 Banquet, 9 Free Cook, 25 Secret, 8 Miracle Feast, and 4 Mystery) with buff trigger rates, base Dough prices, a wide two-column Pantry Matcher with automatic parent-category inference, and local collection tracking.
+- 📚 **Neighbors, Creatures & Starsea Handbooks**: Browse 10 neighbors, 317 creatures, and 45 Starsea islands offline with an interactive star map, cross-handbook links, and local collection progress tracking.
 - 🖥️ **HDR Capture, Themes & Local MCP**: Windows WGC FP16 + GPU tone-mapped HDR compatibility (`50%` to `150%` live brightness compensation), Light/Dark themes with 8 built-in accent presets, server-timezone `06:00` reset and market timers, local Web UI (`12701`), scheduled runs, webhooks, and a zero-cloud local stdio MCP server (`ai/mcp_server.py`) for Claude Code and Codex.
 
 ![MaaPetit main interface: daily tasks, quick workbenches, resident assist, and live logs](docs/images/overview-light.png)
