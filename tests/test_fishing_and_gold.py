@@ -649,7 +649,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         moves: list[tuple[int, int]] = []
 
         with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]),
             patch.object(fv_mod, "set_left_hold", return_value=True),
             patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
             patch.object(cv_mod, "detect_fish_shadows", return_value=[shifted_center]),
@@ -700,7 +700,7 @@ class TestGoldFishTargetFiltering(unittest.TestCase):
         moves: list[tuple[int, int]] = []
 
         with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy: (moves.append((dx, dy)), True)[1]),
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]),
             patch.object(fv_mod, "set_left_hold", return_value=True),
             patch.object(cv_mod, "segment_open_ocean", return_value=np.ones((720, 1280), dtype=np.uint8) * 255),
             patch.object(cv_mod, "detect_fish_shadows", return_value=[shifted_ordinary]),
