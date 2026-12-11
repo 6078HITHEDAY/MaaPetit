@@ -29,20 +29,7 @@ from maapetit.agent.game_view import scale_bottom_anchored_roi
 
 
 MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
-NO_STAMINA_KEYWORDS = (
-    "没有力气", "无法使用工具", "食用食物", "体力不足", "饱食度不足",
-    "out of strength", "not enough strength",
-)
-REJECT_CAST_KEYWORDS = (
-    "离水面近一点", "无法钓鱼", "不可钓鱼", "不能钓鱼", "太远",
-    "bobber is out of position",
-)
-# The red-line warning says "about to snap". Match completed actions only.
-LINE_SNAP_KEYWORDS = (
-    "鱼线断了", "鱼线崩断", "断线", "鱼跑了", "逃走了", "脱钩",
-    "line has snapped", "line snapped", "line has broken", "line broke",
-    "fish got away", "fish escaped", "fish has escaped",
-)
+NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具",)
 BLOCKING_OVERLAY_PROMPT_KEYWORDS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
@@ -2439,14 +2426,6 @@ def run_reel_loop(
         catch_toast_frames=_select_toast_frames(now_fn()) if outcome in ("caught", "new_catch") else (),
         toast_detected=bool(toast_scored),
     )
-
-
-def is_line_snap_after_reel(runtime, *, toast_detected: bool) -> bool:
-    """Check center toast for line-snap/escape prompts when no real fish toast was seen."""
-    if toast_detected or not callable(getattr(runtime, "find_text", None)):
-        return False
-    snap_frame = runtime.capture()
-    return runtime.find_text(LINE_SNAP_KEYWORDS, roi=CENTER_TOAST_ROI, frame=snap_frame, ignore_case=True) is not None
 
 
 def _resolve_tool_ring_vk(runtime) -> int:

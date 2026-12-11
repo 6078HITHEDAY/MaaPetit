@@ -97,7 +97,6 @@ from maapetit.agent.fishing_vision import (
     FishingVision,
     MAX_EAT_ATTEMPTS,
     NO_STAMINA_KEYWORDS,
-    REJECT_CAST_KEYWORDS,
     detect_incoming_call_popup,
     dismiss_fishing_blocking_popup,
     has_fishing_blocking_popup_cue,
@@ -106,7 +105,6 @@ from maapetit.agent.fishing_vision import (
     format_harvest_summary,
     inspect_catch_toast_rarity,
     is_cast_line_active,
-    is_line_snap_after_reel,
     is_idle_hud,
     is_map_overlay_frame,
     make_idle_hud_ready_fn,
@@ -946,10 +944,7 @@ class CoastalFishingAction(CustomAction):
             return ("stamina", check_frame)
 
         if not cast_confirmed:
-            if runtime.find_text(REJECT_CAST_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True) is not None:
-                runtime.log("本次抛竿提示距离水面过远，恢复巡逻。", detail=True)
-            else:
-                runtime.log(f"第 {cast_idx} 次抛竿未确认入水，恢复巡逻。", detail=True)
+            runtime.log(f"第 {cast_idx} 次抛竿未确认入水，恢复巡逻。", detail=True)
             runtime.sleep(0.45)
             return ("miss", None)
 
@@ -1126,7 +1121,6 @@ class CoastalFishingAction(CustomAction):
         red_pauses = 0
         dialogue_catch_frame = frame if early_dialogue else None
         toast_catch_frames: tuple = ()
-        reel_toast_detected = False
         if bite_hit is not None:
             runtime.log(
                 f"第 {cast_idx} 竿检测到咬钩图标（scale={bite_hit.scale:.2f}），自动收线。",
@@ -1176,7 +1170,6 @@ class CoastalFishingAction(CustomAction):
             if reel_result.dialogue_frame is not None:
                 dialogue_catch_frame = reel_result.dialogue_frame
             toast_catch_frames = reel_result.catch_toast_frames
-            reel_toast_detected = bool(getattr(reel_result, "toast_detected", False))
 
         if runtime.stopped or reel_outcome == "stopped":
             return ("stopped", None)
@@ -1211,9 +1204,6 @@ class CoastalFishingAction(CustomAction):
             return ("caught", None)
 
         if reel_outcome == "caught":
-            if is_line_snap_after_reel(runtime, toast_detected=reel_toast_detected):
-                runtime.log(f"第 {cast_idx} 竿检测到断线/脱钩提示，不计入钓获条数。", detail=True)
-                return ("miss", None)
             catch_rarity, catch_badge_bgr = inspect_catch_toast_rarity(toast_catch_frames)
             caught_name = None
             caught_radiant = False
