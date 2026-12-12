@@ -396,8 +396,6 @@
   "option.ShopBuy_Loops.case.50": "50 loops (500 each)",
   "option.ShopBuy_Loops.case.custom": "Custom Loop Count",
   "option.ShopBuy_CustomLoops.label": "Custom Loop Count",
-  "option.ShopBuy_CustomLoops.description": "Enter an integer between 1 and 999 for the number of 10x purchase loops per ingredient.",
   "option.ShopBuy_CustomLoops.input.custom_loops.label": "Loop Count",
-  "option.ShopBuy_CustomLoops.input.custom_loops.description": "Buys 10 units per loop (e.g. 10 loops = 100 units).",
   "option.ShopBuy_CustomLoops.input.custom_loops.pattern_msg": "Please enter a positive integer between 1 and 999."
 }
