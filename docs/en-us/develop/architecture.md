@@ -50,14 +50,14 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
   - `client/src/utils/flowerHybrid.ts`: 4 categories, 14 flower families (7 permanent, 6 starry sea, 1 seasonal) (up to 300 planted slots).
   - `client/src/utils/cuisineRecipes.ts`: all 165 recipes (`simple`: 44, `signature`: 43, `banquet`: 32, `free`: 9, `secret`: 25, `miracle`: 8, `mysterious`: 4) across 4 cookware types and 8 buff categories.
 
-  - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) complete the set of 6 workbenches in `components/`.
+  - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) also live in `client/src/components/`.
 - **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. See `MobileNavTrigger.tsx` and `MobileSheet.tsx` in `components/shell/` for narrow-screen navigation.
 
 ## Tauri 2 Rust Host (`client/src-tauri/`)
 
 The Rust backend coordinates native OS hooks, MaaFramework FFI lifetimes, remote control, and updates:
 
-- **`src/commands/` (31 top-level `.rs` files excluding `mod.rs`)**: Tauri command handlers covering MaaFramework lifecycle (`maa_core.rs`, `maa_agent.rs`), fishing harvest aggregation (`fishing_stats.rs`), update mirror probing and delta patching (`update.rs`, `update_mirrors.rs`), diagnostic bundles (`task_diagnostics.rs`, `diagnostic_upload.rs`), and telemetry (`telemetry.rs`).
+- **`src/commands/`**: Tauri command handlers covering MaaFramework lifecycle (`maa_core.rs`, `maa_agent.rs`), fishing harvest aggregation (`fishing_stats.rs`), update mirror probing and delta patching (`update.rs`, `update_mirrors.rs`), diagnostic bundles (`task_diagnostics.rs`, `diagnostic_upload.rs`), and telemetry (`telemetry.rs`).
 - **Host services**: `commands/aggregator.rs` shares a process-local cache between IPC and HTTP. `user_routes.rs` manages route files that the Agent validates again. `debug_overlay.rs` manages the debug HUD and local UDP receiver, while `storage_cleanup.rs` enforces age and size limits on caches and logs.
 - **`src/mouse_guard.rs`**: hosts a low-level Windows mouse hook (`WH_MOUSE_LL`) controlled over named shared memory (`"MPMG"`, magic `0x4D50_4D47`) so background synthetic clicks are never deflected by physical mouse movement.
 - **`src/webview2/`**: detects missing Microsoft Edge WebView2 runtimes on clean Windows installations (`detection.rs`, `dialog.rs`, `install.rs`) and guides bootstrap installation.
@@ -85,7 +85,7 @@ Standard 8-bit window capture blows out highlights and shifts UI template colors
 
 ## Python 3.12 Agent Core (`maapetit.agent`)
 
-`main.py` (invoked via `python -m maapetit.agent <socket_id>`) resolves the app root via `maapetit.paths.app_root()`, sets `MAAFW_BINARY_PATH` to `<root>/maafw` when present, imports modules registering 23 actions and 1 recognizer, and connects `AgentServer` to the `<socket_id>` passed by MaaFramework.
+`main.py` (invoked via `python -m maapetit.agent <socket_id>`) resolves the app root via `maapetit.paths.app_root()`, sets `MAAFW_BINARY_PATH` to `<root>/maafw` when present, imports modules from `action/` and `recognition/` to register actions and recognizers, and connects `AgentServer` to the `<socket_id>` passed by MaaFramework.
 
 ### Execution Guards & Cooperative Control
 
@@ -110,7 +110,7 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
   - `map_return.py`: opens the `M` map for multi-ring 2D position matching, computes 360-degree sea bearings to walk back to the coast when starting inland or drifting off course, clears temporary tracking pins, and emits an immediate in-place message if started inside town or beside freshwater.
   - `smooth_turn.py`: S-curve 180-degree camera turnaround servo written in pure Python (`ctypes` / math only, zero `cv2` or `numpy` dependency) for rock/dead-end reversals during coastal patrol.
 - **Fishing, Radiant Catches & Safe Auto-Eat**:
-  - `fish_rarity.py` and `fishing_vision.py`: combines `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (including 41 `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
+  - `fish_rarity.py` and `fishing_vision.py`: combine `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (the union of `ACTIVE_FISH_NAMES` and `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
   - `food_vision.py`: verifies an unobstructed main HUD before pressing `Z` to consume stamina food so popups or transitions do not swallow keystrokes.
 
 ### DirectML and Humanized Mouse Motion

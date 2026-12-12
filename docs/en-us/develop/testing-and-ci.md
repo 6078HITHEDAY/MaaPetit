@@ -55,7 +55,7 @@ cargo test --locked
 Pop-Location
 ```
 
-`pnpm test` runs 56 test files matching `tests/**/*.test.ts` in `vitest.config.ts`. CI runs tests and builds in `client-checks`, and runs `uv run --frozen ty check` and pytest in `python-checks`. For docs changes, `preflight` also runs `test_docs_and_mcp.py` to check bilingual links and source counts.
+`pnpm test` runs tests matching `tests/**/*.test.ts` as configured in `client/vitest.config.ts`. CI runs tests and builds in `client-checks`, and runs `uv run --frozen ty check` and pytest in `python-checks`. For docs changes, `preflight` also runs `test_docs_and_mcp.py` to check navigation, links and heading anchors in both languages.
 
 ## GitHub Actions Workflows (`.github/workflows/`)
 
@@ -68,7 +68,7 @@ Pop-Location
 | `build-windows.yml` | `workflow_dispatch` on `main` or `release/*` | `ubuntu-24.04`, `windows-2022` | Finalizes `CHANGELOG.md` & versions (`prepare`), builds Windows x64 packages (`build`), creates tag/delta patches/GitHub Release (`publish`), and calls Linux packaging and conditional mirror sync |
 | `sync-update-mirrors.yml` | `workflow_call` or `workflow_dispatch` | `ubuntu-24.04` | Uploads full zip, `.patch.zip` files, checksums, and `releases.json` to SourceForge when `sourceforge_project` is configured |
 | `mirrorchyan_release.yml` | `workflow_dispatch` (triggered by `publish`) | `ubuntu-24.04` | Uploads `MaaPetit-v*-win-x86_64.zip` to MirrorChyan (`rid: MaaPetit`) on `architect9331/MaaPetit` |
-| `mirrorchyan_release_note.yml` | `workflow_dispatch` (triggered by `publish`) | `ubuntu-24.04` | Syncs release notes for the published tag to MirrorChyan |
+| `mirrorchyan_release_note.yml` | Automatically on release edits (`release: edited`) or via `workflow_dispatch` (by `publish` or manually) | `ubuntu-24.04` | Syncs release notes for the published tag to MirrorChyan |
 
 ## Release Automation & `CHANGELOG.md`
 

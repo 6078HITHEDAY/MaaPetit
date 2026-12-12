@@ -119,4 +119,3 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 - 扫描 `README.md`、`README.en.md`、`ai/README.md` 与 `docs/**/*.md`（排除代码块与行内代码内的示例）中的全部相对链接与图片路径，确认目标文件真实存在，且带 `#anchor` 的标题锚点按 GitHub slug 规则可精确命中。
 - `docs/zh-cn/**/*.md` 与 `docs/en-us/**/*.md` 全部采用 **UTF-8 无 BOM** 编码，且不含会被官网转义的原始 HTML 块标签（文档编辑约定保存为纯 LF `\n` 换行，不在 `.gitattributes` 强制全局 `*.md` 换行转换，以免重写 `CHANGELOG.md` 等既有文件）。
 - `src/maapetit/mcp.py` 的 `read_manual` 工具能够正确列出多文件手册目录并按 `slug`、页面标题或二级章节标题检索正文。
-- 双语开发文档中的运行时依赖、流水线 JSON 文件、Rust 命令文件、工作台、额外鱼名与前端测试文件数量须与源码一致。

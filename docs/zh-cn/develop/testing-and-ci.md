@@ -61,7 +61,7 @@ cargo test --locked
 
 `client/src-tauri/src/hdr/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。
 
-`pnpm test` 按 `vitest.config.ts` 的 `tests/**/*.test.ts` 匹配 56 个测试文件。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `uv run --frozen ty check` 和 pytest。文档改动还会在 `preflight` 运行 `test_docs_and_mcp.py`，核对双语链接与源码计数。
+`pnpm test` 按 `client/vitest.config.ts` 的配置运行匹配 `tests/**/*.test.ts` 的测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `uv run --frozen ty check` 和 pytest。文档改动还会在 `preflight` 运行 `test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
 
 ## GitHub Actions 工作流一览
 
@@ -76,7 +76,7 @@ cargo test --locked
 | `build-windows.yml` | `Build Windows x64` | `main` 或 `release/*` 分支手动 `workflow_dispatch`（可选 `version` 参数） | 执行 `prepare`（定稿版本号与 `CHANGELOG.md`）-> `build`（`windows-2022` 带四层缓存运行 `scripts/build.ps1 -Action Package`）-> `publish`（校验哈希、生成增量包、创建 Git 标签并公开 GitHub Release）。 |
 | `sync-update-mirrors.yml` | `Sync update mirrors` | `workflow_call` 或手动 `workflow_dispatch`（可选 `tag` 参数） | 读取 `build/update-mirrors.json`，在启用 `sourceforge_project` 时通过 SSH 同步完整包、增量包、校验文件与 `releases.json`。 |
 | `mirrorchyan_release.yml` | `mirrorchyan_release` | `workflow_dispatch`（由 `publish` 发起或手动触发） | 在官方仓库 `architect9331/MaaPetit` 下将最新 `MaaPetit-v*-win-x86_64.zip` 上传至 Mirror酱分发节点。 |
-| `mirrorchyan_release_note.yml` | `mirrorchyan_release_note` | `workflow_dispatch`（由 `publish` 发起或手动触发） | 将对应标签的 Release 更新说明同步至 Mirror酱。 |
+| `mirrorchyan_release_note.yml` | `mirrorchyan_release_note` | 编辑 Release 时自动触发（`release: edited`），或通过 `workflow_dispatch`（由 `publish` 发起或手动触发） | 将对应标签的 Release 更新说明同步至 Mirror酱。 |
 
 ## GitHub 发布流程与版本定稿规则
 
