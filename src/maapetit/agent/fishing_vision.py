@@ -883,11 +883,11 @@ def finish_catch_dialogue(
     *,
     dialogue_frame: Frame | None = None,
     toast_frames: Sequence[Frame] = (),
-    harvest_counts: Counter[str] | None = None,
+    recognize_name: bool = False,
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
 ) -> CatchOcrResult:
-    """Read every catch page before dismissing it and accumulate a single catch result."""
+    """Read every catch page before dismissing it and return a single catch result without mutating external counters."""
     frame = dialogue_frame if dialogue_frame is not None else runtime.capture()
     hit = detect_dialogue(frame)
     name = None
@@ -918,7 +918,7 @@ def finish_catch_dialogue(
         if hit is None:
             break
 
-    needs_name = harvest_counts is not None and (name is None or (bool(toast_frames) and not _is_known_fish_name(name)))
+    needs_name = recognize_name and (name is None or (bool(toast_frames) and not _is_known_fish_name(name)))
     needs_radiant = screenshot_dir is not None and not radiant and bool(toast_frames)
     if not runtime.stopped and (needs_name or needs_radiant):
         fallback = recognize_catch_info(
@@ -930,10 +930,8 @@ def finish_catch_dialogue(
         )
         name = _pick_better_catch_name(name, fallback.name)
         radiant |= fallback.is_radiant
-    if harvest_counts is None:
+    if not recognize_name:
         return CatchOcrResult(is_radiant=radiant)
-    if name:
-        harvest_counts[name] += 1
     return CatchOcrResult(name=name, is_radiant=radiant)
 
 
