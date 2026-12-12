@@ -2,6 +2,7 @@ import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
 import { MobileNavTrigger } from './shell/MobileNavTrigger';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
+import { FlowerBreedBoard } from './FlowerBreedBoard';
 import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, HandbookMark, HandbookProgressPill, HandbookSearch, HandbookSection,
   handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
@@ -29,6 +30,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Sprout,
   Trash2,
   Wand2,
   X,
@@ -86,7 +88,7 @@ const GARDEN_SIZE_PRESETS = [
   { rows: 9, cols: 9, label: '9×9' },
 ] as const;
 
-type WorkbenchTab = 'recipes' | 'simulator' | 'collection';
+type WorkbenchTab = 'recipes' | 'simulator' | 'board' | 'collection';
 type CustomTool = 'obstacle' | 'plant';
 
 interface FlowerWorkbenchModalProps {
@@ -720,11 +722,24 @@ export function FlowerWorkbenchModal({
     setManualCells(null);
   };
 
-  const handleSimulateRecipe = (recipe: FlowerRecipe) => {
+  const handleSimulateRecipe = (
+    recipe: FlowerRecipe,
+    counts?: { a: number; b: number },
+  ) => {
+    // 看板只负责「切到这条配方的排阵」，不走多选配方的 toggle 语义
     setSimFamily(recipe.family);
     setActiveRecipeIds([recipe.id]);
     setBrushColor(recipe.parentA);
     setManualCells(null);
+    if (counts) {
+      // 看板按真实库存算数量，带过来要盖掉求解器里默认的 4 对 4
+      setQuantityMode('fixed_pair');
+      setColorCounts((prev) => ({
+        ...prev,
+        [recipe.parentA]: counts.a,
+        [recipe.parentB]: counts.b,
+      }));
+    }
     setDetailColor(null);
     setTab('simulator');
   };
@@ -765,6 +780,8 @@ export function FlowerWorkbenchModal({
   const flowerTabs = [
     { id: 'recipes', label: t('flowerWorkbench.tabRecipes'), icon: BookOpen },
     { id: 'simulator', label: t('flowerWorkbench.tabSimulator'), icon: Grid3X3 },
+    // #212 种花辅助看板：勾库存 → 现场算能配的组合
+    { id: 'board', label: t('flowerWorkbench.tabBoard'), icon: Sprout },
     {
       id: 'collection',
       label: t('flowerWorkbench.tabCollection'),
@@ -2585,7 +2602,10 @@ export function FlowerWorkbenchModal({
             </div>
           )}
 
-          {/* ── Tab 3: 收集进度 & 下一步推荐 ── */}
+          {/* ── Tab 3: 种花辅助看板（库存 → 可配组合） ── */}
+          {tab === 'board' && <FlowerBreedBoard onSimulateRecipe={handleSimulateRecipe} />}
+
+          {/* ── Tab 4: 收集进度 & 下一步推荐 ── */}
           {tab === 'collection' && (
             <div className="space-y-5">
               {/* 总进度横幅 */}
