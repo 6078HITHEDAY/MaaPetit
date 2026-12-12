@@ -479,7 +479,7 @@ fn expand_external_notification_template(
 }
 
 fn mxu_external_notify_action_impl(
-    _ctx: &maa_framework::context::Context,
+    ctx: &maa_framework::context::Context,
     args: &maa_framework::custom::ActionArgs,
     app_handle: &AppHandle,
     instance_id: &str,
@@ -536,6 +536,7 @@ fn mxu_external_notify_action_impl(
         context.configs,
         title,
         body,
+        || is_tasker_stopping(ctx),
     ) {
         Ok(results) => results,
         Err(error) => {
@@ -544,35 +545,28 @@ fn mxu_external_notify_action_impl(
         }
     };
 
-    let total = results.len();
-    let mut succeeded = 0usize;
-    for result in results {
-        if result.success {
-            succeeded += 1;
-            info!(
-                "[MXU_EXTERNAL_NOTIFY] Channel {} ({}) sent",
-                result.id, result.kind
-            );
+    for result in &results {
+        if result.is_accepted() {
+            info!("[MXU_EXTERNAL_NOTIFY] {}", result.log_summary());
         } else {
-            warn!(
-                "[MXU_EXTERNAL_NOTIFY] Channel {} ({}) failed: {}",
-                result.id,
-                result.kind,
-                result.error.as_deref().unwrap_or("unknown")
-            );
+            warn!("[MXU_EXTERNAL_NOTIFY] {}", result.log_summary());
         }
     }
 
-    if succeeded == 0 {
-        warn!("[MXU_EXTERNAL_NOTIFY] All {} channel(s) failed", total);
-        false
-    } else {
-        info!(
-            "[MXU_EXTERNAL_NOTIFY] Delivered to {}/{} channel(s)",
-            succeeded, total
-        );
-        true
+    if is_tasker_stopping(ctx) {
+        warn!("[MXU_EXTERNAL_NOTIFY] Interrupted by stop request");
+        return false;
     }
+
+    // 仅当所有渠道都明确未送达时才算任务失败；部分受理或结果未知不应诱导用户重发
+    let reached = results.iter().any(|result| result.may_have_reached());
+    if !reached {
+        warn!(
+            "[MXU_EXTERNAL_NOTIFY] All {} channel(s) failed",
+            results.len()
+        );
+    }
+    reached
 }
 
 // ============================================================================

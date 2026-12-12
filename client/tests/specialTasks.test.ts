@@ -4,6 +4,7 @@ import {
   getMxuSpecialTask,
   MXU_EXTERNAL_NOTIFY_TASK_NAME,
 } from '@/types/specialTasks';
+import { formatPipelineOverrideForLog } from '@/utils/logRedaction';
 import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
 
 describe('external notification special task', () => {
@@ -47,5 +48,11 @@ describe('external notification special task', () => {
         },
       },
     ]);
+  });
+
+  it('keeps the custom title and body out of the start log', () => {
+    const override = JSON.stringify([{ body: 'line 1\n"token"' }]);
+    expect(formatPipelineOverrideForLog('MXU_EXTERNAL_NOTIFY', override)).toBe('***');
+    expect(formatPipelineOverrideForLog('OTHER', '{"a":"secret"}', ['secret'])).toBe('{"a":"***"}');
   });
 });

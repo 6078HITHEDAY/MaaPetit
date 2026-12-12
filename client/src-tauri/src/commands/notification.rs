@@ -12,7 +12,7 @@
 //! （须先加为 QQ 好友）主动私聊是该通道的设计能力，AUTO-MAS 的同名渠道即按此实现。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -419,22 +419,46 @@ pub(crate) fn load_external_notification_task_context(
     })
 }
 
-/// 从自定义动作的同步回调线程执行异步批量发送。
-/// 使用独立线程和独立 Tokio runtime，避免在 Maa 回调线程或 Tauri runtime 内嵌套 block_on。
+/// 从自定义动作的同步回调线程执行批量投递，期间轮询 `should_stop`；收到停止请求时立即取消在途请求。
+/// 投递在独立线程和独立 Tokio runtime 中进行，避免在 Maa 回调线程或 Tauri runtime 内嵌套 block_on。
 pub(crate) fn send_external_notifications_blocking(
     configs: Vec<NotificationConfig>,
     title: String,
     content: String,
-) -> Result<Vec<NotificationChannelResult>, String> {
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| format!("创建通知运行时失败: {error}"))?;
-        Ok(runtime.block_on(send_external_notifications(configs, title, content)))
-    })
-    .join()
-    .map_err(|_| "通知发送线程异常终止".to_string())?
+    should_stop: impl Fn() -> bool,
+) -> Result<Vec<ChannelDeliveryResult>, String> {
+    const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("创建通知运行时失败: {error}"))?;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = cancelled.clone();
+    let worker = std::thread::spawn(move || {
+        let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
+        let results = runtime.block_on(deliver_batch_until(
+            configs,
+            title,
+            content,
+            deadline,
+            async move {
+                while !worker_cancelled.load(Ordering::Relaxed) {
+                    tokio::time::sleep(POLL_INTERVAL).await;
+                }
+            },
+        ));
+        // 系统 DNS 解析无法取消，不等待它结束，否则停止请求仍会被卡住
+        runtime.shutdown_background();
+        results
+    });
+    while !worker.is_finished() {
+        if should_stop() {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    worker.join().map_err(|_| "通知发送线程异常终止".to_string())
 }
 
 fn http_client(
@@ -1151,6 +1175,34 @@ pub struct ChannelDeliveryResult {
     safe_error_code: Option<DeliveryCode>,
 }
 
+impl ChannelDeliveryResult {
+    /// 内容是否可能已送达：部分受理与结果未知也算，避免调用方当成失败而重复发送。
+    pub(crate) fn may_have_reached(&self) -> bool {
+        matches!(
+            self.status,
+            DeliveryStatus::Accepted | DeliveryStatus::Partial | DeliveryStatus::Unknown
+        )
+    }
+
+    pub(crate) fn is_accepted(&self) -> bool {
+        self.status == DeliveryStatus::Accepted
+    }
+
+    /// 可写入日志的摘要，只含渠道标识、状态和已脱敏的错误说明。
+    pub(crate) fn log_summary(&self) -> String {
+        format!(
+            "{} ({}): status={:?} phase={:?} accepted_segments={} total_segments={:?} error={}",
+            self.legacy.id,
+            self.legacy.kind,
+            self.status,
+            self.phase,
+            self.accepted_segments,
+            self.total_segments,
+            self.legacy.error.as_deref().unwrap_or("none")
+        )
+    }
+}
+
 type Failure = (DeliveryCode, String);
 type Deadline = tokio::time::Instant;
 type Progress = Arc<Mutex<DeliveryProgress>>;
@@ -1622,6 +1674,17 @@ async fn deliver_batch(
     content: String,
     deadline: Deadline,
 ) -> Vec<ChannelDeliveryResult> {
+    deliver_batch_until(configs, title, content, deadline, std::future::pending()).await
+}
+
+/// 与 `deliver_batch` 相同，但 `cancel` 完成时提前取消未完成的渠道并冻结各渠道快照。
+async fn deliver_batch_until(
+    configs: Vec<NotificationConfig>,
+    title: String,
+    content: String,
+    deadline: Deadline,
+    cancel: impl std::future::Future<Output = ()>,
+) -> Vec<ChannelDeliveryResult> {
     let started = Deadline::now();
     let (title, content) = (Arc::new(title), Arc::new(content));
     let mut tasks = tokio::task::JoinSet::new();
@@ -1637,12 +1700,18 @@ async fn deliver_batch(
             (config, progress)
         })
         .collect();
-    let timed_out = before_deadline(deadline, async {
-        while tasks.join_next().await.is_some() {}
+    let outcome = before_deadline(deadline, async {
+        let drain = std::pin::pin!(async { while tasks.join_next().await.is_some() {} });
+        let cancel = std::pin::pin!(cancel);
+        matches!(
+            futures_util::future::select(drain, cancel).await,
+            futures_util::future::Either::Right(_)
+        )
     })
-    .await
-    .is_err();
-    if timed_out {
+    .await;
+    let timed_out = outcome.is_err();
+    let cancelled = matches!(outcome, Ok(true));
+    if timed_out || cancelled {
         tasks.shutdown().await;
     }
     entries.into_iter().enumerate().map(|(index, (config, progress))| {
@@ -2093,6 +2162,53 @@ mod tests {
         fast_server.join().unwrap();
         assert_eq!(results[0].status, DeliveryStatus::Unknown);
         assert_eq!(results[1].status, DeliveryStatus::Accepted);
+    }
+
+    #[test]
+    fn blocking_send_stops_promptly_when_requested() {
+        let hanging = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = NotificationConfig {
+            url: Some(format!(
+                "http://{}/?title={{title}}&content={{content}}",
+                hanging.local_addr().unwrap()
+            )),
+            ..delivery_config("legacyWebhook")
+        };
+        // 只接收请求、不回应，等请求到达后才要求停止
+        let received = Arc::new(AtomicBool::new(false));
+        let server_received = received.clone();
+        let server = std::thread::spawn(move || {
+            let mut socket = accept_with_timeout(hanging).expect("webhook request");
+            read_full_http_request(&mut socket);
+            server_received.store(true, Ordering::Relaxed);
+            socket
+        });
+        let started = Instant::now();
+        let results =
+            send_external_notifications_blocking(vec![config], "t".into(), "c".into(), || {
+                received.load(Ordering::Relaxed)
+            })
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "停止请求应在前端 8 秒停止时限内生效"
+        );
+        assert_eq!(results[0].status, DeliveryStatus::Unknown);
+        assert!(results[0].may_have_reached());
+        drop(server.join().unwrap());
+    }
+
+    #[test]
+    fn blocking_send_reports_definite_failure() {
+        let results = send_external_notifications_blocking(
+            vec![delivery_config("legacyWebhook")],
+            "t".into(),
+            "c".into(),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(results[0].status, DeliveryStatus::Failed);
+        assert!(!results[0].may_have_reached());
     }
 
     fn encrypt_notification_field(plaintext: &str, key_material: &str) -> String {
