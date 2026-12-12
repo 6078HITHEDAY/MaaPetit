@@ -580,6 +580,15 @@ export default {
       bodyLabel: '通知内容',
       bodyPlaceholder: '输入通知内容',
     },
+    externalNotify: {
+      label: '外部通知',
+      optionLabel: '通知内容',
+      optionDescription: '发送到「设置 → 通知设置」中配置的全部外部渠道；需先启用总开关并配置至少一个渠道。标题和正文支持 {time}、{instance}、{project} 占位符。单个渠道失败不会阻止其他渠道；全部渠道失败时该任务失败。',
+      titleLabel: '通知标题',
+      titlePlaceholder: '输入通知标题',
+      bodyLabel: '通知正文',
+      bodyPlaceholder: '输入要发送到外部渠道的通知正文',
+    },
     webhook: {
       label: 'Webhook',
       optionLabel: '请求设置',

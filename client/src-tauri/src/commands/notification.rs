@@ -20,7 +20,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use super::app_config::AppConfigState;
 
 /// 单次 HTTP 请求超时（秒）：约束每一次 HTTP 请求，而非整个渠道的累计耗时
 const CHANNEL_TIMEOUT_SECS: u64 = 15;
@@ -270,6 +274,171 @@ pub struct NotificationChannelResult {
     pub kind: String,
     pub success: bool,
     pub error: Option<String>,
+}
+
+/// 队列特殊任务读取外部通知配置时使用的上下文。
+pub(crate) struct ExternalNotificationTaskContext {
+    pub configs: Vec<NotificationConfig>,
+    pub project_name: Option<String>,
+    pub instance_name: Option<String>,
+    pub instance_id: String,
+}
+
+const NOTIFICATION_ENCRYPTION_PREFIX: &str = "enc:v1:";
+
+fn notification_key_material(project_name: Option<&str>) -> String {
+    match project_name.filter(|name| !name.is_empty()) {
+        Some(name) => format!("MXU-NOTIFICATION-{name}"),
+        None => "MXU-NOTIFICATION".to_string(),
+    }
+}
+
+/// 与前端 `utils/secretCrypto.ts` 保持一致：XOR + Base64 只做配置混淆，不是强加密。
+/// 解密失败时保留 `enc:v1:` 之后的原始串，交由用户重新填写，避免静默清空配置。
+fn decrypt_notification_field(stored: &str, key_material: &str) -> String {
+    let Some(payload) = stored.strip_prefix(NOTIFICATION_ENCRYPTION_PREFIX) else {
+        return stored.to_string();
+    };
+    if payload.is_empty() {
+        return String::new();
+    }
+    let Ok(bytes) = BASE64_STANDARD.decode(payload) else {
+        return payload.to_string();
+    };
+    let key = key_material.as_bytes();
+    if key.is_empty() {
+        return payload.to_string();
+    }
+    let decoded: Vec<u8> = bytes
+        .iter()
+        .enumerate()
+        .map(|(index, byte)| byte ^ key[index % key.len()])
+        .collect();
+    String::from_utf8(decoded).unwrap_or_else(|_| payload.to_string())
+}
+
+fn decode_notification_config(
+    mut value: serde_json::Value,
+    key_material: &str,
+) -> Result<NotificationConfig, String> {
+    let kind = value
+        .get("type")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    let encrypted_fields: &[&str] = match kind.as_str() {
+        "customWebhook" => &["url", "headers", "body"],
+        "qqBot" => &["appSecret"],
+        "legacyWebhook" => &["url"],
+        _ => return Err(format!("不支持的通知渠道类型: {kind}")),
+    };
+
+    if let Some(object) = value.as_object_mut() {
+        for field in encrypted_fields {
+            let Some(raw) = object.get(*field).and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let decrypted = decrypt_notification_field(raw, key_material);
+            object.insert((*field).to_string(), serde_json::Value::String(decrypted));
+        }
+    }
+
+    serde_json::from_value(value).map_err(|error| format!("通知渠道配置无效: {error}"))
+}
+
+/// 读取当前配置中的外部通知渠道，供队列特殊任务在运行时使用。
+/// 读取的是 Rust 侧内存缓存；前端保存配置时会通过 `notify_config_changed` 同步。
+pub(crate) fn load_external_notification_task_context(
+    app_handle: &AppHandle,
+    instance_id: &str,
+) -> Result<ExternalNotificationTaskContext, String> {
+    let state = app_handle
+        .try_state::<Arc<AppConfigState>>()
+        .ok_or_else(|| "应用配置尚未初始化".to_string())?;
+    let config = state
+        .config
+        .lock()
+        .map_err(|_| "读取通知配置失败".to_string())?
+        .clone();
+    let project_name = state
+        .project_name
+        .lock()
+        .map_err(|_| "读取项目名称失败".to_string())?
+        .clone();
+
+    let external = config
+        .pointer("/settings/externalNotification")
+        .ok_or_else(|| "未配置外部通知，请先在「设置 → 通知设置」中添加渠道".to_string())?;
+    if !external
+        .pointer("/delivery/enable")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+    {
+        return Err("外部通知总开关未启用，请先在「设置 → 通知设置」中启用".to_string());
+    }
+
+    let key_material = notification_key_material(project_name.as_deref());
+    let mut configs = Vec::new();
+    for (index, value) in external
+        .get("configs")
+        .and_then(|value| value.as_array())
+        .into_iter()
+        .flatten()
+        .cloned()
+        .enumerate()
+    {
+        match decode_notification_config(value, &key_material) {
+            Ok(config) => configs.push(config),
+            Err(error) => {
+                log::warn!(
+                    "[notification] 跳过无效的外部通知渠道 #{}: {}",
+                    index + 1,
+                    error
+                );
+            }
+        }
+    }
+
+    if configs.is_empty() {
+        return Err("没有可用的外部通知渠道，请先在「设置 → 通知设置」中配置渠道".to_string());
+    }
+
+    let instance_name = config
+        .get("instances")
+        .and_then(|value| value.as_array())
+        .and_then(|instances| {
+            instances.iter().find(|instance| {
+                instance.get("id").and_then(|value| value.as_str()) == Some(instance_id)
+            })
+        })
+        .and_then(|instance| instance.get("name"))
+        .and_then(|value| value.as_str())
+        .map(|value| value.to_string());
+
+    Ok(ExternalNotificationTaskContext {
+        configs,
+        project_name,
+        instance_name,
+        instance_id: instance_id.to_string(),
+    })
+}
+
+/// 从自定义动作的同步回调线程执行异步批量发送。
+/// 使用独立线程和独立 Tokio runtime，避免在 Maa 回调线程或 Tauri runtime 内嵌套 block_on。
+pub(crate) fn send_external_notifications_blocking(
+    configs: Vec<NotificationConfig>,
+    title: String,
+    content: String,
+) -> Result<Vec<NotificationChannelResult>, String> {
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| format!("创建通知运行时失败: {error}"))?;
+        Ok(runtime.block_on(send_external_notifications_impl(configs, title, content)))
+    })
+    .join()
+    .map_err(|_| "通知发送线程异常终止".to_string())?
 }
 
 fn http_client(
@@ -551,12 +720,14 @@ static QQ_TOKEN_CACHE: LazyLock<Mutex<Option<(String, String, Instant)>>> =
     LazyLock::new(|| Mutex::new(None));
 
 fn qq_business_code(value: &serde_json::Value) -> Option<i64> {
-    ["code", "retcode", "errcode", "errno"].iter().find_map(|name| {
-        value.get(name).and_then(|v| {
-            v.as_i64()
-                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    ["code", "retcode", "errcode", "errno"]
+        .iter()
+        .find_map(|name| {
+            value.get(name).and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
         })
-    })
 }
 
 fn qq_business_message(value: &serde_json::Value) -> String {
@@ -609,8 +780,7 @@ async fn qq_portal_request(
             }
         }
     })?;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| status_error(status))?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| status_error(status))?;
     if !status.is_success() {
         return Err(match qq_business_code(&value) {
             Some(code) => format!(
@@ -1257,8 +1427,7 @@ async fn send_one(config: &NotificationConfig, title: &str, content: &str) -> Re
 /// 单渠道失败不影响其他渠道；整批受总超时约束：各渠道在 JoinSet 中并发，
 /// 到期后 abort_all 统一取消未完成的任务（不会在后台继续发送），被取消的渠道
 /// 以「总超时」记为失败。JoinSet 是普通 API，不依赖 tokio macros 特性。
-#[tauri::command]
-pub async fn send_external_notifications(
+pub(crate) async fn send_external_notifications_impl(
     configs: Vec<NotificationConfig>,
     title: String,
     content: String,
@@ -1311,6 +1480,16 @@ pub async fn send_external_notifications(
         .collect()
 }
 
+/// 前端设置页 / 运行结果通知命令入口。
+#[tauri::command]
+pub async fn send_external_notifications(
+    configs: Vec<NotificationConfig>,
+    title: String,
+    content: String,
+) -> Vec<NotificationChannelResult> {
+    send_external_notifications_impl(configs, title, content).await
+}
+
 /// 测试发送单个渠道（设置页「发送测试」按钮，使用当前卡片上编辑中的配置）
 #[tauri::command]
 pub async fn test_external_notification(
@@ -1324,6 +1503,71 @@ pub async fn test_external_notification(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn encrypt_notification_field(plaintext: &str, key_material: &str) -> String {
+        let key = key_material.as_bytes();
+        let xored: Vec<u8> = plaintext
+            .as_bytes()
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| byte ^ key[index % key.len()])
+            .collect();
+        format!(
+            "{}{}",
+            NOTIFICATION_ENCRYPTION_PREFIX,
+            BASE64_STANDARD.encode(xored)
+        )
+    }
+
+    #[test]
+    fn notification_key_material_matches_frontend_contract() {
+        assert_eq!(notification_key_material(None), "MXU-NOTIFICATION");
+        assert_eq!(
+            notification_key_material(Some("MaaPetit")),
+            "MXU-NOTIFICATION-MaaPetit"
+        );
+    }
+
+    #[test]
+    fn decrypt_notification_field_round_trips_xor_base64() {
+        let key = "MXU-NOTIFICATION-MaaPetit";
+        let plaintext = "https://example.com/hook?token=秘密";
+        let stored = encrypt_notification_field(plaintext, key);
+        assert_eq!(decrypt_notification_field(&stored, key), plaintext);
+    }
+
+    #[test]
+    fn decrypt_notification_field_keeps_plaintext_and_bad_payloads() {
+        assert_eq!(
+            decrypt_notification_field("https://example.com", "MXU-NOTIFICATION"),
+            "https://example.com"
+        );
+        assert_eq!(
+            decrypt_notification_field("enc:v1:not-base64", "MXU-NOTIFICATION"),
+            "not-base64"
+        );
+    }
+
+    #[test]
+    fn decode_custom_webhook_decrypts_url_headers_and_body() {
+        let key = "MXU-NOTIFICATION-MaaPetit";
+        let value = serde_json::json!({
+            "id": "c1",
+            "type": "customWebhook",
+            "url": encrypt_notification_field("https://example.com/hook", key),
+            "headers": encrypt_notification_field("Authorization: Bearer test", key),
+            "body": encrypt_notification_field("{\"content\":\"{content}\"}", key),
+        });
+
+        let config = decode_notification_config(value, key).expect("配置应可解析");
+        assert_eq!(config.kind, "customWebhook");
+        assert_eq!(config.url.as_deref(), Some("https://example.com/hook"));
+        assert_eq!(
+            config.headers.as_deref(),
+            Some("Authorization: Bearer test")
+        );
+        assert_eq!(config.body.as_deref(), Some("{\"content\":\"{content}\"}"));
+    }
 
     #[test]
     fn escape_preserves_chinese_and_quotes() {

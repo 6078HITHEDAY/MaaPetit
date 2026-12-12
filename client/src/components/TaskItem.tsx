@@ -31,6 +31,7 @@ import {
   Timer,
   Clock,
   MessageSquare,
+  Send,
   Bell,
   XCircle,
 } from 'lucide-react';
@@ -108,6 +109,14 @@ export function TaskMedallion({
     return (
       <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Clock className={lucideCls} />
+      </span>
+    );
+  }
+
+  if (lower.includes('__mxu_external_notify__')) {
+    return (
+      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+        <Send className={lucideCls} />
       </span>
     );
   }

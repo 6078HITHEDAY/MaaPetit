@@ -36,7 +36,7 @@ import {
   normalizeInputFieldValue,
 } from '@/utils/inputOptionValidation';
 import { stripInlineRichText } from '@/utils/richText';
-import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
+import { SwitchButton, TextInput, TextAreaInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
 import {
   SelectDropdown,
@@ -357,7 +357,11 @@ function InputField({
 
   return (
     <div className="space-y-1">
-      <div className={clsx('group/option flex items-center gap-3 min-w-0', !labelContent && 'flex-wrap')}>
+      <div className={clsx(
+        'group/option flex gap-3 min-w-0',
+        input.input_type === 'textarea' ? 'items-start' : 'items-center',
+        !labelContent && 'flex-wrap',
+      )}>
         <div className={clsx('flex items-center gap-1.5 min-w-0',
           labelContent ? 'max-w-[50%] shrink-0' : 'flex-1 basis-[14rem]')}>
           {!labelContent && input.icon && (
@@ -381,6 +385,15 @@ function InputField({
         ) : input.input_type === 'key' ? (
           <GameKeyInput value={value} onChange={onChange} placeholder={inputPlaceholder}
             disabled={disabled} className={controlClassName} />
+        ) : input.input_type === 'textarea' ? (
+          <TextAreaInput
+            value={value}
+            onChange={onChange}
+            placeholder={inputPlaceholder}
+            disabled={disabled}
+            hasError={!!validationError || forceError}
+            className={controlClassName}
+          />
         ) : input.input_type === 'file' ? (
           <FileInput
             value={value}

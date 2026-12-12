@@ -585,6 +585,15 @@ export default {
       bodyLabel: '通知内容',
       bodyPlaceholder: '通知内容を入力',
     },
+    externalNotify: {
+      label: '外部通知',
+      optionLabel: '通知内容',
+      optionDescription: '「設定 → 通知設定」で設定済みのすべての外部チャンネルに送信します。先にマスタースイッチを有効にし、1 つ以上のチャンネルを設定してください。タイトルと本文では {time}、{instance}、{project} を使用できます。1 つのチャンネルが失敗しても他は継続し、すべて失敗した場合のみタスクが失敗します。',
+      titleLabel: '通知タイトル',
+      titlePlaceholder: '通知タイトルを入力',
+      bodyLabel: '通知本文',
+      bodyPlaceholder: '外部に送信する通知本文を入力',
+    },
     webhook: {
       label: 'Webhook',
       optionLabel: 'リクエスト設定',

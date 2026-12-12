@@ -581,6 +581,15 @@ export default {
       bodyLabel: '通知內容',
       bodyPlaceholder: '輸入通知內容',
     },
+    externalNotify: {
+      label: '外部通知',
+      optionLabel: '通知內容',
+      optionDescription: '傳送到「設定 → 通知設定」中設定的全部外部頻道；需先啟用總開關並設定至少一個頻道。標題和內文支援 {time}、{instance}、{project} 佔位符。單一頻道失敗不會阻止其他頻道；全部頻道失敗時該任務失敗。',
+      titleLabel: '通知標題',
+      titlePlaceholder: '輸入通知標題',
+      bodyLabel: '通知內文',
+      bodyPlaceholder: '輸入要傳送到外部頻道的通知內文',
+    },
     webhook: {
       label: 'Webhook',
       optionLabel: '請求設定',

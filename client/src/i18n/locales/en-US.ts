@@ -586,6 +586,15 @@ export default {
       bodyLabel: 'Content',
       bodyPlaceholder: 'Enter notification content',
     },
+    externalNotify: {
+      label: 'External Notification',
+      optionLabel: 'Notification Content',
+      optionDescription: 'Sends to every external channel configured in Settings → Notifications. Enable the master switch and configure at least one channel first. The title and body support {time}, {instance}, and {project} placeholders. A single channel failure does not block the others; the task fails only when every channel fails.',
+      titleLabel: 'Title',
+      titlePlaceholder: 'Enter notification title',
+      bodyLabel: 'Body',
+      bodyPlaceholder: 'Enter the notification body to send externally',
+    },
     webhook: {
       label: 'Webhook',
       optionLabel: 'Request Settings',

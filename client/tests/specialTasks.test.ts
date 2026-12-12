@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import type { SelectedTask } from '@/types/interface';
+import {
+  getMxuSpecialTask,
+  MXU_EXTERNAL_NOTIFY_TASK_NAME,
+} from '@/types/specialTasks';
+import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
+
+describe('external notification special task', () => {
+  it('registers a non-visual custom action with title/body inputs', () => {
+    const task = getMxuSpecialTask(MXU_EXTERNAL_NOTIFY_TASK_NAME);
+    expect(task?.entry).toBe('MXU_EXTERNAL_NOTIFY');
+    expect(task?.taskDef.pipeline_override?.MXU_EXTERNAL_NOTIFY).toMatchObject({
+      action: 'Custom',
+      custom_action: 'MXU_EXTERNAL_NOTIFY_ACTION',
+    });
+
+    const option = task?.optionDefs.__MXU_EXTERNAL_NOTIFY_OPTION__;
+    expect(option?.type).toBe('input');
+    if (option?.type === 'input') {
+      expect(option.inputs.map((input) => input.name)).toEqual(['title', 'body']);
+    }
+  });
+
+  it('passes the custom title and body into the custom action params', () => {
+    const task: SelectedTask = {
+      id: 'task-1',
+      taskName: MXU_EXTERNAL_NOTIFY_TASK_NAME,
+      enabled: true,
+      optionValues: {
+        __MXU_EXTERNAL_NOTIFY_OPTION__: {
+          type: 'input',
+          values: { title: 'Hello', body: 'World' },
+        },
+      },
+      expanded: false,
+    };
+
+    const override = JSON.parse(generateTaskPipelineOverride(task, null));
+    expect(override).toEqual([
+      {
+        MXU_EXTERNAL_NOTIFY: {
+          action: 'Custom',
+          custom_action: 'MXU_EXTERNAL_NOTIFY_ACTION',
+          target: [0, 0, 1, 1],
+          custom_action_param: { title: 'Hello', body: 'World' },
+        },
+      },
+    ]);
+  });
+});
