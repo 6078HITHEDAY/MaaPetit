@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 from urllib.parse import unquote
 
 from maapetit import mcp as mcp_server
+from maapetit.agent.fish_rarity import EXTRA_FISH_NAMES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -177,6 +179,28 @@ def _extract_inline_targets(line: str) -> list[str]:
 
 
 class DocsStructureTests(unittest.TestCase):
+    def test_developer_inventory_counts(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        commands = ROOT / "client/src-tauri/src/commands"
+        checks = (
+            ("README.md", r"Wheels \| (\d+) (?:个锁定包|pinned packages)", len(project["dependencies"])),
+            ("README.md", r"pipeline/.*?(\d+) (?:个 JSON 文件|JSON files)",
+             len(list((ROOT / "resource/pipeline").glob("*.json")))),
+            ("architecture.md", r"commands/`[（ (]+(\d+) (?:个顶层|top-level) `\.rs`",
+             sum(path.name != "mod.rs" for path in commands.glob("*.rs"))),
+            ("architecture.md", r"(\d+) (?:个工作台|workbenches)",
+             len(list((ROOT / "client/src/components").glob("*WorkbenchModal.tsx")))),
+            ("architecture.md", r"(\d+) (?:种 )?`EXTRA_FISH_NAMES`", len(EXTRA_FISH_NAMES)),
+            ("testing-and-ci.md", r"`pnpm test`.*?(\d+) (?:个测试文件|test files)",
+             len(list((ROOT / "client/tests").rglob("*.test.ts")))),
+        )
+        for locale in LOCALES:
+            for filename, pattern, expected in checks:
+                path = Path("docs") / locale / "develop" / filename
+                with self.subTest(path=str(path), pattern=pattern):
+                    declared = re.findall(pattern, (ROOT / path).read_text(encoding="utf-8"))
+                    self.assertEqual(declared, [str(expected)], f"{path}: declared {declared}, source {expected}")
+
     def test_nav_json_schema_and_bilingual_mirror(self):
         nav_path = ROOT / "docs" / "nav.json"
         self.assertTrue(nav_path.is_file(), "Missing docs/nav.json")
