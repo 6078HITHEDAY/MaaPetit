@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -12,6 +13,8 @@ from maapetit.agent.claim_assist import (
     ENCYCLOPEDIA_HEADER_ROI,
     ENCYCLOPEDIA_RETURN_PT,
     ENCYCLOPEDIA_SETTLE_CONFIRM_ROI,
+    ENCYCLOPEDIA_SETTLE_SKIP_ROI,
+    ENCYCLOPEDIA_SETTLE_TEXT_ROI,
     FOOTPRINTS_CARDS_ROI,
     FOOTPRINTS_DAILY_HINT_ROI,
     FOOTPRINTS_DAILY_REWARD_ROI,
@@ -402,6 +405,86 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
         self.assertIn((584, 238), rt.clicks)
         self.assertTrue(any("共领取 2 项收藏奖励" in msg for msg in rt.logs))
 
+    def test_claim_encyclopedia_background_clicks_skip_on_record_card_without_stealing_focus(self) -> None:
+        badge_tpl = load_resource_bgr("ui/gift_badge.png")
+        if badge_tpl is None:
+            self.skipTest("gift_badge template missing")
+        th, tw = badge_tpl.shape[:2]
+
+        blank = np.full((720, 1280, 3), (45, 50, 55), dtype=np.uint8)
+        main_with_value_badge = blank.copy()
+        vx, vy = 165, 615  # Top-right of 当前收藏值 (147, 655)
+        main_with_value_badge[vy : vy + th, vx : vx + tw] = badge_tpl
+
+        splash_a = np.full((720, 1280, 3), (60, 180, 220), dtype=np.uint8)
+        splash_b = splash_a.copy()
+        splash_b[520:640, 580:700] = (180, 245, 255)
+        splash_tick = [0]
+        state = {"value_left": 1}
+
+        def _frame(screen: str) -> np.ndarray:
+            if screen == "enc_main" and state["value_left"] > 0:
+                return main_with_value_badge
+            if screen == "p1_splash":
+                splash_tick[0] += 1
+                return splash_a if splash_tick[0] % 2 == 1 else splash_b
+            return blank
+
+        def _ocr(
+            screen: str,
+            kws: tuple[str, ...],
+            roi: tuple[int, int, int, int] | None,
+            exact: bool,
+        ) -> _FakeHit | None:
+            if screen == "enc_main" and roi == ENCYCLOPEDIA_HEADER_ROI and "万象收藏" in kws:
+                return _FakeHit("万象收藏", (60, 23, 89, 23))
+            if screen == "p1_splash" and roi == ENCYCLOPEDIA_SETTLE_TEXT_ROI and "新的万象记录" in kws:
+                return _FakeHit("有79条新的万象记录", (430, 262, 416, 45))
+            if screen == "p2_card" and roi == ENCYCLOPEDIA_SETTLE_SKIP_ROI and "跳过" in kws:
+                return _FakeHit("跳过", (1177, 22, 75, 24))
+            if screen == "p3_value" and roi == ENCYCLOPEDIA_HEADER_ROI and "万象收藏" in kws:
+                return _FakeHit("万象收藏值", (68, 21, 113, 27))
+            if screen == "p3_value" and "领取" in kws and exact and state["value_left"] > 0:
+                return _FakeHit("领取", (605, 524, 70, 27))
+            if screen == "phone" and roi == claim_tasks.PHONE_APPS_ROI and "万象收藏" in kws:
+                return _FakeHit("万象收藏", (200, 300, 80, 30))
+            return None
+
+        def _click(screen: str, x: int, y: int) -> str | None:
+            if screen == "enc_main" and (x, y) == (147, 655):
+                return "p1_splash"
+            if screen == "p1_splash" and (x, y) == (640, 660):
+                return "p2_card"
+            if screen == "p2_card" and 1177 <= x <= 1252 and 22 <= y <= 46:
+                return "p3_value"
+            if screen == "p3_value" and 605 <= x <= 675 and 524 <= y <= 551 and state["value_left"] > 0:
+                state["value_left"] -= 1
+                return "p3_value"
+            if screen == "p3_value" and (x, y) == ENCYCLOPEDIA_RETURN_PT:
+                return "enc_main"
+            if screen == "enc_main" and (x, y) == claim_tasks.CLOSE_X_FALLBACK:
+                return "phone"
+            return None
+
+        rt = _FakeClaimRuntime(
+            screen="enc_main",
+            background=True,
+            frame_factory=_frame,
+            ocr_handler=_ocr,
+            on_click=_click,
+        )
+        ok = claim_tasks.ClaimEncyclopediaAction()._run_with_runtime(rt)
+        self.assertTrue(ok)
+        self.assertEqual(rt.screen, "phone")
+        self.assertEqual(state["value_left"], 0)
+        # In background mode, skip & return click buttons directly instead of pressing Esc.
+        self.assertEqual(rt.keys, [])
+        self.assertIn((147, 655), rt.clicks)
+        self.assertIn((640, 660), rt.clicks)
+        self.assertIn((1214, 34), rt.clicks)
+        self.assertIn((640, 537), rt.clicks)
+        self.assertTrue(any("共领取 1 项收藏奖励" in msg for msg in rt.logs))
+
     def test_claim_mail_action_uses_shared_popup_dismiss_and_optional_delete_read(self) -> None:
         popups = {"active": False}
 
@@ -463,6 +546,77 @@ class TestClaimTasksUnifiedActions(unittest.TestCase):
         self.assertFalse(claim_tasks._has_red_dot(None, (0, 0, 20, 20)))
         self.assertFalse(claim_tasks._has_redeem_inline_error(None))
         self.assertFalse(claim_tasks._has_redeem_inline_error(tiny))
+
+
+class _FakeClock:
+    """可手动推进的单调时钟，用来离线验证 #363 的渲染宽限期。"""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def advance(self, seconds: float) -> None:
+        self.t += seconds
+
+
+class TestEnsurePhoneOpenRenderGrace(unittest.TestCase):
+    """#363：手机面板弹出后的空白加载帧不能被当成残留子页面关掉。"""
+
+    def _runtime(self, clock: _FakeClock, *, stop_at: float | None = None) -> _FakeClaimRuntime:
+        rt = _FakeClaimRuntime(background=True)
+
+        def fake_sleep(seconds: float) -> None:
+            rt.sleeps.append(seconds)
+            clock.advance(seconds)
+            if stop_at is not None and clock.t >= stop_at:
+                rt.stopped = True
+
+        rt.sleep = fake_sleep  # type: ignore[method-assign]
+        return rt
+
+    def test_background_blank_frame_is_waited_out_instead_of_closed(self) -> None:
+        clock = _FakeClock()
+        rt = self._runtime(clock)
+        # 主界面只在前 0.05s 成立：按下 Esc 后画面就是空白加载帧，1.2s 后才渲染出手机内容。
+        patches = (
+            mock.patch.object(claim_tasks, "task_time", clock),
+            mock.patch.object(claim_tasks, "_is_phone_open", lambda _rt, _f: clock.t >= 1.2),
+            mock.patch.object(claim_tasks, "_is_main_hud", lambda _rt, _f: clock.t < 0.05),
+        )
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        ok = claim_tasks._ensure_phone_open(rt)
+
+        self.assertTrue(ok, "空白帧渲染完成前不应放弃/关闭手机")
+        # 只按了一次 Esc：宽限期内没有再次发 Esc，也没有点关闭。
+        self.assertEqual(rt.keys, [27])
+        self.assertEqual(rt.clicks, [])
+        self.assertGreaterEqual(clock.t, 1.2)
+        self.assertLess(clock.t, claim_tasks.PHONE_RENDER_GRACE_S)
+
+    def test_stop_during_render_grace_aborts_immediately(self) -> None:
+        clock = _FakeClock()
+        rt = self._runtime(clock, stop_at=0.5)
+        patches = (
+            mock.patch.object(claim_tasks, "task_time", clock),
+            mock.patch.object(claim_tasks, "_is_phone_open", lambda _rt, _f: False),
+            mock.patch.object(claim_tasks, "_is_main_hud", lambda _rt, _f: clock.t < 0.05),
+        )
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        ok = claim_tasks._ensure_phone_open(rt)
+
+        self.assertFalse(ok)
+        self.assertEqual(rt.keys, [27])
+        self.assertEqual(rt.clicks, [])
+        # 停止后应立刻退出，不会把 3 秒宽限期走完。
+        self.assertLess(clock.t, claim_tasks.PHONE_RENDER_GRACE_S)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isTelemetryBlockedByBuild } from '@/services/telemetryService';
 import { defaultAddTaskPanelHeight, defaultWindowSize } from '@/types/config';
-import { isTauri } from '@/utils/paths';
+import { isTauri, isWindowsOS } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
 import { DesktopOnlyWrapper } from '@/components/ui/DesktopOnlyWrapper';
 import { HelpTip } from '@/components/ui/HelpTip';
@@ -22,6 +22,8 @@ export function GeneralSection() {
     setConfirmBeforeDelete,
     minimizeToTray,
     setMinimizeToTray,
+    releaseWindowWhenIdle,
+    setReleaseWindowWhenIdle,
     hdrCaptureMode,
     hdrBrightness,
     setHdrCaptureMode,
@@ -47,6 +49,7 @@ export function GeneralSection() {
     setHelpImproveRouteTelemetry,
     setHelpImproveCoastalSamples,
     projectInterface,
+    backendOS,
   } = useAppStore(
     useShallow((state) => ({
       showOptionPreview: state.showOptionPreview,
@@ -55,6 +58,8 @@ export function GeneralSection() {
       setConfirmBeforeDelete: state.setConfirmBeforeDelete,
       minimizeToTray: state.minimizeToTray,
       setMinimizeToTray: state.setMinimizeToTray,
+      releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+      setReleaseWindowWhenIdle: state.setReleaseWindowWhenIdle,
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       setHdrCaptureMode: state.setHdrCaptureMode,
@@ -80,6 +85,7 @@ export function GeneralSection() {
       setHelpImproveRouteTelemetry: state.setHelpImproveRouteTelemetry,
       setHelpImproveCoastalSamples: state.setHelpImproveCoastalSamples,
       projectInterface: state.projectInterface,
+      backendOS: state.backendOS,
     })),
   );
 
@@ -258,6 +264,24 @@ export function GeneralSection() {
                 <SwitchButton value={minimizeToTray} onChange={(v) => setMinimizeToTray(v)} />
               </div>
             </div>
+
+            {/* 截图捕获导致掉帧的问题只在 Windows 上出现 */}
+            {isWindowsOS(backendOS) && (
+              <div className="mp-set-row">
+                <div className="mp-set-row-left">
+                  <div className="mp-set-row-label">
+                    <span>{t('settings.releaseWindowWhenIdle')}</span>
+                    <HelpTip alwaysVisible content={t('settings.releaseWindowWhenIdleHint')} />
+                  </div>
+                </div>
+                <div className="mp-set-row-right">
+                  <SwitchButton
+                    value={releaseWindowWhenIdle}
+                    onChange={(v) => setReleaseWindowWhenIdle(v)}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </DesktopOnlyWrapper>
 
@@ -372,7 +396,9 @@ export function GeneralSection() {
       {/* Windows HDR、钓鱼数据悬浮窗与窗口布局 */}
       <div className="mp-card">
         <DesktopOnlyWrapper embedded>
-          {isTauri() && (
+          {/* HDR 截取与色调映射只在 Windows WGC 采集链路上存在，
+              非 Windows 平台显示这两个开关只会让人以为打开了什么。 */}
+          {isTauri() && isWindowsOS(backendOS) && (
             <>
               <div className="mp-set-row">
                 <div className="mp-set-row-left">

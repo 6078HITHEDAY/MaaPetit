@@ -22,11 +22,16 @@ interface SwitchButtonProps {
   onChange: (value: boolean) => void;
   disabled?: boolean;
   tabIndex?: number;
+  ariaLabel?: string;
 }
 
-export function SwitchButton({ value, onChange, disabled, tabIndex }: SwitchButtonProps) {
+export function SwitchButton({ value, onChange, disabled, tabIndex, ariaLabel }: SwitchButtonProps) {
   return (
     <button
+      type="button"
+      role="switch"
+      aria-checked={value}
+      aria-label={ariaLabel}
       onClick={() => !disabled && onChange(!value)}
       disabled={disabled}
       tabIndex={tabIndex}
@@ -417,6 +422,7 @@ interface FileInputProps {
   disabled?: boolean;
   filters?: { name: string; extensions: string[] }[];
   browseTitle?: string;
+  directory?: boolean;
   className?: string;
 }
 
@@ -432,17 +438,19 @@ export function FileInput({
   disabled,
   filters = defaultFileFilters,
   browseTitle,
+  directory = false,
   className,
 }: FileInputProps) {
   const { t } = useTranslation();
 
-  const handleSelectFile = async () => {
+  const handleBrowse = async () => {
     if (!isTauri() || disabled) return;
 
     try {
       const selected = await open({
         multiple: false,
-        filters,
+        directory,
+        ...(directory ? {} : { filters }),
       });
 
       if (selected && typeof selected === 'string') {
@@ -464,7 +472,8 @@ export function FileInput({
       />
       {isTauri() && (
         <button
-          onClick={handleSelectFile}
+          type="button"
+          onClick={handleBrowse}
           disabled={disabled}
           className={clsx(
             'px-2.5 py-1.5 rounded-lg border border-border',

@@ -38,6 +38,7 @@ import {
 import { stripInlineRichText } from '@/utils/richText';
 import { SwitchButton, TextInput, TextAreaInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
+import { MovementStepsEditor } from './MovementStepsEditor';
 import {
   SelectDropdown,
   useDropdownPosition,
@@ -357,11 +358,7 @@ function InputField({
 
   return (
     <div className="space-y-1">
-      <div className={clsx(
-        'group/option flex gap-3 min-w-0',
-        input.input_type === 'textarea' ? 'items-start' : 'items-center',
-        !labelContent && 'flex-wrap',
-      )}>
+      <div className={clsx('group/option flex items-center gap-3 min-w-0', !labelContent && 'flex-wrap')}>
         <div className={clsx('flex items-center gap-1.5 min-w-0',
           labelContent ? 'max-w-[50%] shrink-0' : 'flex-1 basis-[14rem]')}>
           {!labelContent && input.icon && (
@@ -394,8 +391,9 @@ function InputField({
             hasError={!!validationError || forceError}
             className={controlClassName}
           />
-        ) : input.input_type === 'file' ? (
+        ) : input.input_type === 'file' || input.input_type === 'directory' ? (
           <FileInput
+            directory={input.input_type === 'directory'}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
@@ -836,6 +834,22 @@ export function OptionEditor({
           const rawVal = inputValues[input.name] ?? input.default ?? '';
           const inputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
           const isHotkey = optionDef.type === 'hotkey';
+          if (inline && input.input_type === 'movement_steps') {
+            return (
+              <MovementStepsEditor
+                key={input.name}
+                label={labelContent}
+                value={inputValue}
+                error={resolveI18nText(input.pattern_msg, langKey)}
+                disabled={effectiveDisabled}
+                onChange={(steps) => {
+                  if (!effectiveDisabled) {
+                    commitOptionValue({ type: 'input', values: { ...inputValues, [input.name]: steps } });
+                  }
+                }}
+              />
+            );
+          }
 
           return (
             <InputField
