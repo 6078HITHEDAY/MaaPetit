@@ -504,10 +504,16 @@ fn mxu_external_notify_action_impl(
         .and_then(|value| value.as_str())
         .unwrap_or("");
 
-    let context = match crate::commands::notification::load_external_notification_task_context(
-        app_handle,
-        instance_id,
-    ) {
+    let context = match crate::commands::notification::ChannelFilter::parse(
+        json.get("channel").and_then(|value| value.as_str()),
+    )
+    .and_then(|filter| {
+        crate::commands::notification::load_external_notification_task_context(
+            app_handle,
+            instance_id,
+            filter,
+        )
+    }) {
         Ok(context) => context,
         Err(error) => {
             warn!("[MXU_EXTERNAL_NOTIFY] {}", error);

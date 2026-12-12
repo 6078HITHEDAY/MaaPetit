@@ -392,7 +392,7 @@ const MXU_EXTERNAL_NOTIFY_TASK_DEF_INTERNAL: TaskItem = {
   name: MXU_EXTERNAL_NOTIFY_TASK_NAME,
   label: 'specialTask.externalNotify.label',
   entry: MXU_EXTERNAL_NOTIFY_ENTRY,
-  option: ['__MXU_EXTERNAL_NOTIFY_OPTION__'],
+  option: ['__MXU_EXTERNAL_NOTIFY_CHANNEL__', '__MXU_EXTERNAL_NOTIFY_OPTION__'],
   pipeline_override: {
     [MXU_EXTERNAL_NOTIFY_ENTRY]: {
       action: 'Custom',
@@ -400,6 +400,36 @@ const MXU_EXTERNAL_NOTIFY_TASK_DEF_INTERNAL: TaskItem = {
       target: MXU_NON_VISUAL_CUSTOM_TARGET,
     },
   },
+};
+
+// MXU_EXTERNAL_NOTIFY 渠道选项定义（按类型筛选；取值与 Rust 侧 ChannelFilter 对应）
+const MXU_EXTERNAL_NOTIFY_CHANNEL_DEF_INTERNAL: SelectOption = {
+  type: 'select',
+  label: 'specialTask.externalNotify.channelLabel',
+  cases: [
+    {
+      name: 'all',
+      label: 'specialTask.externalNotify.channelAll',
+      pipeline_override: {
+        [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'all' } },
+      },
+    },
+    {
+      name: 'qqBot',
+      label: 'specialTask.externalNotify.channelQqBot',
+      pipeline_override: {
+        [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'qqBot' } },
+      },
+    },
+    {
+      name: 'webhook',
+      label: 'specialTask.externalNotify.channelWebhook',
+      pipeline_override: {
+        [MXU_EXTERNAL_NOTIFY_ENTRY]: { custom_action_param: { channel: 'webhook' } },
+      },
+    },
+  ],
+  default_case: 'all',
 };
 
 // MXU_EXTERNAL_NOTIFY 输入选项定义（发送到通知设置中配置的外部渠道）
@@ -642,6 +672,7 @@ export const MXU_SPECIAL_TASKS: Record<string, MxuSpecialTaskDefinition> = {
     entry: MXU_EXTERNAL_NOTIFY_ENTRY,
     taskDef: MXU_EXTERNAL_NOTIFY_TASK_DEF_INTERNAL,
     optionDefs: {
+      __MXU_EXTERNAL_NOTIFY_CHANNEL__: MXU_EXTERNAL_NOTIFY_CHANNEL_DEF_INTERNAL,
       __MXU_EXTERNAL_NOTIFY_OPTION__: MXU_EXTERNAL_NOTIFY_OPTION_DEF_INTERNAL,
     },
     iconName: 'Send',

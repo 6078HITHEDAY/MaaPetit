@@ -272,6 +272,42 @@ pub struct NotificationChannelResult {
     pub error: Option<String>,
 }
 
+/// 队列特殊任务的「发送渠道」筛选，取值与前端 `specialTasks.ts` 的选项名对应。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChannelFilter {
+    All,
+    QqBot,
+    Webhook,
+}
+
+impl ChannelFilter {
+    /// 缺省视为全部渠道；未知取值报错，避免误发到用户未选择的渠道。
+    pub(crate) fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value {
+            None | Some("all") => Ok(Self::All),
+            Some("qqBot") => Ok(Self::QqBot),
+            Some("webhook") => Ok(Self::Webhook),
+            Some(other) => Err(format!("未知的发送渠道: {other}")),
+        }
+    }
+
+    fn matches(self, kind: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::QqBot => kind == "qqBot",
+            Self::Webhook => matches!(kind, "customWebhook" | "legacyWebhook"),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "外部通知",
+            Self::QqBot => "QQ 机器人",
+            Self::Webhook => "Webhook",
+        }
+    }
+}
+
 /// 队列特殊任务读取外部通知配置时使用的上下文。
 pub(crate) struct ExternalNotificationTaskContext {
     pub configs: Vec<NotificationConfig>,
@@ -347,6 +383,7 @@ fn decode_notification_config(
 pub(crate) fn load_external_notification_task_context(
     app_handle: &AppHandle,
     instance_id: &str,
+    filter: ChannelFilter,
 ) -> Result<ExternalNotificationTaskContext, String> {
     let state = app_handle
         .try_state::<Arc<AppConfigState>>()
@@ -384,7 +421,8 @@ pub(crate) fn load_external_notification_task_context(
         .enumerate()
     {
         match decode_notification_config(value, &key_material) {
-            Ok(config) => configs.push(config),
+            Ok(config) if filter.matches(&config.kind) => configs.push(config),
+            Ok(_) => {}
             Err(error) => {
                 log::warn!(
                     "[notification] 跳过无效的外部通知渠道 #{}: {}",
@@ -396,7 +434,10 @@ pub(crate) fn load_external_notification_task_context(
     }
 
     if configs.is_empty() {
-        return Err("没有可用的外部通知渠道，请先在「设置 → 通知设置」中配置渠道".to_string());
+        return Err(format!(
+            "没有可用的{}渠道，请先在「设置 → 通知设置」中配置",
+            filter.label()
+        ));
     }
 
     let instance_name = config
@@ -2162,6 +2203,20 @@ mod tests {
         fast_server.join().unwrap();
         assert_eq!(results[0].status, DeliveryStatus::Unknown);
         assert_eq!(results[1].status, DeliveryStatus::Accepted);
+    }
+
+    #[test]
+    fn channel_filter_selects_kinds_and_rejects_unknown_values() {
+        let kinds = ["qqBot", "customWebhook", "legacyWebhook"];
+        let selected = |value: Option<&str>| {
+            let filter = ChannelFilter::parse(value).unwrap();
+            kinds.map(|kind| filter.matches(kind))
+        };
+        assert_eq!(selected(None), [true, true, true]);
+        assert_eq!(selected(Some("all")), [true, true, true]);
+        assert_eq!(selected(Some("qqBot")), [true, false, false]);
+        assert_eq!(selected(Some("webhook")), [false, true, true]);
+        assert!(ChannelFilter::parse(Some("other")).is_err());
     }
 
     #[test]

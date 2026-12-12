@@ -44,10 +44,33 @@ describe('external notification special task', () => {
           action: 'Custom',
           custom_action: 'MXU_EXTERNAL_NOTIFY_ACTION',
           target: [0, 0, 1, 1],
-          custom_action_param: { title: 'Hello', body: 'World' },
+          custom_action_param: { channel: 'all', title: 'Hello', body: 'World' },
         },
       },
     ]);
+  });
+
+  it.each(['qqBot', 'webhook'])('limits delivery to the %s channel type', (channel) => {
+    const task: SelectedTask = {
+      id: 'task-1',
+      taskName: MXU_EXTERNAL_NOTIFY_TASK_NAME,
+      enabled: true,
+      optionValues: {
+        __MXU_EXTERNAL_NOTIFY_CHANNEL__: { type: 'select', caseName: channel },
+        __MXU_EXTERNAL_NOTIFY_OPTION__: {
+          type: 'input',
+          values: { title: 'Hello', body: 'World' },
+        },
+      },
+      expanded: false,
+    };
+
+    const override = JSON.parse(generateTaskPipelineOverride(task, null));
+    expect(override.at(-1).MXU_EXTERNAL_NOTIFY.custom_action_param).toEqual({
+      channel,
+      title: 'Hello',
+      body: 'World',
+    });
   });
 
   it('keeps the custom title and body out of the start log', () => {

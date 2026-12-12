@@ -658,8 +658,12 @@ export default {
     },
     externalNotify: {
       label: 'External Notification',
+      channelLabel: 'Send To',
+      channelAll: 'All channels',
+      channelQqBot: 'QQ Bot only',
+      channelWebhook: 'Webhook only (including legacy)',
       optionLabel: 'Notification Content',
-      optionDescription: 'Sends to every external channel configured in Settings → Notifications. Enable the master switch and configure at least one channel first. The title and body support {time}, {instance}, and {project} placeholders. A single channel failure does not block the others; the task fails only when every channel fails.',
+      optionDescription: 'Sends to the external channels configured in Settings → Notifications; use Send To to limit the channel type. Enable the master switch and configure at least one matching channel first. The title and body support {time}, {instance}, and {project} placeholders. A single channel failure does not block the others; the task fails only when every selected channel fails.',
       titleLabel: 'Title',
       titlePlaceholder: 'Enter notification title',
       bodyLabel: 'Body',

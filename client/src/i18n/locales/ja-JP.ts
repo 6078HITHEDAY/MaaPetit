@@ -657,8 +657,12 @@ export default {
     },
     externalNotify: {
       label: '外部通知',
+      channelLabel: '送信先',
+      channelAll: 'すべてのチャンネル',
+      channelQqBot: 'QQ Bot のみ',
+      channelWebhook: 'Webhook のみ（旧版を含む）',
       optionLabel: '通知内容',
-      optionDescription: '「設定 → 通知設定」で設定済みのすべての外部チャンネルに送信します。先にマスタースイッチを有効にし、1 つ以上のチャンネルを設定してください。タイトルと本文では {time}、{instance}、{project} を使用できます。1 つのチャンネルが失敗しても他は継続し、すべて失敗した場合のみタスクが失敗します。',
+      optionDescription: '「設定 → 通知設定」で設定済みの外部チャンネルに送信します。「送信先」で種類を限定できます。先にマスタースイッチを有効にし、対象のチャンネルを 1 つ以上設定してください。タイトルと本文では {time}、{instance}、{project} を使用できます。1 つのチャンネルが失敗しても他は継続し、選択したチャンネルがすべて失敗した場合のみタスクが失敗します。',
       titleLabel: '通知タイトル',
       titlePlaceholder: '通知タイトルを入力',
       bodyLabel: '通知本文',

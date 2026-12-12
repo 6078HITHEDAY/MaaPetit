@@ -45,7 +45,7 @@ Built-in **Special Tasks** let you chain custom workflow steps between game task
 
 - **Countdown** and **Wait Until**: Pause for a fixed number of seconds, or wait until a target wall-clock time (within 24 hours) before running subsequent rows.
 - **Custom Program** and **Kill Process**: Launch external scripts or helper tools (with optional `Wait for Exit`, `Skip if Running`, and `Launch via cmd`), or terminate a specified process or MaaPetit itself on completion.
-- **System Notification**, **External Notification**, and **Webhook**: Post a local desktop notification, send a custom title and body to every external channel configured under **Settings -> Notifications**, or fire a custom HTTP request mid-queue. External Notification supports `{time}`, `{instance}`, and `{project}` placeholders and requires the master switch plus at least one configured channel.
+- **System Notification**, **External Notification**, and **Webhook**: Post a local desktop notification, send a custom title and body to the external channels configured under **Settings -> Notifications**, or fire a custom HTTP request mid-queue. External Notification can target all channels, QQ Bot only, or Webhook only (including legacy) via **Send To**, supports `{time}`, `{instance}`, and `{project}` placeholders and requires the master switch plus at least one matching channel.
 - **Power Action**: Trigger system `Sleep`, `Turn Off Screen`, `Mute` / `Unmute`, `Restart`, or `Shutdown` after an overnight run finishes.
 
 ## Auto Launch & Auto Close

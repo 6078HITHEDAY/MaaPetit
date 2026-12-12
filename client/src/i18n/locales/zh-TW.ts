@@ -653,8 +653,12 @@ export default {
     },
     externalNotify: {
       label: '外部通知',
+      channelLabel: '傳送頻道',
+      channelAll: '全部頻道',
+      channelQqBot: '僅 QQ 機器人',
+      channelWebhook: '僅 Webhook（含舊版）',
       optionLabel: '通知內容',
-      optionDescription: '傳送到「設定 → 通知設定」中設定的全部外部頻道；需先啟用總開關並設定至少一個頻道。標題和內文支援 {time}、{instance}、{project} 佔位符。單一頻道失敗不會阻止其他頻道；全部頻道失敗時該任務失敗。',
+      optionDescription: '傳送到「設定 → 通知設定」中已設定的外部頻道，可用「傳送頻道」限定類型；需先啟用總開關並設定至少一個對應頻道。標題和內文支援 {time}、{instance}、{project} 佔位符。單一頻道失敗不會阻止其他頻道；所選頻道全部失敗時該任務失敗。',
       titleLabel: '通知標題',
       titlePlaceholder: '輸入通知標題',
       bodyLabel: '通知內文',

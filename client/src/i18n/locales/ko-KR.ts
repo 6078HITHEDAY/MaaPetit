@@ -655,8 +655,12 @@ export default {
     },
     externalNotify: {
       label: '외부 알림',
+      channelLabel: '전송 채널',
+      channelAll: '모든 채널',
+      channelQqBot: 'QQ Bot만',
+      channelWebhook: 'Webhook만(이전 버전 포함)',
       optionLabel: '알림 내용',
-      optionDescription: "'설정 → 알림 설정'에서 구성된 모든 외부 채널로 전송합니다. 먼저 전체 스위치를 켜고 하나 이상의 채널을 구성하세요. 제목과 본문에는 {time}, {instance}, {project}를 사용할 수 있습니다. 하나의 채널이 실패해도 다른 채널은 계속 전송하며, 모든 채널이 실패한 경우에만 작업이 실패합니다.",
+      optionDescription: "'설정 → 알림 설정'에서 구성된 외부 채널로 전송하며, '전송 채널'에서 유형을 제한할 수 있습니다. 먼저 전체 스위치를 켜고 해당 채널을 하나 이상 구성하세요. 제목과 본문에는 {time}, {instance}, {project}를 사용할 수 있습니다. 하나의 채널이 실패해도 다른 채널은 계속 전송하며, 선택한 채널이 모두 실패한 경우에만 작업이 실패합니다.",
       titleLabel: '알림 제목',
       titlePlaceholder: '알림 제목 입력',
       bodyLabel: '알림 본문',
