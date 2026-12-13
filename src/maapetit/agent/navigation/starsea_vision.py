@@ -19,25 +19,26 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
+from maapetit.agent.game_view import REFERENCE_SIZE, scale_vertical_roi
 from maapetit.agent.img_types import Frame
 
 if TYPE_CHECKING:
     from maapetit.agent.protocols import RuntimeProtocol
 
-REFERENCE_SIZE = (1280, 720)
 Roi = tuple[int, int, int, int]
 
-# Calibrated against the supplied 1600x1000 video frames (16:9 game image
-# letterboxed by 50 px vertically), expressed in the 1280x720 reference space.
-ROI_REGION: Roi = (55, 48, 250, 58)
-ROI_COLLECT: Roi = (960, 105, 245, 72)
-ROI_PROMPT: Roi = (850, 410, 300, 80)
-ROI_MAP_HEADER: Roi = (25, 52, 180, 48)
-ROI_ISLAND_NAME: Roi = (955, 155, 250, 65)
-ROI_MAP_ACTION: Roi = (965, 495, 235, 65)
+# Calibrated against real 《星布谷地》 Star-Sea frames normalized to 1280x720.
+ROI_REGION: Roi = (55, 10, 250, 55)
+ROI_COLLECT: Roi = (1040, 82, 230, 88)
+ROI_PROMPT: Roi = (840, 400, 320, 95)
+ROI_MAP_HEADER: Roi = (55, 16, 150, 46)
+ROI_ISLAND_NAME: Roi = (950, 122, 310, 76)
+ROI_MAP_ACTION: Roi = (965, 505, 235, 65)
 
 _REGION_RE = re.compile(r"([A-Za-z])\s*(\d{2})\s*区")
-_ISLAND_HEADING_RE = re.compile(r"([一-鿿]{1,8}屿)")
+_REGION_PREFIX_RE = re.compile(r"([\u4e00-\u9fff·・•.]+)$")
+_ISLAND_HEADING_RE = re.compile(r"((?:邂逅[·・•.])?[\u4e00-\u9fff]{1,8}屿)")
+_DOT_SEP_RE = re.compile(r"[・•.]")
 
 TRAVEL_PROMPT_WORDS = ("传送到这里",)
 MAP_HEADER_WORDS = ("星海地图",)
@@ -52,11 +53,19 @@ STARSEA_ROIS: dict[str, Roi] = {
     "map_action": ROI_MAP_ACTION,
 }
 
+STARSEA_ROI_ANCHORS: dict[str, int] = {
+    "region": 0,
+    "collect": 0,
+    "map_header": 0,
+    "island_name": 0,
+    "prompt": 360,
+    "map_action": 360,
+}
+
 _WEIGHT_REGION = 0.45
 _WEIGHT_COLLECT = 0.35
-_WEIGHT_PROMPT = 0.25
+_WEIGHT_LANDING = 0.65
 _WEIGHT_MAP_HEADER = 0.55
-_IN_STARSEA_THRESHOLD = 0.50
 
 _PROGRESS_RE = re.compile(r"(\d{1,3})\s*/\s*(\d{1,3})")
 
@@ -118,6 +127,24 @@ def scale_roi(roi: Roi, width: int, height: int) -> Roi:
     return (x0, y0, x1 - x0, y1 - y0)
 
 
+def resolve_roi(name: str, width: int, height: int, *, vertical_scale: float = 1.0) -> Roi:
+    """Resolve one named reference ROI with optional vertical anchor scaling."""
+    roi = STARSEA_ROIS[name]
+    if abs(vertical_scale - 1.0) >= 1e-6:
+        roi = scale_vertical_roi(
+            roi,
+            vertical_scale,
+            anchor_y=STARSEA_ROI_ANCHORS[name],
+            pad_y=3,
+        )
+    return scale_roi(roi, width, height)
+
+
+def normalize_island_name(name: str) -> str:
+    """Strip whitespace and normalize OCR dot separators to ``·``."""
+    return _DOT_SEP_RE.sub("·", _compact(name))
+
+
 def _unknown(*evidence: str, ocr_available: bool = False) -> StarseaObservation:
     return StarseaObservation(
         scene=StarseaScene.UNKNOWN,
@@ -155,7 +182,10 @@ def _parse_region(text: str) -> tuple[str | None, str | None]:
     if match is None:
         return (None, None)
     code = f"{match.group(1).upper()}{match.group(2)}"
-    prefix = "".join(ch for ch in text[: match.start()] if "一" <= ch <= "鿿")[-4:]
+    prefix_match = _REGION_PREFIX_RE.search(text[: match.start()].rstrip())
+    if prefix_match is None:
+        return (code, None)
+    prefix = _DOT_SEP_RE.sub("·", prefix_match.group(1)).strip("·")[-12:].strip("·")
     return (code, prefix or None)
 
 
@@ -170,7 +200,7 @@ def _parse_progress(text: str) -> tuple[int, int] | None:
     """
     for match in _PROGRESS_RE.finditer(text):
         current, total = int(match.group(1)), int(match.group(2))
-        if not 0 <= total <= 999:
+        if not 1 <= total <= 999:
             continue
         width = len(str(total))
         digits = str(current)
@@ -182,7 +212,12 @@ def _parse_progress(text: str) -> tuple[int, int] | None:
     return None
 
 
-def observe_starsea(frame: Frame, ocr: OcrFn) -> StarseaObservation:
+def observe_starsea(
+    frame: Frame,
+    ocr: OcrFn,
+    *,
+    vertical_scale: float = 1.0,
+) -> StarseaObservation:
     """Inspect one frame and return a conservative star-sea observation.
 
     HUD and map cues are read from separate calibrated ROIs. The map title,
@@ -197,29 +232,59 @@ def observe_starsea(frame: Frame, ocr: OcrFn) -> StarseaObservation:
     ocr_available = False
 
     region_text, ok = _read_compact(
-        ocr, frame, scale_roi(ROI_REGION, width, height), evidence, label="region"
+        ocr,
+        frame,
+        resolve_roi("region", width, height, vertical_scale=vertical_scale),
+        evidence,
+        label="region",
     )
     ocr_available |= ok
     collect_text, ok = _read_compact(
-        ocr, frame, scale_roi(ROI_COLLECT, width, height), evidence, label="collect"
+        ocr,
+        frame,
+        resolve_roi("collect", width, height, vertical_scale=vertical_scale),
+        evidence,
+        label="collect",
     )
     ocr_available |= ok
     prompt_text, ok = _read_compact(
-        ocr, frame, scale_roi(ROI_PROMPT, width, height), evidence, label="prompt"
+        ocr,
+        frame,
+        resolve_roi("prompt", width, height, vertical_scale=vertical_scale),
+        evidence,
+        label="prompt",
     )
     ocr_available |= ok
     header_text, ok = _read_compact(
-        ocr, frame, scale_roi(ROI_MAP_HEADER, width, height), evidence, label="map_header"
+        ocr,
+        frame,
+        resolve_roi("map_header", width, height, vertical_scale=vertical_scale),
+        evidence,
+        label="map_header",
     )
     ocr_available |= ok
-    island_text, ok = _read_compact(
-        ocr, frame, scale_roi(ROI_ISLAND_NAME, width, height), evidence, label="island_name"
-    )
-    ocr_available |= ok
-    action_text, ok = _read_compact(
-        ocr, frame, scale_roi(ROI_MAP_ACTION, width, height), evidence, label="map_action"
-    )
-    ocr_available |= ok
+
+    map_open = MAP_HEADER_WORDS[0] in header_text
+    if map_open:
+        island_text, ok = _read_compact(
+            ocr,
+            frame,
+            resolve_roi("island_name", width, height, vertical_scale=vertical_scale),
+            evidence,
+            label="island_name",
+        )
+        ocr_available |= ok
+        action_text, ok = _read_compact(
+            ocr,
+            frame,
+            resolve_roi("map_action", width, height, vertical_scale=vertical_scale),
+            evidence,
+            label="map_action",
+        )
+        ocr_available |= ok
+    else:
+        island_text = ""
+        action_text = ""
 
     if not ocr_available:
         return _unknown(*evidence, ocr_available=False)
@@ -230,11 +295,14 @@ def observe_starsea(frame: Frame, ocr: OcrFn) -> StarseaObservation:
     landing_word = next((word for word in LANDING_PROMPT_WORDS if word in prompt_text), None)
     travel_prompt = travel_word is not None
     island_match = _ISLAND_HEADING_RE.search(island_text)
-    island_name = island_match.group(1) if island_match else None
-    map_open = MAP_HEADER_WORDS[0] in header_text
+    island_name = normalize_island_name(island_match.group(1)) if island_match else None
+    if map_open and region_code is None:
+        # When a region card is selected on the map, the right-side heading
+        # displays the selected region code (e.g. 沐雪季·禾夏H84区) instead of an island.
+        region_code, region_name = _parse_region(island_text)
     # Region + collection HUD identifies sailing; a landing prompt is an
     # independent cue. The exact map title identifies map mode; the button and
-    # readable island heading enrich its evidence but cannot create map mode.
+    # readable island/region heading enrich its evidence but cannot create map mode.
     hud_recognized = region_code is not None and collect_progress is not None
     if landing_word:
         scene = StarseaScene.STARSEA_LANDING
@@ -244,13 +312,13 @@ def observe_starsea(frame: Frame, ocr: OcrFn) -> StarseaObservation:
         scene = StarseaScene.STARSEA_SAILING
     else:
         scene = StarseaScene.UNKNOWN
-    if scene is StarseaScene.STARSEA_MAP and not (island_name and travel_prompt):
+    if scene is StarseaScene.STARSEA_MAP and not (island_name or (region_code and travel_prompt)):
         evidence.append("map_target_details_incomplete")
 
     weight = (
         (_WEIGHT_REGION if region_code is not None else 0.0)
         + (_WEIGHT_COLLECT if collect_progress is not None else 0.0)
-        + (_WEIGHT_PROMPT if landing_word else 0.0)
+        + (_WEIGHT_LANDING if landing_word else 0.0)
         + (_WEIGHT_MAP_HEADER if map_open else 0.0)
     )
     return StarseaObservation(
@@ -279,14 +347,20 @@ def observe_runtime(runtime: RuntimeProtocol, frame: Frame | None = None) -> Sta
     def ocr(image: Frame, roi: Roi) -> Sequence[OcrHitLike]:
         return runtime.ocr(roi=roi, frame=image)
 
-    return observe_starsea(source, ocr)
+    return observe_starsea(source, ocr, vertical_scale=runtime.capture_vertical_scale)
 
 
 class StarseaVision:
     """Object wrapper mirroring the recognizer used by the target state machine."""
 
-    def observe(self, frame: Frame, ocr: OcrFn) -> StarseaObservation:
-        return observe_starsea(frame, ocr)
+    def observe(
+        self,
+        frame: Frame,
+        ocr: OcrFn,
+        *,
+        vertical_scale: float = 1.0,
+    ) -> StarseaObservation:
+        return observe_starsea(frame, ocr, vertical_scale=vertical_scale)
 
 
 def empty_frame(height: int = 720, width: int = 1280) -> Frame:
@@ -295,23 +369,27 @@ def empty_frame(height: int = 720, width: int = 1280) -> Frame:
 
 
 __all__ = [
+    "LANDING_PROMPT_WORDS",
     "MAP_HEADER_WORDS",
     "OcrFn",
     "OcrHitLike",
     "REFERENCE_SIZE",
     "ROI_COLLECT",
-    "ROI_MAP_HEADER",
     "ROI_ISLAND_NAME",
     "ROI_MAP_ACTION",
+    "ROI_MAP_HEADER",
     "ROI_PROMPT",
     "ROI_REGION",
     "STARSEA_ROIS",
+    "STARSEA_ROI_ANCHORS",
     "StarseaObservation",
     "StarseaScene",
     "StarseaVision",
     "TRAVEL_PROMPT_WORDS",
     "empty_frame",
+    "normalize_island_name",
     "observe_runtime",
     "observe_starsea",
+    "resolve_roi",
     "scale_roi",
 ]
