@@ -31,7 +31,7 @@ MaaPetit runs as a single desktop process (`MaaPetit.exe`, built from the Tauri 
 |  - registration.py (@agent_action / @agent_recognition + FailureEvidence|
 |  - task_control.py (ForegroundSession) & mouse_guard.py (SHM client)    |
 |  - ort_ctypes.py v2 -> maafw/onnxruntime_maa.dll (fish_det, coastal_seg)|
-|  - navigation/ (5 modules), fishing/cooking/daily/resident-assist loops |
+|  - navigation/ (7 modules), fishing/cooking/daily/resident-assist loops |
 +-------------------------------------------------------------------------+
 
 External setup sidecar (src/maapetit/mcp.py):
@@ -103,12 +103,14 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 
 ### Navigation & Vision Subsystems
 
-- **`navigation/` (5 modules)**:
+- **`navigation/` (7 modules)**:
   - `models.py`: shared coordinates, result structs, and `NavigationError` / `GameWindowClosed` exceptions.
   - `controller.py`: keyboard/camera movement primitives integrated with `ForegroundSession`.
   - `beacon_nav.py`: 3D HUD tracking-beacon visual servoing.
   - `map_return.py`: opens the `M` map for multi-ring 2D position matching, computes 360-degree sea bearings to walk back to the coast when starting inland or drifting off course, clears temporary tracking pins, and emits an immediate in-place message if started inside town or beside freshwater.
   - `smooth_turn.py`: S-curve 180-degree camera turnaround servo written in pure Python (`ctypes` / math only, zero `cv2` or `numpy` dependency) for rock/dead-end reversals during coastal patrol.
+  - `starsea_vision.py`: read-only star-sea screen recognition. Scales ROIs from the 1280x720 reference to the actual 16:10 frame and, through an injected OCR callable, reads the region code (for example `H83`), drifting-star progress, the `星海地图` map title, island names (for example `雪泉屿`) with the `传送到这里` prompt, and the `停船登陆` landing prompt; a single weak signal never becomes a conclusion and insufficient evidence returns `UNKNOWN`.
+  - `starsea_nav.py`: target state machine consuming those observations. After configurable multi-frame debounce it recommends selecting a region and teleporting to the moon center, sailing to the target island, `landing-ready` (which only means landing is possible, not that landing happened), continuing to observe, or reporting a stall based on a seconds-based clock; the region code identifies only the central moon/region and never declares arrival at a specific island. It owns no controller, sends no keyboard/mouse input and starts no task.
 - **Fishing, Radiant Catches & Safe Auto-Eat**:
   - `fish_rarity.py` and `fishing_vision.py`: combine `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (the union of `ACTIVE_FISH_NAMES` and `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
   - `food_vision.py`: verifies an unobstructed main HUD before pressing `Z` to consume stamina food so popups or transitions do not swallow keystrokes.

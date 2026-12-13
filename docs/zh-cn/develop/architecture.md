@@ -35,7 +35,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 |                Python 3.12.10 Agent (maapetit.agent)                    |
 |  registration.py -> task_control.py (前后台协同) + mouse_guard.py       |
 |  action/* (自定义动作   ) | recognition/ui_template.py                  |
-|  navigation/* (5 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
+|  navigation/* (7 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
 +-------------------------------------------------------------------------+
 ```
 
@@ -121,13 +121,15 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ### 5. 3D 寻路与海岸巡逻伺服（`navigation/`）
 
-`navigation/` 目录固定由 5 个模块构成：
+`navigation/` 目录固定由 7 个模块构成：
 
 - `models.py`：定义导航目标、姿态结果及 `NavigationError`、`GameWindowClosed` 等结构化异常。
 - `controller.py`：封装角色前后左右移动、疾跑与相机水平/俯仰视角控制原语。
 - `beacon_nav.py`：识别屏幕上的游戏追踪信标与距离读数，实时修正转向以接近目标 NPC 或街市入口。
 - `map_return.py`：处理海岸巡逻在内陆启动或中途跑偏的场景。自动按地图键打开 `M` 地图执行多环 2D 模板定位，解算 360 度环海方位角引导角色返回海岸线并清除临时追踪信标；若识别到角色位于主城内部或淡水区域，则在原地给出明确提示并停止，避免无效乱跑。
 - `smooth_turn.py`：不依赖 `cv2` 与 `numpy` 的纯 Python S-curve 加减速相机伺服模块，用于在海岸礁石尽头执行平滑 180 度转镜掉头，消除瞬时大步长鼠标位移引起的视角卡顿或过冲。
+- `starsea_vision.py`：星海只读截图状态识别。按 1280×720 参考坐标缩放 ROI 并适配 16:10 实际分辨率，结合注入的 OCR 读取区域代号（如 `H83`）、旅行漂流星进度、`星海地图` 标题、岛屿名（如 `雪泉屿`）与 `传送到这里` 提示，以及 `停船登陆` 到岸提示；单一弱证据不作结论，证据不足时返回 `UNKNOWN`，不推测区域或阶段。
+- `starsea_nav.py`：星海目标状态机。消费上述观测，经可配置多帧去抖确认后给出选择区域并传送至月亮中央、驶向目标岛屿、`landing-ready`（仅表示可登陆，不宣称已登陆）、继续观察或按秒计停滞而报告受阻的只读建议；区域代号只代表中央月亮/区域，不据此宣告抵达具体岛屿；不持有控制器、不发送键鼠、不启动任务。
 
 ### 6. 钓鱼视觉与焕彩个体解析（`fishing_vision.py` / `fish_rarity.py` / `food_vision.py`）
 
