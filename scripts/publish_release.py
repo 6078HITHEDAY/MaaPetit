@@ -231,7 +231,7 @@ def check_actions_branch() -> str:
         return default_branch
     match = RELEASE_BRANCH_RE.fullmatch(ref)
     if match:
-        branch = ref.removeprefix("refs/heads/")
+        branch = match.group(1)
         if ".." not in branch and not branch.endswith("/") and "//" not in branch:
             return branch
     raise ValueError("Only the default branch or release/* branches may publish releases")
@@ -358,6 +358,19 @@ def merge_notes(existing: str, pending: str) -> str:
                 current_lines.append(line)
         flush()
         return "\n".join(preamble_lines).strip(), categories
+
+    def dedupe_lines(existing_text: str, added_text: str) -> str:
+        seen: set[str] = set()
+        lines: list[str] = []
+        for chunk in (existing_text, added_text):
+            for raw_line in chunk.splitlines():
+                key = raw_line.strip()
+                if not key:
+                    continue
+                if key not in seen:
+                    seen.add(key)
+                    lines.append(raw_line.rstrip())
+        return "\n".join(lines)
 
     def dedupe_lines(existing_text: str, added_text: str) -> str:
         seen: set[str] = set()
@@ -505,10 +518,9 @@ def prepare_release():
         )
         if not has_notes(combined_body):
             candidate = resolve_next_version() if input_version else ""
-            prerelease_headers: list[str] = []
-            prerelease_notes = ""
-            if candidate:
-                prerelease_headers, prerelease_notes = collect_prerelease_notes(sections, candidate, start_index=1)
+            prerelease_headers, prerelease_notes = (
+                collect_prerelease_notes(sections, candidate, start_index=1) if candidate else ([], "")
+            )
             if prerelease_headers and has_notes(prerelease_notes):
                 rolled_prereleases = prerelease_headers
                 combined_body = prerelease_notes
@@ -531,13 +543,12 @@ def prepare_release():
                 target_version = resolve_next_version()
             else:
                 candidate = resolve_next_version() if input_version else ""
-                prerelease_headers_pub: list[str] = []
-                prerelease_notes = ""
-                if candidate:
-                    prerelease_headers_pub, prerelease_notes = collect_prerelease_notes(sections, candidate, start_index=0)
-                if prerelease_headers_pub and has_notes(prerelease_notes):
+                prerelease_headers, prerelease_notes = (
+                    collect_prerelease_notes(sections, candidate, start_index=0) if candidate else ([], "")
+                )
+                if prerelease_headers and has_notes(prerelease_notes):
                     prepend_new_section = True
-                    rolled_prereleases = prerelease_headers_pub
+                    rolled_prereleases = prerelease_headers
                     combined_body = prerelease_notes
                     target_version = candidate
                 else:
