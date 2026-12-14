@@ -42,15 +42,19 @@ function isChannelConfigured(config: ExternalNotificationConfig): boolean {
   if (config.type === 'qqBot') {
     return Boolean(config.appId && config.appSecret && config.userOpenid);
   }
+  if (config.type === 'serverChanMax') return Boolean(config.sendKey.trim());
   return Boolean(config.url?.trim());
 }
 
-function summarizeChannel(config: ExternalNotificationConfig): string {
+function summarizeChannel(config: ExternalNotificationConfig, t: ReturnType<typeof useTranslation>['t']): string {
   if (config.type === 'qqBot') {
     if (config.appId && config.userOpenid) {
       return `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}`;
     }
     return '点击下方「扫码绑定」后生成临时二维码，绑定成功后自动折叠为摘要行';
+  }
+  if (config.type === 'serverChanMax') {
+    return t(config.sendKey.trim() ? 'notification.serverChanMaxConfigured' : 'notification.serverChanMaxMissing');
   }
   const url = config.url?.trim();
   if (!url) return '尚未填写推送地址，请展开配置';
@@ -145,6 +149,13 @@ export function NotificationSection() {
       body: '{"title":"{title}","content":"{content}"}',
     };
     addExternalNotificationConfig(config);
+    setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
+    enableDeliveryOnFirstAdd();
+  };
+
+  const handleAddServerChanMax = () => {
+    const id = generateId();
+    addExternalNotificationConfig({ id, type: 'serverChanMax', sendKey: '' });
     setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
     enableDeliveryOnFirstAdd();
   };
@@ -287,7 +298,13 @@ export function NotificationSection() {
   );
 
   const channelName = (config: ExternalNotificationConfig) =>
-    t(config.type === 'customWebhook' ? 'notification.channelCustomWebhook' : 'notification.channelQqBot');
+    t(
+      config.type === 'customWebhook'
+        ? 'notification.channelCustomWebhook'
+        : config.type === 'qqBot'
+          ? 'notification.channelQqBot'
+          : 'notification.channelServerChanMax',
+    );
 
   // 预览依赖当前语言与投递设置，跟随它们重算即可，避免每次渲染重新生成示例数据。
   const sample = useMemo(() => buildNotificationPreview(), [t]);
@@ -382,6 +399,10 @@ export function NotificationSection() {
             <Plus className="w-3.5 h-3.5" />
             <span>添加{t('notification.channelQqBot')}</span>
           </button>
+          <button type="button" onClick={handleAddServerChanMax} className="mp-btn mp-btn-sm">
+            <Plus className="w-3.5 h-3.5" />
+            <span>{t('notification.addServerChanMax')}</span>
+          </button>
         </div>
       </div>
 
@@ -446,7 +467,7 @@ export function NotificationSection() {
                   >
                     {bindState
                       ? '扫码绑定成功后自动回填凭据并折叠为摘要行'
-                      : summarizeChannel(config)}
+                      : summarizeChannel(config, t)}
                   </div>
                 </div>
               </div>
@@ -552,6 +573,25 @@ export function NotificationSection() {
                       />
                     </div>
                   </>
+                )}
+
+                {config.type === 'serverChanMax' && (
+                  <div>
+                    <label className={labelClassName}>{t('notification.serverChanMaxSendKey')}</label>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={config.sendKey}
+                      onFocus={() => pinChannelExpanded(config.id)}
+                      onChange={(event) => updateExternalNotificationConfig(config.id, {
+                        ...config,
+                        sendKey: event.target.value,
+                      })}
+                      placeholder="scx-&lt;uid&gt;-&lt;SendKey&gt;"
+                      className={inputClassName}
+                    />
+                    <p className="mt-1 text-xs text-text-muted">{t('notification.serverChanMaxHint')}</p>
+                  </div>
                 )}
 
                 {config.type === 'qqBot' && (() => {
