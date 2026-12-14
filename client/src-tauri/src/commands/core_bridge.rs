@@ -16,6 +16,7 @@ use maapetit_core::commands::{
         AggregatorMutateResponse, AggregatorState,
     },
     app_config::{self, AppConfigState, ConfigRecoveryNotice},
+    config_secrets,
     credential::{self, CredentialStatus},
     download::{self, GitHubFetchError},
     file_ops::{self, ExportClientContext},
@@ -24,7 +25,9 @@ use maapetit_core::commands::{
         self, ChannelDeliveryResult, NotificationChannelResult, NotificationConfig,
         QqBindPollResult, QqBindStartResult,
     },
-    project_patch, redeem_codes, state as core_state,
+    project_patch, redeem_codes,
+    shop_ocr::{self, ShopOcrCaptureResult},
+    state as core_state,
     storage_cleanup::{self, CacheCleanupResult, CleanupStats, StorageUsageReport},
     telemetry::{self, TelemetryInitConfig},
     types::{
@@ -56,6 +59,19 @@ pub async fn aggregator_mutate(
     request: AggregatorMutateRequest,
 ) -> Result<AggregatorMutateResponse, AggregatorError> {
     aggregator::aggregator_mutate_impl(&state, request).await
+}
+
+#[tauri::command]
+pub async fn aggregator_capture_shop_item(
+    state: State<'_, Arc<MaaState>>,
+) -> Result<ShopOcrCaptureResult, String> {
+    shop_ocr::aggregator_capture_shop_item_impl(state.inner()).await
+}
+
+#[tauri::command]
+pub async fn aggregator_release_shop_ocr() -> Result<(), String> {
+    shop_ocr::aggregator_release_shop_ocr_impl().await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -457,6 +473,21 @@ pub fn maa_get_cached_image(
 }
 
 #[tauri::command]
+pub async fn maa_capture_frame_size(
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+) -> Result<[u32; 2], String> {
+    // Screenshot + wait is blocking FFI work. Keep it off the Tauri async thread and
+    // let `capture_frame_size_impl` release the instances lock before waiting.
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        maa_core::capture_frame_size_impl(&state, &instance_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn maa_screenshot_subscribe(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
@@ -684,6 +715,14 @@ pub fn clear_instance_logs(
 // ============================================================================
 // Credential & MirrorChyan
 // ============================================================================
+
+#[tauri::command]
+pub fn open_config_secrets(
+    state: State<'_, Arc<AppConfigState>>,
+    config: Value,
+) -> Result<Value, String> {
+    state.transform_config(config, config_secrets::Operation::Open)
+}
 
 #[tauri::command]
 pub fn set_credential(
@@ -931,12 +970,12 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
 // ============================================================================
 
 #[tauri::command]
-pub fn notify_config_changed(
+pub fn save_desktop_config(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<AppConfigState>>,
     config: serde_json::Value,
 ) -> Result<(), String> {
-    app_config::notify_config_changed_impl(&events, &state, config)
+    app_config::save_desktop_config_impl(&events, &state, config)
 }
 
 #[tauri::command]

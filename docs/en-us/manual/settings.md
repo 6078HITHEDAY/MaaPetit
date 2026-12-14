@@ -4,7 +4,7 @@ Click the gear icon in the top-right title bar to configure appearance themes, i
 
 ## Appearance & 8 Accent Palettes
 
-![Appearance settings: languages, themes, and 8 built-in accent colors](../../images/settings-appearance.png)
+![Appearance settings: languages, themes, and 8 built-in accent colors](../../images/settings-appearance-en.png)
 
 - **Language**: Choose `System`, `简体中文`, `繁體中文`, `English`, `日本語`, or `한국어`. Both Simplified Chinese and English cover the full desktop interface, system tray menu, Fishing Report, and all three planning workbenches (note that in-game OCR templates still target the Simplified Chinese game client).
 - **Theme**: Switch between `System`, `Light`, and `Dark` modes (also accessible via the sun/moon button in the top-right bar). Rarity tags, Fishing Report calendar heatmaps, workbench chips, and active button foregrounds automatically adapt contrast to the active theme.
@@ -18,6 +18,25 @@ Click the gear icon in the top-right title bar to configure appearance themes, i
   - `Starry Indigo`
   - `Berry Crimson`
 - **Custom Accents & Background**: Define custom hex palettes under **Custom Accents**, or set a custom **Background Image** with adjustable **Background Opacity**.
+
+## Keep on Top & Pinned Opacity
+
+Click the pin button on the right side of the status bar to keep the whole MaaPetit window on top while you play, place crops or flowers, or check a guide and friendship levels without alt-tabbing. The popover exposes three options:
+
+- **Always on top**: pins the main window above everything else. This works with **windowed** and **borderless fullscreen** game modes.
+- **Click through while pinned** (on by default): while pinned the window ignores all mouse clicks, so they land on the game underneath — placing crops or flowers and tapping friendship prompts are never blocked. The toggle only applies while pinned and **is remembered** across restarts.
+- **Opacity** (40%–100%): applies only while pinned. Enabling click-through automatically brings translucency along — **80%** if you never moved the slider, otherwise the value you last set.
+
+To interact with the window itself while click-through is on, **hold `Alt`** to temporarily restore interaction (drag it, adjust opacity, unpin); click-through resumes as soon as you release the key.
+
+> [!IMPORTANT]
+> **The pin and opacity are never saved — only the click-through toggle is remembered.** Pin and translucency are transient display state: restarting the client always returns to an unpinned, fully opaque window, so you never come back to a pinned or half-transparent window you don't remember setting.
+>
+> **Exclusive fullscreen cannot be covered.** In that mode the game owns the display output directly and no regular topmost window can appear above it — a Windows limitation. Switch the game to **Windowed** or **Borderless Fullscreen** for the pinned window to float on top.
+>
+> While pinned, the client excludes its own window from screen capture and recording (`WDA_EXCLUDEFROMCAPTURE`) so it cannot pollute recognition frames when it overlaps the game; this is reverted when you unpin. As a result, screenshots or recordings of the MaaPetit window appear blank while pinned — that is expected.
+>
+> **Click-through and pinned opacity are Windows-only.** Other platforms offer just **Always on top**; those two options are not shown in the popover.
 
 ## Game Keybinds & Global Hotkeys
 
@@ -49,7 +68,7 @@ If the log shows that MaaPetit detected the start or stop hotkey, check the foll
 
 ## General & Local Web Server (`12701`)
 
-- **Startup & Tray** (`Settings -> General`): Configure **Minimize to tray on close**, **Launch at startup**, **Auto-execute on startup** (with optional **Also auto-execute on manual launch**), **Show Option Preview**, **Confirm delete actions**, **Clear Log Panel on Launch**, **Run Result Webhook**, **HDR Capture Compatibility (Windows)** (see [Connection, Display & HDR](connection.md)), and **Reset Window Layout**.
+- **Startup & Tray** (`Settings -> General`): Configure **Minimize to tray on close**, **Launch at startup**, **Auto-execute on startup** (with optional **Also auto-execute on manual launch**), **Show Option Preview**, **Confirm delete actions**, **Clear Log Panel on Launch**, **HDR Capture Compatibility (Windows)** (see [Connection, Display & HDR](connection.md)), and **Reset Window Layout**.
 - **Release game window when idle** (`Settings -> General`, Windows only, on by default): While connected, MaaPetit keeps capturing the game window, which lowers the frame rate on screens that show the mouse cursor, such as the tool wheel or planet building. With this on, MaaPetit disconnects when tasks finish (the run log and task results are kept), reconnects when a task starts, and no longer connects at startup. Resident Assist is not affected. Turn it off to restore the previous behavior: connect at startup and stay connected.
 - **Web Server** (`Settings -> Web Server`): MaaPetit embeds a local HTTP and WebSocket server that is **disabled by default**. Enable it manually in Settings when needed; once enabled, it listens on port **`12701`** by default (stepping up to `12702+` if `12701` is busy) and binds to `127.0.0.1`. Turning on **Allow LAN Access** binds `0.0.0.0` (restart required) so you can view live logs, inspect fishing statistics, and start or stop tasks from a phone or another browser on your local network.
 

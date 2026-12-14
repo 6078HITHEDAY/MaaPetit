@@ -532,12 +532,74 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
         # Missing /proc fails closed
         self.assertTrue(mcp_server._linux_running(Path("/nonexistent_proc_dir_xyz")))
 
+    def test_windows_running_handles_localized_tasklist_output_as_bytes(self):
+        no_match = "信息: 没有运行的任务匹配指定标准。\r\n".encode("gbk")
+        with (
+            mock.patch.object(mcp_server.os, "name", "nt"),
+            mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True),
+            mock.patch.object(mcp_server.subprocess, "run") as run,
+        ):
+            run.return_value = mock.Mock(returncode=0, stdout=no_match)
+            self.assertFalse(mcp_server.running())
+            self.assertFalse(run.call_args.kwargs.get("text"))
+
+            run.return_value.stdout = b"MaaPetit.exe             1234 Console    1    80,000 K\r\n"
+            self.assertTrue(mcp_server.running())
+
+            run.return_value.stdout = b""
+            self.assertTrue(mcp_server.running())
+
     def test_windows_running_fails_closed_on_nonzero_exit(self):
-        fake_res = mock.Mock(returncode=1, stdout="")
+        fake_res = mock.Mock(returncode=1, stdout=b"Access denied")
         with mock.patch.object(mcp_server.os, "name", "nt"), \
              mock.patch.object(mcp_server.subprocess, "run", return_value=fake_res), \
              mock.patch.object(mcp_server.subprocess, "CREATE_NO_WINDOW", 0, create=True):
             self.assertTrue(mcp_server.running())
+
+    def test_backup_refuses_lossy_rollback_and_keeps_sealed_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "mxu-MaaPetit.json"
+            original = {
+                "settings": {"theme": "dark", "mirrorChyan": {"githubPat": "unsafe"},
+                             "externalNotification": {"configs": [{"body": "enc:v1:unsafe",
+                                                                   "url": "enc:v2:sealed"}]},
+                             "proxy": {"url": "http://user:unsafe@proxy"}},
+                "instances": [{"encryptedValues": {"pass": "unsafe"}, "args": "unsafe"}],
+            }
+            config.write_text(json.dumps(original), encoding="utf-8")
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=config, BACKUPS=root / "ai-backups"):
+                with self.assertRaisesRegex(mcp_server.ToolError, "桌面端"):
+                    mcp_server.save_config(original)
+                self.assertEqual(mcp_server.read_json(config), original)
+                self.assertFalse(list((root / "ai-backups").glob("*.json")))
+                original = {"settings": {"theme": "dark"}, "instances": [{"args": "enc:v2:sealed"}]}
+                config.write_text(json.dumps(original), encoding="utf-8")
+                backup = root / mcp_server.save_config(original)
+            saved = backup.read_text(encoding="utf-8")
+            self.assertNotIn("unsafe", saved)
+            self.assertIn("enc:v2:sealed", saved)
+            self.assertIn("dark", saved)
+            self.assertEqual(mcp_server.read_json(config), original)
+
+    def test_retired_webhooks_are_removed_from_live_and_backup_configs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "mxu-MaaPetit.json"
+            config = {"settings": {
+                "runResultWebhook": "old",
+                "externalNotification": {
+                    "delivery": {"enable": True},
+                    "configs": [{"type": "legacyWebhook", "url": "enc:v2:old"}],
+                },
+            }}
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with mock.patch.multiple(mcp_server, ROOT=root, CONFIG=path, BACKUPS=root / "ai-backups"):
+                backup = root / mcp_server.save_config(config)
+            for source in (path, backup):
+                self.assertEqual(mcp_server.read_json(source)["settings"], {
+                    "externalNotification": {"delivery": {"enable": False}, "configs": []},
+                })
 
     def test_visible_blocks_developer_only_and_route_test_tasks(self):
         self.assertFalse(mcp_server.visible({"name": "x", "group": ["daily"], "developer_only": True}))
