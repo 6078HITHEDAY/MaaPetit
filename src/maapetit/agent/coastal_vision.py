@@ -3253,7 +3253,14 @@ class CoastalVision:
         rcy = hit_ret.cy if hit_ret is not None else (cy + y_offset)
         if hit_ret is None and score < 0.72:
             return None
+        # Store only labels independently confirmed by unusually clear ring geometry.
+        # Ambiguous cases remain ineligible, so model predictions never train themselves.
         cls = ret_ai.classify(bgr, rcx, rcy, vertical_scale=vertical_scale)
+        if hit_ret is not None:
+            if hit_ret.state == "hit" and hit_ret.coverage >= 0.72 and hit_ret.transitions <= 6:
+                ret_ai.remember(bgr, rcx, rcy, "solid", vertical_scale=vertical_scale)
+            elif hit_ret.state == "miss" and hit_ret.coverage <= 0.38 and hit_ret.transitions >= 14:
+                ret_ai.remember(bgr, rcx, rcy, "miss", vertical_scale=vertical_scale)
         if cls is None:
             return hit_ret
         if cls.label == "none" and cls.confidence >= 0.80:

@@ -1,0 +1,1 @@
+- Added an opt-in local reticle adaptation experiment. Set `PI_MAAPETIT_LOCAL_RETICLE_ADAPT=1` before launching to enable a bounded, local example memory. Delete `config/reticle_feedback.json` to reset it. The default remains off.

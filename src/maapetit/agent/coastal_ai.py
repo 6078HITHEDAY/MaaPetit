@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame
+from maapetit.agent.reticle_calibration import DEFAULT_STORE as _RETICLE_FEEDBACK, crop_feature, lighting_bucket
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
 from maapetit.agent.model_metrics import ColdOnce, run_with_metrics
@@ -518,6 +519,23 @@ class ReticleClassifierAI:
         if isinstance(net, OrtCtypesSession):
             net.close()
 
+    def remember(self, bgr: Frame, cx: int, cy: int, label: str, *, vertical_scale: float = 1.0) -> bool:
+        """Remember a label only when supplied by the deterministic geometry classifier."""
+        if not _RETICLE_FEEDBACK.ready_for_sample():
+            return False
+        feature = crop_feature(bgr, cx, cy, vertical_scale)
+        if feature is None:
+            return False
+        h, w = bgr.shape[:2]
+        crop_h = max(32, int(round(_RETICLE_CROP_H * max(0.5, min(1.5, float(vertical_scale))))))
+        x0, y0 = max(0, int(cx) - _RETICLE_CROP_W // 2), max(0, int(cy) - crop_h // 2)
+        x1, y1 = min(w, x0 + _RETICLE_CROP_W), min(h, y0 + crop_h)
+        crop = bgr[y0:y1, x0:x1]
+        if crop.size == 0:
+            return False
+        bucket = lighting_bucket(float(np.mean(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))))
+        return _RETICLE_FEEDBACK.add(feature, label, bucket)
+
     def classify(
         self,
         bgr: Frame,
@@ -562,6 +580,15 @@ class ReticleClassifierAI:
         shifted = logits - float(np.max(logits))
         exps = np.exp(shifted)
         probs = exps / max(float(np.sum(exps)), 1e-8)
+        if _RETICLE_FEEDBACK.enabled:
+            crop_h = max(32, int(round(_RETICLE_CROP_H * v_scale)))
+            x0, y0 = max(0, int(cx) - _RETICLE_CROP_W // 2), max(0, int(cy) - crop_h // 2)
+            x1, y1 = min(w, x0 + _RETICLE_CROP_W), min(h, y0 + crop_h)
+            crop = bgr[y0:y1, x0:x1]
+            bucket = lighting_bucket(float(np.mean(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)))) if crop.size else "normal"
+            feature = crop_feature(bgr, cx, cy, v_scale)
+            if feature is not None:
+                probs = np.asarray(_RETICLE_FEEDBACK.correct(feature, bucket, tuple(float(v) for v in probs)), dtype=np.float32)
         best_idx = int(np.argmax(probs))
         return ReticleClassification(
             label=RETICLE_CLASSES[best_idx],

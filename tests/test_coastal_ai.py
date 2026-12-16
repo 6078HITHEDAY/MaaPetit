@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -13,6 +15,7 @@ import numpy as np
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_ai as ai_mod
 from maapetit.agent import coastal_vision as cv_mod
+from maapetit.agent.reticle_calibration import ReticleFeedbackStore, crop_feature
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.navigation import controller as nav_ctrl
 
@@ -32,6 +35,73 @@ class _FakeNet:
         for i, row in enumerate(self._dets):
             arr[0, :, i] = row
         return arr
+
+
+class TestReticleLocalAdaptation(unittest.TestCase):
+    def test_disabled_memory_never_corrects_or_persists(self) -> None:
+        store = ReticleFeedbackStore(Path("unused"), enabled=False)
+        feature = tuple([1.0] + [0.0] * 287)
+        self.assertFalse(store.add(feature, "miss", "normal"))
+        probs = (0.1, 0.1, 0.7, 0.1)
+        self.assertEqual(store.correct(feature, "normal", probs), probs)
+
+    def test_correction_requires_two_matching_neighbors_in_same_lighting_bucket(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = ReticleFeedbackStore(Path(directory) / "feedback.json", enabled=True)
+            feature = tuple([1.0] + [0.0] * 287)
+            second = tuple([float(np.cos(0.04)), float(np.sin(0.04))] + [0.0] * 286)
+            with patch("maapetit.agent.reticle_calibration.time.monotonic", side_effect=[100.0, 111.0]):
+                self.assertTrue(store.add(feature, "miss", "normal"))
+                self.assertTrue(store.add(second, "miss", "normal"))
+            probs = (0.1, 0.1, 0.7, 0.1)
+            self.assertEqual(store.correct(feature, "bright", probs), probs)
+            corrected = store.correct(feature, "normal", probs)
+            self.assertAlmostEqual(sum(corrected), 1.0)
+            self.assertGreater(corrected[1], probs[1])
+            self.assertGreater(corrected[2], 0.0)
+
+    def test_conflicting_neighbors_do_not_override_model(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = ReticleFeedbackStore(Path(directory) / "feedback.json", enabled=True)
+            feature = tuple([1.0] + [0.0] * 287)
+            second = tuple([float(np.cos(0.04)), float(np.sin(0.04))] + [0.0] * 286)
+            with patch("maapetit.agent.reticle_calibration.time.monotonic", side_effect=[100.0, 111.0]):
+                store.add(feature, "miss", "normal")
+                store.add(second, "solid", "normal")
+            probs = (0.1, 0.1, 0.7, 0.1)
+            self.assertEqual(store.correct(feature, "normal", probs), probs)
+
+    def test_crop_feature_is_finite_normalized_and_edge_safe(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        feature = crop_feature(frame, 0, 0)
+        self.assertIsNotNone(feature)
+        assert feature is not None
+        self.assertEqual(len(feature), 288)
+        self.assertAlmostEqual(float(np.linalg.norm(feature)), 1.0, places=5)
+
+    def test_feedback_is_bounded_versioned_and_clearable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "feedback.json"
+            store = ReticleFeedbackStore(path, enabled=True)
+            feature = tuple([1.0] + [0.0] * 287)
+            with patch("maapetit.agent.reticle_calibration.time.monotonic", side_effect=[100.0, 111.0]):
+                self.assertTrue(store.add(feature, "miss", "normal"))
+                self.assertTrue(store.add(feature, "solid", "bright"))
+            restored = ReticleFeedbackStore(path, enabled=True)
+            self.assertEqual(restored.count(), 2)
+            restored.clear()
+            self.assertEqual(restored.count(), 0)
+
+    def test_confident_model_prediction_is_never_overridden(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = ReticleFeedbackStore(Path(directory) / "feedback.json", enabled=True)
+            feature = tuple([1.0] + [0.0] * 287)
+            second = tuple([float(np.cos(0.04)), float(np.sin(0.04))] + [0.0] * 286)
+            with patch("maapetit.agent.reticle_calibration.time.monotonic", side_effect=[100.0, 111.0]):
+                store.add(feature, "miss", "normal")
+                store.add(second, "miss", "normal")
+            probs = (0.02, 0.01, 0.95, 0.02)
+            self.assertEqual(store.correct(feature, "normal", probs), probs)
 
 
 class TestCoastalAIHelpers(unittest.TestCase):
