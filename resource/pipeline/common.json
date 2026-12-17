@@ -1,4 +1,11 @@
 {
+  "MaaPetit_AlbumSync": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.album_sync",
+    "custom_action_param": {},
+    "timeout": 1200000
+  },
   "MaaPetit_Daily_Action": {
     "recognition": "DirectHit",
     "action": "DoNothing"
@@ -184,6 +191,38 @@
     },
     "timeout": 150000
   },
+  "MaaPetit_NpcChat": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.npc_chat",
+    "custom_action_param": {
+      "target_mode": "云果",
+      "custom_name": "",
+      "max_rounds": 5,
+      "nav_mode": "auto",
+      "nav_timeout_s": 65.0,
+      "round_timeout_s": 90.0,
+      "reacquire_wait_s": 2.5
+    },
+    "timeout": 7200000
+  },
+  "MaaPetit_StarVisit": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.star_visit",
+    "custom_action_param": { "star_code": "" },
+    "timeout": 150000
+  },
+  "MaaPetit_ShopItemScan": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.shop_item_scan",
+    "custom_action_param": {
+      "pipeline_name": "default",
+      "steps": []
+    },
+    "timeout": 600000
+  },
   "MaaPetit_RedeemCodes": {
     "recognition": "DirectHit",
     "action": "Custom",
@@ -207,11 +246,38 @@
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
-      "cast_strategy": "flick_cast",
+      "cast_strategy": "center_recheck",
       "record_harvest": true,
       "coast_offset_px": 45
     },
     "timeout": 7200000
+  },
+  "MaaPetit_CastAimCalibrationCoastal": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.cast_aim_mapping_diagnostic",
+    "custom_action_param": {
+      "calibration_mode": "coastal",
+      "step_px": 80
+    },
+    "timeout": 180000
+  },
+  "MaaPetit_CastAimCalibrationPond": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.cast_aim_mapping_diagnostic",
+    "custom_action_param": {
+      "calibration_mode": "pond",
+      "cancel_direction": "down",
+      "step_px": 80
+    },
+    "timeout": 180000
+  },
+  "MaaPetit_ClearCastAimCache": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.clear_cast_aim_cache",
+    "timeout": 60000
   },
   "MaaPetit_CoastalPatrolTest": {
     "recognition": "DirectHit",
@@ -265,8 +331,10 @@
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
-      "cast_strategy": "flick_cast",
+      "cast_strategy": "center_recheck",
+      "line_model": "v7",
       "route_end_mode": "turnaround",
+      "enable_sprint": true,
       "sunrise": "07:00",
       "sunset": "16:00",
       "record_harvest": true,
@@ -297,6 +365,7 @@
     "custom_action": "maapetit.tree_chopping",
     "custom_action_param": {
       "route_style": "line",
+      "line_detector": "ai",
       "path_tile": "square_stone",
       "chop_tile": "tan_square",
       "custom_path_hsv": "",
@@ -349,5 +418,45 @@
       "tag": "screen"
     },
     "timeout": 30000
+  },
+  "MaaPetit_MapPlayerLocate": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.map_player_locate",
+    "custom_action_param": {
+      "target_name": "",
+      "max_steps": 28,
+      "close_on_finish": false
+    },
+    "timeout": 120000
+  },
+  "MaaPetit_MinimapGoto": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.minimap_goto",
+    "custom_action_param": {
+      "standby_sec": 25.0
+    },
+    "timeout": 900000
+  },
+  "MaaPetit_CoastalRouteTest": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.coastal_route_test",
+    "custom_action_param": {
+      "clockwise": true,
+      "laps": 1
+    },
+    "timeout": 1200000
+  },
+  "MaaPetit_MacOSHost": {
+    "recognition": "DirectHit",
+    "action": "DoNothing",
+    "custom_action_param": {
+      "provider": "macgacha",
+      "app": "",
+      "game_id": "",
+      "data_dir": ""
+    }
   }
 }
