@@ -6,6 +6,8 @@ entry live under ``config/cast_aim_v2``.
 """
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 import json
 import os
@@ -17,6 +19,9 @@ from maapetit.agent.flick_calibration import FlickCalibration
 from maapetit.paths import app_root
 
 CastAimMode = Literal["coastal", "pond"]
+AimGainCacheKey = (
+    tuple[CastAimMode, int, int] | tuple[CastAimMode, int, int, str]
+)
 # Mouse counts per reticle screen pixel depend on the player's DPI, in-game
 # sensitivity and display scaling. The legacy flick cache stays capped at 10,
 # but the independent entry must accept high-DPI setups too.
@@ -27,7 +32,8 @@ CAST_AIM_GAIN_MAX = 40.0
 class AimGainCache(Protocol):
     """Per-mode cache adapter used by the shared per-cast trial lifecycle."""
 
-    key: tuple[CastAimMode, int, int]
+    @property
+    def key(self) -> AimGainCacheKey: ...
 
     def save(self, gain: tuple[float, float], observed: tuple[bool, bool]) -> bool: ...
 
@@ -149,14 +155,24 @@ class CastAimGainStore:
             legacy = FlickCalibration((self.mode, *self.content_size)).load()
         except (OSError, ValueError, KeyError):
             return None
-        if legacy is None or legacy == (None, None):
+        if legacy is None:
             return None
-        x, y = legacy
-        if x is None or y is None:
+        if isinstance(legacy, tuple):
+            x, y = legacy
+        else:
+            trial = legacy.snapshot()
+            try:
+                x, y = trial.gain(0), trial.gain(1)
+            except (ArithmeticError, IndexError, AttributeError):
+                return None
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
             return None
-        if not (0.5 <= float(x) <= 10.0 and 0.5 <= float(y) <= 10.0):
+        x_value, y_value = float(x), float(y)
+        if not (math.isfinite(x_value) and math.isfinite(y_value)):
             return None
-        return GainSeed(float(x), float(y), True, True, "legacy_flick_readonly")
+        if not (0.5 <= x_value <= 10.0 and 0.5 <= y_value <= 10.0):
+            return None
+        return GainSeed(x_value, y_value, True, True, "legacy_flick_readonly")
 
     def load_seed(self) -> GainSeed | None:
         state = self.load_state()

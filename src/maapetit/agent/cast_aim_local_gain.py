@@ -8,6 +8,7 @@ lets the new entry use its own global gain.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import json
 import math
@@ -31,6 +32,47 @@ class LocalGainPoint:
     mouse_per_screen_px_y: float
     confidence: float = 1.0
     samples: int = 1
+
+
+def builtin_local_gain_points(
+    mode: str, content_size: tuple[int, int] | None
+) -> tuple[LocalGainPoint, ...]:
+    """Convert the shipped default rows into the table's point type."""
+    from maapetit.agent.cast_aim_defaults import default_local_points
+
+    result: list[LocalGainPoint] = []
+    for row in default_local_points(mode, content_size):
+        try:
+            x, y, gx, gy, confidence, samples = row
+            result.append(LocalGainPoint(x, y, gx, gy, confidence, int(samples)))
+        except (TypeError, ValueError):
+            return ()
+    return tuple(result)
+
+
+def query_local_points(
+    points: Sequence[LocalGainPoint], x: float, y: float
+) -> tuple[float, float] | None:
+    """Inverse-distance local gain query shared by the file table and built-in defaults."""
+    if not points:
+        return None
+    nearest = sorted(
+        ((math.hypot(p.x - x, p.y - y), p) for p in points),
+        key=lambda item: item[0],
+    )[:4]
+    if not nearest or nearest[0][0] > MAX_QUERY_RADIUS_PX:
+        return None
+    weights: list[float] = []
+    gx = gy = 0.0
+    for distance, point in nearest:
+        weight = (1.0 / (distance + 8.0)) * max(0.05, point.confidence)
+        weights.append(weight)
+        gx += point.mouse_per_screen_px_x * weight
+        gy += point.mouse_per_screen_px_y * weight
+    total = sum(weights)
+    if total <= 0.0:
+        return None
+    return (gx / total, gy / total)
 
 
 class CastAimLocalGainTable:
@@ -107,25 +149,7 @@ class CastAimLocalGainTable:
 
     def query(self, x: float, y: float) -> tuple[float, float] | None:
         """Return local gain at (x,y), or None outside the calibrated support."""
-        if not self._points:
-            return None
-        nearest = sorted(
-            ((math.hypot(p.x - x, p.y - y), p) for p in self._points),
-            key=lambda item: item[0],
-        )[:4]
-        if not nearest or nearest[0][0] > MAX_QUERY_RADIUS_PX:
-            return None
-        weights: list[float] = []
-        gx = gy = 0.0
-        for distance, point in nearest:
-            weight = (1.0 / (distance + 8.0)) * max(0.05, point.confidence)
-            weights.append(weight)
-            gx += point.mouse_per_screen_px_x * weight
-            gy += point.mouse_per_screen_px_y * weight
-        total = sum(weights)
-        if total <= 0.0:
-            return None
-        return (gx / total, gy / total)
+        return query_local_points(self._points, x, y)
 
     def save(self, points: tuple[LocalGainPoint, ...]) -> bool:
         if self.path is None or len(points) < MIN_LOCAL_POINTS:

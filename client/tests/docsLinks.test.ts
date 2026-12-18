@@ -36,8 +36,6 @@ describe('docsLinks URL builder and contextual mapping', () => {
       'fishing_coastal',
       'fishing_inland_lake',
       'fishing_bazaar_bridge',
-      'cast_aim_calibration_pond',
-      'clear_cast_aim_cache',
     ]) {
       expect(getTaskDocsPath(fishingTask), fishingTask).toBe('manual/features/fishing/');
     }
@@ -94,7 +92,7 @@ describe('in-app docs center entry points wiring', () => {
 
   it('wires global docs center entries in sidebar and About section', () => {
     const sidebar = read('../src/components/shell/DesktopSidebar.tsx');
-    expect(sidebar).toContain("data-testid={mobileRow ? 'mobile-sidebar-docs-entry' : 'sidebar-docs-entry'}");
+    expect(sidebar).toContain('data-testid="sidebar-docs-entry"');
     expect(sidebar).toContain("openDocsPage('', language)");
 
     const about = read('../src/components/settings/AboutSection.tsx');

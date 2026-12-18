@@ -3,31 +3,39 @@
 The fishing cast area is a third-person forward fan, not the full screen.  When
 no explicit probe points are supplied, the calibration measures the reticle's
 reachable boundary first, then samples inside that measured fan.  Unmatched
-targets fall back to the actual reticle position.  This is a manual
-experimental task: a valid cache is reused by default, while normal fishing
-does not start calibration automatically and instead fails when the cache is
-missing.  The action holds the cast button, probes the reticle, and uses the
-existing land-pull cancel path before releasing.
+targets fall back to the actual reticle position.  Fishing calls this helper
+automatically before choosing the independent cast strategy with no usable
+cache; failure or mouse interference falls back to the built-in default table
+and never interrupts the fishing run.  The helper holds the cast button, probes
+the reticle, and uses the existing land-pull cancel path before releasing.
 """
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Any, cast
 
-from maa.custom_action import CustomAction
-
-from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cast_aim_calibration import (
     CAST_AIM_GAIN_MAX,
     CAST_AIM_GAIN_MIN,
     CastAimGainStore,
     normalize_cast_aim_mode,
 )
-from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable
+from maapetit.agent.cast_aim_defaults import (
+    default_gain as builtin_default_gain,
+)
+from maapetit.agent.cast_aim_local_gain import (
+    CastAimLocalGainTable,
+    builtin_local_gain_points,
+)
 from maapetit.agent.cast_aim_mapping_diagnostic import (
     MappingDiagnosticResult,
     run_input_mapping_diagnostic,
+)
+from maapetit.agent.cast_aim_reach import (
+    CastAimReachMap,
+    CastAimReachStore,
+    default_reach,
+    reach_from_calibration,
 )
 from maapetit.agent.coastal_vision import (
     CoastalAdaptiveTracker,
@@ -38,9 +46,8 @@ from maapetit.agent.coastal_vision import (
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equipped
 from maapetit.agent.fishing_shared import FishingModeConfig, pitch_to_top_down
-from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.navigation.controller import ForegroundInput
-from maapetit.agent.registration import agent_action
+from maapetit.agent.cast_aim_user_guard import CastAimUserInputGuard, guarded_relative_move
+from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.task_control import TaskStopped
 
 
@@ -49,22 +56,6 @@ from maapetit.agent.task_control import TaskStopped
 # midpoints inside it instead of assuming a full-screen rectangle.
 
 _CALIBRATION_VIEW_CONFIG = FishingModeConfig(mode_label="抛竿标定")
-
-
-def _target_points(raw: object) -> tuple[tuple[float, float], ...] | None:
-    if not isinstance(raw, (list, tuple)):
-        return None
-    points: list[tuple[float, float]] = []
-    for item in raw:
-        if not isinstance(item, (list, tuple)) or len(item) != 2:
-            continue
-        try:
-            x, y = float(cast(Any, item[0])), float(cast(Any, item[1]))
-        except (TypeError, ValueError):
-            continue
-        if 0.0 <= x <= 1280.0 and 0.0 <= y <= 720.0:
-            points.append((x, y))
-    return tuple(points) or None
 
 
 @dataclass(frozen=True)
@@ -88,6 +79,7 @@ _CALIBRATION_FAILURE_MESSAGES: dict[str, str] = {
         "区域后重试。"
     ),
     "input_lost": "鼠标输入发送失败，标定已取消。",
+    "user_mouse": "检测到标定期间鼠标被移动，已放弃本次标定。",
     "stopped": "标定被停止，未写入倍率。",
     "range_boundary_not_found": (
         "无法测量抛竿可达范围边界；请调整站位或视角后重试。"
@@ -130,19 +122,6 @@ def _calibration_failure_message(
     return "抛竿标定失败，未写入有效倍率。"
 
 
-def cast_aim_cache_ready(
-    mode: str,
-    content_size: tuple[int, int] | None,
-) -> bool:
-    """Return True only when the mode's global calibration has both axes."""
-    if content_size is None or mode not in ("coastal", "pond"):
-        return False
-    state = CastAimGainStore(
-        normalize_cast_aim_mode(mode), content_size
-    ).load_state()
-    return state is not None and state.complete
-
-
 def _seed_tracker_from_store(
     tracker: CoastalAdaptiveTracker | None,
     store: CastAimGainStore,
@@ -157,6 +136,152 @@ def _seed_tracker_from_store(
             observed=(seed.observed_x, seed.observed_y),
             max_gain=CAST_AIM_GAIN_MAX,
         )
+
+
+def _save_builtin_reach(mode: str, content_size: tuple[int, int]) -> CastAimReachMap | None:
+    reach = default_reach(mode, content_size)
+    if reach is None:
+        return None
+    CastAimReachStore(mode, content_size).save(reach)
+    return reach
+
+
+def _save_builtin_local_table(
+    mode: str, content_size: tuple[int, int], store: CastAimGainStore
+) -> bool:
+    points = builtin_local_gain_points(mode, content_size)
+    if not points:
+        return False
+    table = CastAimLocalGainTable(
+        mode, content_size, path=store.path.with_name(f"local-{store.path.name}")
+    )
+    return table.save(points)
+
+
+def _apply_builtin_cast_aim(
+    mode: str,
+    content_size: tuple[int, int],
+    tracker: CoastalAdaptiveTracker | None,
+) -> bool:
+    """Seed a memory-only fallback from the maintainer's 1280x720 snapshot.
+
+    The built-in table is not evidence that this user calibrated this mode.
+    Writing it with ``observed=[True, True]`` made a later attempt to turn
+    automatic calibration back on believe that a complete measured cache
+    existed.  Never persist the fallback here: only a successful calibration
+    may create an ``observed`` cache file.  Routine cast feedback can still
+    create its own view-scoped learning files later.
+    """
+    gain = builtin_default_gain(mode, content_size)
+    if gain is None:
+        return False
+    if tracker is not None:
+        tracker.reset_reticle_gain()
+        tracker.record_reticle_gain(
+            gain[0], gain[1], observed=(True, True), max_gain=CAST_AIM_GAIN_MAX
+        )
+    return True
+
+
+def ensure_cast_aim_ready(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    fishing_vision: FishingVision,
+    coastal_vision: CoastalVision,
+    *,
+    mode: str,
+    tracker: CoastalAdaptiveTracker | None,
+    auto_calibrate: bool = True,
+) -> bool:
+    """Make the independent cast-aim entry usable, never stopping the fishing run.
+
+    A complete existing cache is reused.  Without one, the same fishing task
+    measures the reachable range and mouse/reticle gain first.  Any failure,
+    including interference during the calibration, switches to the built-in
+    default table and continues; later casts keep updating the gain from feedback.
+    """
+    try:
+        calibration_mode = normalize_cast_aim_mode(mode)
+    except ValueError:
+        return False
+    viewport = getattr(runtime, "frame_viewport", None)
+    content_size = getattr(viewport, "content_size", None)
+    if content_size is None:
+        runtime.log("无法读取游戏分辨率，抛竿瞄准本次使用通用倍率继续。", detail=True)
+        return False
+    content_size = (int(content_size[0]), int(content_size[1]))
+    store = CastAimGainStore(calibration_mode, content_size)
+    state = store.load_state()
+    if state is not None and state.complete:
+        _seed_tracker_from_store(tracker, store)
+        try:
+            if CastAimReachStore(calibration_mode, content_size).load() is None:
+                _save_builtin_reach(calibration_mode, content_size)
+            if state.needs_local:
+                local_table = CastAimLocalGainTable(
+                    calibration_mode,
+                    content_size,
+                    path=store.path.with_name(f"local-{store.path.name}"),
+                )
+                if not local_table.load():
+                    _save_builtin_local_table(calibration_mode, content_size, store)
+        except (OSError, ValueError):
+            pass
+        runtime.log("检测到已有抛竿标定，直接使用。", detail=True)
+        return True
+
+    if auto_calibrate and not runtime.stopped:
+        runtime.log(
+            "首次使用独立标定瞄准：自动标定浮漂可达范围和鼠标移动倍率。"
+            "标定期间请勿移动鼠标；失败会自动使用内置默认标定并继续钓鱼。"
+        )
+        try:
+            run = run_cast_aim_calibration(
+                runtime,
+                adapter,
+                fishing_vision,
+                coastal_vision,
+                mode=calibration_mode,
+                tracker=tracker,
+            )
+        except TaskStopped:
+            raise
+        except Exception as exc:  # noqa: BLE001 - calibration must never abort fishing
+            runtime.log(
+                f"自动抛竿标定异常，将使用内置默认标定继续：{type(exc).__name__}: {exc}",
+                detail=True,
+            )
+            run = None
+        if run is not None and run.succeeded:
+            reach: CastAimReachMap | None = None
+            if run.result is not None:
+                reach = reach_from_calibration(
+                    calibration_mode,
+                    content_size,
+                    run.result.range_anchor,
+                    run.result.range_endpoints,
+                    source="measured",
+                )
+            if reach is not None:
+                CastAimReachStore(calibration_mode, content_size).save(reach)
+            else:
+                _save_builtin_reach(calibration_mode, content_size)
+            runtime.log("自动抛竿标定成功：浮漂可达范围和鼠标移动倍率已实测并保存，开始使用实测标定。")
+            return True
+
+    applied = _apply_builtin_cast_aim(calibration_mode, content_size, tracker)
+    if applied:
+        runtime.log(
+            "自动抛竿标定未完成，已启用仅本次内存的内置默认标定并继续钓鱼；"
+            "后续实际抛竿的反馈会继续优化倍率。"
+        )
+    else:
+        runtime.log(
+            "当前分辨率没有可用标定，也没有内置默认；"
+            "本次使用通用倍率继续，实际抛竿会继续学习。",
+            detail=True,
+        )
+    return applied
 
 
 def run_cast_aim_calibration(
@@ -175,12 +300,11 @@ def run_cast_aim_calibration(
 ) -> CastAimCalibrationRun:
     """Run the independent cast calibration once, or reuse an existing cache.
 
-    The manual calibration task uses this helper.  A missing/partial cache
-    triggers the measurement; a complete cache only seeds the in-memory tracker.
-    `force` and `tracker` are internal test/advanced hooks, not exposed by the
-    experimental task UI.  Water/route discovery is intentionally left to the
-    fishing task's startup 360-degree search; calibration only needs the rod and
-    a usable reticle mapping.
+    Fishing calls this helper from inside its startup path. A missing/partial
+    cache triggers the measurement; a complete cache only seeds the in-memory
+    tracker. `force` and `tracker` are internal test/advanced hooks. Water/route
+    discovery is intentionally left to the fishing task's startup search;
+    calibration only needs the rod and a usable reticle mapping.
     """
     if mode not in ("coastal", "pond"):
         raise ValueError(f"Unsupported calibration mode: {mode}")
@@ -215,11 +339,7 @@ def run_cast_aim_calibration(
         runtime.log("抛竿瞄准标定未切换到鱼竿，任务中止。", detail=True)
         runtime.log("抛竿标定失败：未能切换到鱼竿，请确认当前可以装备鱼竿后重试。")
         return CastAimCalibrationRun(False, False)
-    runtime.log(
-        "请站在河边/鱼塘边，选择没有红色地面或红砖的区域进行标定；"
-        "标定期间请勿移动鼠标，开始时会自动锁定最俯视视角；"
-        "标定完成后将自动继续已添加的后续任务。"
-    )
+    runtime.log("自动标定开始：先测浮漂可达范围，再测浮漂移动与鼠标输入的倍率。", detail=True)
     # The production cast always fits in the top-down camera.  Measuring the
     # reticle in the third-person default view gives a different vertical gain
     # and a skewed reachable fan, so lock the same view before probing.
@@ -231,6 +351,13 @@ def run_cast_aim_calibration(
     seed = store.load_seed()
     navigation_gain = (seed.x, seed.y) if seed is not None else None
     table_path = store.path.with_name(f"local-{store.path.name}")
+    user_input_guard = CastAimUserInputGuard()
+
+    def _guarded_move(controller: object, dx: int, dy: int, *, humanize: bool | None = False) -> bool:
+        return guarded_relative_move(
+            user_input_guard, relative_camera, controller, dx, dy, humanize=humanize
+        )
+
     try:
         result = run_input_mapping_diagnostic(
             runtime,
@@ -245,15 +372,28 @@ def run_cast_aim_calibration(
             calibration_mode=mode,
             local_table_path=table_path,
             navigation_gain=navigation_gain,
+            move_fn=_guarded_move,
+            interference_check=lambda: user_input_guard.interfered,
+            on_measurement_end=user_input_guard.close,
         )
     except TaskStopped:
         raise
     except Exception:
         runtime.log(
-            "抛竿标定失败：标定执行过程中发生异常，请导出日志反馈。",
+            "抛竿标定失败：标定执行过程中发生异常，将使用内置默认标定继续。",
             after_stop=runtime.stopped,
         )
-        raise
+        return CastAimCalibrationRun(False, False)
+    finally:
+        user_input_guard.close()
+    if user_input_guard.interfered:
+        result = replace(
+            result,
+            cancelled=True,
+            reason="user_mouse",
+            global_gain_x=None,
+            global_gain_y=None,
+        )
     saved = False
     local_table_saved = False
     if (
@@ -298,6 +438,18 @@ def run_cast_aim_calibration(
                         "旧局部增益表清理失败；本次全局标定已禁用局部表，后续不会加载该旧文件。",
                         detail=True,
                     )
+    if saved:
+        reach = reach_from_calibration(
+            calibration_mode,
+            store.content_size,
+            result.range_anchor,
+            result.range_endpoints,
+            source="measured",
+        )
+        if reach is not None:
+            CastAimReachStore(calibration_mode, store.content_size).save(reach)
+        else:
+            _save_builtin_reach(calibration_mode, store.content_size)
     if local_table_saved != result.local_table_saved:
         result = replace(result, local_table_saved=local_table_saved)
     succeeded = (
@@ -341,45 +493,3 @@ def run_cast_aim_calibration(
         detail=True,
     )
     return CastAimCalibrationRun(False, succeeded, result)
-
-
-@agent_action("maapetit.cast_aim_mapping_diagnostic")
-class CastAimMappingDiagnosticAction(CustomAction):
-    """Hold LMB, calibrate reticle input mapping, then safely cancel."""
-
-    def run(self, context, argv):
-        runtime = Runtime(context)
-        params = parse_custom_param(getattr(argv, "custom_action_param", None), "抛竿瞄准标定参数")
-        adapter = runtime._foreground_input()
-        fishing_vision = FishingVision(
-            fullscreen=runtime.display_profile == DisplayProfile.FULLSCREEN,
-            horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
-        )
-        calibration_mode = str(params.get("calibration_mode") or "coastal").strip().lower()
-        if calibration_mode not in ("coastal", "pond"):
-            calibration_mode = "coastal"
-        try:
-            step_px = max(20, min(240, int(params.get("step_px", 80))))
-        except (TypeError, ValueError):
-            step_px = 80
-        run = run_cast_aim_calibration(
-            runtime,
-            adapter,
-            fishing_vision,
-            CoastalVision(),
-            mode=calibration_mode,
-            ocean_side=(
-                str(params["ocean_side"])
-                if params.get("ocean_side") is not None
-                else None
-            ),
-            cancel_direction=(
-                str(params["cancel_direction"])
-                if params.get("cancel_direction") is not None
-                else None
-            ),
-            target_points=_target_points(params.get("target_points")),
-            step_px=step_px,
-            force=bool(params.get("force", False)),
-        )
-        return bool(run.succeeded)
