@@ -338,7 +338,8 @@ impl Catches {
         settings: &Value,
         event: maapetit_maa::AgentEventPayload,
     ) -> Option<(String, String)> {
-        if event.kind != "fishing.radiant_catch" || event.data.mode != "coastal" {
+        let mode = event.data.mode.as_str();
+        if event.kind != "fishing.radiant_catch" || !matches!(mode, "coastal" | "inland_lake") {
             return None;
         }
         let key = (event.instance_id, event.event_id);
@@ -349,11 +350,20 @@ impl Catches {
             self.0.pop_front();
         }
         self.0.push_back(key);
-        let (title, fallback, place) = match settings["language"].as_str() {
-            Some("en-US") => ("Radiant Catch", "Radiant fish", "Coastal Patrol"),
-            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏"),
-            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回"),
-            Some("ko-KR") => ("빛나는 어획", "빛나는 물고기", "해안 순찰"),
+        let (title, fallback, place) = match (settings["language"].as_str(), mode) {
+            (Some("en-US"), "inland_lake") => {
+                ("Radiant Catch", "Radiant fish", "Pond Auto-Fishing")
+            }
+            (Some("zh-TW"), "inland_lake") => ("煥彩魚獲", "煥彩魚", "魚塘自動釣魚"),
+            (Some("ja-JP"), "inland_lake") => ("輝く魚獲", "輝く魚", "池の自動釣り"),
+            (Some("ko-KR"), "inland_lake") => ("빛나는 어획", "빛나는 물고기", "연못 자동 낚시"),
+            (Some("vi-VN"), "inland_lake") => ("Cá Rực Rỡ", "Cá Rực Rỡ", "Tự động câu cá ở ao"),
+            (_, "inland_lake") => ("焕彩鱼获", "焕彩鱼", "鱼塘自动钓鱼"),
+            (Some("en-US"), _) => ("Radiant Catch", "Radiant fish", "Coastal Patrol"),
+            (Some("zh-TW"), _) => ("煥彩魚獲", "煥彩魚", "海岸巡邏"),
+            (Some("ja-JP"), _) => ("輝く魚獲", "輝く魚", "海岸巡回"),
+            (Some("ko-KR"), _) => ("빛나는 어획", "빛나는 물고기", "해안 순찰"),
+            (Some("vi-VN"), _) => ("Cá Rực Rỡ", "Cá Rực Rỡ", "Tuần tra bờ biển"),
             _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻"),
         };
         // Agent text also enters Markdown and webhook templates.
@@ -473,6 +483,54 @@ mod tests {
             Some(("✨ Radiant Catch ✨".into(), "青鱼 · Coastal Patrol".into()))
         );
         assert!(catches.message(&settings, event).is_none());
+    }
+
+    #[test]
+    fn inland_lake_radiant_messages_use_pond_place_by_language() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        let mut catches = Catches::default();
+        let cases = [
+            ("en-US", "✨ Radiant Catch ✨", "鲤鱼 · Pond Auto-Fishing"),
+            ("zh-TW", "✨ 煥彩魚獲 ✨", "鲤鱼 · 魚塘自動釣魚"),
+            ("ja-JP", "✨ 輝く魚獲 ✨", "鲤鱼 · 池の自動釣り"),
+            ("ko-KR", "✨ 빛나는 어획 ✨", "鲤鱼 · 연못 자동 낚시"),
+            ("vi-VN", "✨ Cá Rực Rỡ ✨", "鲤鱼 · Tự động câu cá ở ao"),
+            ("zh-CN", "✨ 焕彩鱼获 ✨", "鲤鱼 · 鱼塘自动钓鱼"),
+            ("unknown", "✨ 焕彩鱼获 ✨", "鲤鱼 · 鱼塘自动钓鱼"),
+        ];
+        for (index, (language, title, body)) in cases.into_iter().enumerate() {
+            let event = AgentEventPayload {
+                v: 1,
+                event_id: format!("inland-{index}"),
+                instance_id: "one".into(),
+                kind: "fishing.radiant_catch".into(),
+                occurred_at: "now".into(),
+                data: RadiantCatchData {
+                    mode: "inland_lake".into(),
+                    fish_name: Some("鲤鱼".into()),
+                    cast_index: Some(4),
+                },
+            };
+            assert_eq!(
+                catches.message(&json!({ "language": language }), event),
+                Some((title.into(), body.into()))
+            );
+        }
+        let unknown_mode = AgentEventPayload {
+            v: 1,
+            event_id: "bad-mode".into(),
+            instance_id: "one".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "now".into(),
+            data: RadiantCatchData {
+                mode: "spot".into(),
+                fish_name: Some("鲤鱼".into()),
+                cast_index: Some(4),
+            },
+        };
+        assert!(catches
+            .message(&json!({ "language": "zh-CN" }), unknown_mode)
+            .is_none());
     }
 
     #[tokio::test]
