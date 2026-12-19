@@ -3,6 +3,7 @@ from contextlib import closing
 from io import BytesIO
 import json
 import mmap
+from queue import Queue
 import threading
 from unittest.mock import Mock, call
 
@@ -151,6 +152,28 @@ def test_one_window_returns_to_idle_and_excludes_waiting_images_from_clips(tmp_p
     logs = list(tmp_path.glob("*.jsonl"))
     assert len(logs) == 2 and len(list(tmp_path.glob("*.mp4"))) == 2
     assert all(len(path.read_text().splitlines()) == 1 for path in logs)
+
+
+def test_busy_preview_keeps_waiting_event_but_replaces_stale_frames(tmp_path, monkeypatch):
+    shown = []
+
+    class BusyPreview(Queue):
+        def put(self, item, block=True, timeout=None):
+            # Let the UI consume only when the reader would otherwise block.
+            if block and self.full():
+                shown.append(self.get_nowait())
+            super().put(item, block, timeout)
+
+    monkeypatch.setattr(annotations, "select_channel", lambda _: None)
+    monkeypatch.setattr(video, "render", lambda frame, step, elapsed, marks: step)
+    control = {"channel": "one", "settings": {"preview": True, "record": False, "clips": 5}}
+    source = json.dumps(control).encode() + b"\n"
+    source += packet(0, preview=True, record=False, step=1)
+    source += packet(0.2, preview=True, record=False, step=2)
+    frames = BusyPreview(maxsize=1)
+    video._read(BytesIO(source), tmp_path, frames, Mock())
+    assert shown == [(0, video.Waiting.FIRST_FRAME), (0, 2)]
+    assert frames.get_nowait() is None
 
 
 def test_window_close_notifies_once_keeps_recording_and_allows_reopen(tmp_path, monkeypatch, capsys):
@@ -305,3 +328,33 @@ def test_marker_layer_is_visible_on_normalized_frame_and_does_not_mutate_source(
     assert image[200, 120, 2] > image[200, 120, 0]
     assert np.all(image[-4:, -40:] == (31, 22, 10))
     assert np.array_equal(source, frame)
+
+
+def test_held_keys_are_published_named_and_cleared(monkeypatch):
+    from types import SimpleNamespace
+
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.game_keys import DEFAULTS, key_label, parse_key
+
+    for value, _ in DEFAULTS.values():
+        binding = parse_key(value)
+        assert parse_key(key_label(binding.kind, binding.code)) == binding
+    runtime = Runtime.__new__(Runtime)
+    adapter = SimpleNamespace(held={160, 87}, buttons={1})
+    monkeypatch.setattr(runtime, "_input", adapter, raising=False)
+    assert list(runtime._held_inputs()) == [(0, 87), (0, 160), (1, 1)]
+    monkeypatch.setattr(annotations.time, "monotonic", lambda: 100.0)
+    with mmap.mmap(-1, 2048) as shared:
+        monkeypatch.setattr(annotations, "_channel", lambda: shared)
+        annotations.snapshot()  # a viewer is listening
+        annotations.publish("keys", runtime._held_inputs())
+        marks = annotations.snapshot()
+        assert marks == {"keys": [(0, 87), (0, 160), (1, 1)]}
+        adapter.held.clear()
+        adapter.buttons.clear()
+        annotations.publish("keys", runtime._held_inputs())
+        assert annotations.snapshot() == {}
+    frame = np.full((720, 1280, 3), 200, np.uint8)
+    bar = (slice(684, 718), slice(900, 1262))
+    assert np.all(video.render(frame, 1, 3, {})[bar] == (31, 22, 10))
+    assert np.any(video.render(frame, 1, 3, marks)[bar] != (31, 22, 10))
