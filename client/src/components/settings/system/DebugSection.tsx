@@ -1,3 +1,4 @@
+import { Slider } from '@/components/ui/Slider';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
@@ -9,8 +10,10 @@ import { RotateCcw } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { maaService } from '@/services/maaService';
 import { TaskVideoSettings } from '../TaskVideoSettings';
-import type { DebugOverlayPosition } from '@/types/config';
+import { debugModes, isDebugMode, type DebugOverlayPosition } from '@/types/config';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { DirectoryButton } from './DirectoryButton';
+import { Segmented } from '../../ui/Segmented';
 const DEBUG_OVERLAY_POSITIONS: readonly DebugOverlayPosition[] = [
   'top-left',
   'top-center',
@@ -58,6 +61,11 @@ export function DebugSection() {
   } | null>(null);
 
   const version = projectInterface?.version || '0.1.0';
+  const desktop = debugOverlay.island && debugOverlay.placementMode === 'desktop';
+  const position = desktop ? debugOverlay.desktopPosition : debugOverlay.position;
+  const choosePosition = (pos: typeof debugOverlay.position) => setDebugOverlay(desktop
+    ? { desktopPosition: pos, desktopCustomX: undefined, desktopCustomY: undefined }
+    : { position: pos, customX: undefined, customY: undefined });
 
   useEffect(() => {
     const loadVersions = async () => {
@@ -170,6 +178,44 @@ export function DebugSection() {
               <div className="flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-1.5">
                   <span className="font-semibold text-text-primary">
+                    {t('debug.island')}
+                  </span>
+                </div>
+                <SwitchButton value={!!debugOverlay.island} onChange={(island) => setDebugOverlay({ island })} />
+              </div>
+              {debugOverlay.island && <>
+                <div className="flex items-center justify-between gap-3">
+                  <span>{t('debug.islandMode')}</span>
+                  <SelectDropdown
+                    ariaLabel={t('debug.islandMode')}
+                    value={debugOverlay.islandMode ?? 'full'}
+                    options={debugModes.map(value => ({ value, label: t(`debug.${value}`) }))}
+                    triggerClassName="!h-8 text-xs"
+                    minMenuWidth={180}
+                    onChange={value => {
+                      if (isDebugMode(value)) setDebugOverlay({ islandMode: value });
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span>{t('settings.fishingOverlayPlacementMode')}</span>
+                  <SelectDropdown
+                    ariaLabel={t('settings.fishingOverlayPlacementMode')}
+                    value={debugOverlay.placementMode ?? 'game'}
+                    options={[
+                      { value: 'game', label: t('settings.fishingOverlayPlacementGame') },
+                      { value: 'desktop', label: t('settings.fishingOverlayPlacementDesktop') },
+                    ]}
+                    triggerClassName="!h-8 text-xs"
+                    onChange={value => setDebugOverlay({ placementMode: value === 'desktop' ? 'desktop' : 'game' })}
+                  />
+                </div>
+                {desktop && <p className="text-text-secondary">{t('settings.fishingOverlayPlacementModeHint')}</p>}
+                <p className="text-text-secondary">{t('debug.islandHint')}</p>
+              </>}
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold text-text-primary">
                     {t('settings.overlayAntiCapture')}
                   </span>
                   <HelpTip alwaysVisible content={t('settings.overlayAntiCaptureHint')} />
@@ -186,40 +232,30 @@ export function DebugSection() {
                 <span className="font-semibold text-text-primary">
                   {t('debug.debugOverlayShowMode')}
                 </span>
-                <div className="mp-segmented">
-                  {(['always', 'whenRunning'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setDebugOverlay({ showMode: mode })}
-                      className={`mp-segmented-item ${
-                        debugOverlay.showMode === mode ? 'is-active' : ''
-                      }`}
-                    >
-                      {mode === 'always'
-                        ? t('debug.debugOverlayShowAlways')
-                        : t('debug.debugOverlayShowWhenRunning')}
-                    </button>
-                  ))}
-                </div>
+                <Segmented
+                  semantic="toggle"
+                  ariaLabel={t('debug.debugOverlayShowMode')}
+                  value={debugOverlay.showMode}
+                  onChange={(value) => setDebugOverlay({ showMode: value })}
+                  options={(['always', 'whenRunning'] as const).map((value) => ({
+                    value,
+                    label: value === 'always'
+                      ? t('debug.debugOverlayShowAlways')
+                      : t('debug.debugOverlayShowWhenRunning'),
+                  }))}
+                />
               </div>
 
               {/* 停靠位置 */}
               <div className="pt-3 border-t border-border space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-text-primary">
-                    {t('debug.debugOverlayPosition')}
+                    {desktop ? t('settings.fishingOverlayDesktopPosition') : t('debug.debugOverlayPosition')}
                   </span>
-                  {debugOverlay.position === 'custom' && (
+                  {position === 'custom' && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setDebugOverlay({
-                          position: 'top-left',
-                          customX: undefined,
-                          customY: undefined,
-                        })
-                      }
+                      onClick={() => choosePosition(desktop ? 'top-center' : 'top-left')}
                       className="mp-btn mp-btn-sm mp-btn-ghost inline-flex items-center gap-1"
                     >
                       <RotateCcw className="w-3 h-3" />
@@ -232,16 +268,10 @@ export function DebugSection() {
                     <button
                       key={pos}
                       type="button"
-                      onClick={() =>
-                        setDebugOverlay({
-                          position: pos,
-                          customX: undefined,
-                          customY: undefined,
-                        })
-                      }
-                      className={`px-2.5 py-1.5 text-xs font-medium rounded-[8px] border text-center transition-colors ${
-                        debugOverlay.position === pos
-                          ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                      onClick={() => choosePosition(pos)}
+                      className={`px-2.5 py-1.5 text-xs font-medium rounded-md border text-center transition-colors ${
+                        position === pos
+                          ? 'mp-btn-selected'
                           : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary'
                       }`}
                     >
@@ -249,9 +279,12 @@ export function DebugSection() {
                     </button>
                   ))}
                 </div>
-                {debugOverlay.position === 'custom' && (
-                  <p className="text-[11px] text-text-muted">
-                    {t('debug.debugOverlayCustomPos', {
+                {position === 'custom' && (
+                  <p className="text-caption text-text-muted">
+                    {desktop ? t('settings.fishingOverlayPosDesktopCustom', {
+                      x: debugOverlay.desktopCustomX ?? 0,
+                      y: debugOverlay.desktopCustomY ?? 0,
+                    }) : t('debug.debugOverlayCustomPos', {
                       x: debugOverlay.customX ?? 0,
                       y: debugOverlay.customY ?? 0,
                     })}
@@ -265,14 +298,15 @@ export function DebugSection() {
                   {t('debug.debugOverlayOpacity')}
                 </span>
                 <div className="flex items-center gap-2 w-44">
-                  <input
-                    type="range"
+                  <Slider
+                    label={t('debug.debugOverlayOpacity')}
                     min={35}
                     max={100}
                     step={1}
+                    percent
                     value={debugOverlay.opacity}
-                    onChange={(e) => setDebugOverlay({ opacity: Number(e.target.value) })}
-                    className="flex-1 accent-accent"
+                    onChange={next => setDebugOverlay({ opacity: next })}
+                    className="flex-1"
                   />
                   <span className="font-mono text-text-primary w-9 text-right">
                     {debugOverlay.opacity}%
@@ -362,13 +396,13 @@ export function DebugSection() {
             <>
               <div className="px-4 py-2 border-b sm:border-r border-border flex items-center justify-between gap-3 min-w-0">
                 <span className="text-text-muted shrink-0">{t('debug.cwdLabel')}</span>
-                <span className="font-mono text-text-primary truncate" title={cwd || ''}>
+                <span className="font-mono text-text-primary truncate" data-mp-tooltip={cwd || ''}>
                   {cwd || '—'}
                 </span>
               </div>
               <div className="px-4 py-2 border-b border-border flex items-center justify-between gap-3 min-w-0">
                 <span className="text-text-muted shrink-0">{t('debug.exeDirLabel')}</span>
-                <span className="font-mono text-text-primary truncate" title={exeDir || ''}>
+                <span className="font-mono text-text-primary truncate" data-mp-tooltip={exeDir || ''}>
                   {exeDir || '—'}
                 </span>
               </div>

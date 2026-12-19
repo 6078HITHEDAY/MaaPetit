@@ -6,6 +6,7 @@ Open Settings with the gear icon. Desktop settings are grouped under General & I
 
 ![Appearance settings: languages, themes, and 8 built-in accent colors](../../images/settings-appearance-en.png)
 
+- **Interface scale** (desktop): Choose a preset, or use the slider or −/+ buttons to adjust the scale from 50% to 200% in 5% steps (default: 100%). Release the slider to resize text, icons, and controls together. The setting is saved locally. Click **Reset** or press `Ctrl+0` (`Cmd+0` on macOS) in the main window to restore 100%. Existing task shortcuts take priority. The game and separate overlays are unaffected. For the web panel, use browser zoom.
 - **Language**: Choose `System`, `简体中文`, `繁體中文`, `English`, `日本語`, `한국어`, or `Tiếng Việt`. Both Simplified Chinese and English cover the full desktop interface, system tray menu, Fishing Report, and all three planning workbenches (note that in-game OCR templates still target the Simplified Chinese game client). Vietnamese is community-maintained: it covers the core interface, tasks and options, and official handbook names, and falls back to English for anything not yet translated.
 - **Theme**: Switch between `System`, `Light`, and `Dark` modes (also accessible via the sun/moon button in the top-right bar). Rarity tags, Fishing Report calendar heatmaps, workbench chips, and active button foregrounds automatically adapt contrast to the active theme.
 - **Accent Color**: Pick from **8 built-in accent presets**:
@@ -38,6 +39,14 @@ To interact with the window itself while click-through is on, **hold `Alt`** to 
 >
 > **Click-through and pinned opacity are Windows-only.** Other platforms offer just **Always on top**; those two options are not shown in the popover.
 
+## Hide UID on Windows
+
+**Settings → Runtime & Hotkeys → Task Execution Policy → Hide UID** is on by default. A black bar covers the UID in the bottom-right corner when a manual task, scheduled task or Resident Assist connects to the game window. You can run tasks with Resident Assist off. Changes take effect once saved, even during a run.
+
+The bar lets clicks through, follows the game window as it moves or resizes, and hides when minimized. It stays briefly during handoff between Resident Assist and a queue, then disappears about 1.5 seconds after all tasks end.
+
+**Check the preview before streaming or sharing.** The bar is a separate desktop overlay. Capture the entire display to include it. In-game screenshots and OBS Game Capture or Window Capture can still show the UID. Exclusive fullscreen may hide the bar. Moving the window, switching tasks or reconnecting can briefly expose the UID. For continuous coverage, add a separate mask in your recording or streaming software.
+
 ## Game Keybinds & Global Hotkeys
 
 Open **Settings → Runtime & Hotkeys** to configure dialogue and pickup. Resident Assist retains its switches and pickup mode selector.
@@ -67,7 +76,7 @@ If the log shows that MaaPetit detected the start or stop hotkey, check the foll
 - In **Appearance & UI**, adjust animations, enable **Show Option Preview** to see task parameters in the queue, confirm deletions and reset the window layout.
 - Desktop **Overlays** controls fishing and minimap displays. The debug overlay stays in **Developer Tools**.
 - Use **Display & Engine** for [capture, HDR](connection.md) and recognition. **Runtime & Hotkeys** covers focus loss, wake locks, mouse speed and reconnection.
-- Bind QQ or WeChat in **Notifications**. Use **Open settings** at the bottom to jump to the bot card in **Remote Access**. Enable queries before allowing remote start and stop. Expand the AI assistant card on desktop for integration instructions.
+- See [Notifications and Troubleshooting](notifications.md) for tests and delivery history. Bind QQ or WeChat in **Notifications**. Use **Open settings** at the bottom to jump to the bot card in **Remote Access**. Enable queries before allowing remote start and stop. Expand the AI assistant card on desktop for integration instructions.
 - **Single instance per folder**: For the same system account, only one MaaPetit instance runs for a given app data directory at a time (on Windows and Linux this defaults to the install folder, so separate install folders still run independently; on macOS installs share `~/Library/Application Support/MXU` per account). If you double-click the app or shortcut while the window is minimized to the tray, MaaPetit restores and focuses the existing window instead of starting a second process that would duplicate WebView2 processes and shared log files.
 - **Release game window when idle** (`Settings → Display & Engine`, Windows only, on by default): While connected, MaaPetit keeps capturing the game window, which lowers the frame rate on screens that show the mouse cursor, such as the tool wheel or planet building. With this on, MaaPetit disconnects when tasks finish (the run log and task results are kept), reconnects when a task starts, and no longer connects at startup. Resident Assist is not affected. Turn it off to restore the previous behavior: connect at startup and stay connected.
 - **Web Server** (`Settings → Remote Access → Web Server`): MaaPetit embeds a local HTTP and WebSocket server that is **disabled by default**. Enable it manually in Settings when needed; once enabled, it listens on port **`12701`** by default (stepping up to `12702+` if `12701` is busy) and binds to `127.0.0.1`. Turning on **Allow LAN Access** binds `0.0.0.0` (restart required) so you can view live logs, inspect fishing statistics, and start or stop tasks from a phone or another browser on your local network.
