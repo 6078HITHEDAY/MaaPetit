@@ -358,21 +358,33 @@ impl Catches {
             self.0.pop_front();
         }
         self.0.push_back(key);
-        let (title, fallback, place) = match (settings["language"].as_str(), mode) {
-            (Some("en-US"), "inland_lake") => {
-                ("Radiant Catch", "Radiant fish", "Pond Auto-Fishing")
-            }
-            (Some("zh-TW"), "inland_lake") => ("煥彩魚獲", "煥彩魚", "魚塘自動釣魚"),
-            (Some("ja-JP"), "inland_lake") => ("輝く魚獲", "輝く魚", "池の自動釣り"),
-            (Some("ko-KR"), "inland_lake") => ("빛나는 어획", "빛나는 물고기", "연못 자동 낚시"),
-            (Some("vi-VN"), "inland_lake") => ("Cá Rực Rỡ", "Cá Rực Rỡ", "Tự động câu cá ở ao"),
-            (_, "inland_lake") => ("焕彩鱼获", "焕彩鱼", "鱼塘自动钓鱼"),
-            (Some("en-US"), _) => ("Radiant Catch", "Radiant fish", "Coastal Patrol"),
-            (Some("zh-TW"), _) => ("煥彩魚獲", "煥彩魚", "海岸巡邏"),
-            (Some("ja-JP"), _) => ("輝く魚獲", "輝く魚", "海岸巡回"),
-            (Some("ko-KR"), _) => ("빛나는 어획", "빛나는 물고기", "해안 순찰"),
-            (Some("vi-VN"), _) => ("Cá Rực Rỡ", "Cá Rực Rỡ", "Tuần tra bờ biển"),
-            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻"),
+        let (title, fallback, coastal_place, pond_place) = match settings["language"].as_str() {
+            Some("en-US") => (
+                "Radiant Catch",
+                "Radiant fish",
+                "Coastal Patrol",
+                "Pond Auto-Fishing",
+            ),
+            Some("zh-TW") => ("煥彩魚獲", "煥彩魚", "海岸巡邏", "魚塘自動釣魚"),
+            Some("ja-JP") => ("輝く魚獲", "輝く魚", "海岸巡回", "池の自動釣り"),
+            Some("ko-KR") => (
+                "빛나는 어획",
+                "빛나는 물고기",
+                "해안 순찰",
+                "연못 자동 낚시",
+            ),
+            Some("vi-VN") => (
+                "Cá Rực Rỡ",
+                "Cá Rực Rỡ",
+                "Tuần tra bờ biển",
+                "Tự động câu cá ở ao",
+            ),
+            _ => ("焕彩鱼获", "焕彩鱼", "海岸巡逻", "鱼塘自动钓鱼"),
+        };
+        let place = if mode == "inland_lake" {
+            pond_place
+        } else {
+            coastal_place
         };
         // Agent text also enters Markdown and webhook templates.
         let fish = event
@@ -544,6 +556,105 @@ mod tests {
             .is_none());
     }
 
+    #[test]
+    fn radiant_messages_fall_back_when_fish_name_is_missing() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        let mut catches = Catches::default();
+        let cases = [
+            (
+                "en-US",
+                "coastal",
+                "✨ Radiant Catch ✨",
+                "Radiant fish · Coastal Patrol",
+            ),
+            (
+                "en-US",
+                "inland_lake",
+                "✨ Radiant Catch ✨",
+                "Radiant fish · Pond Auto-Fishing",
+            ),
+            (
+                "zh-TW",
+                "inland_lake",
+                "✨ 煥彩魚獲 ✨",
+                "煥彩魚 · 魚塘自動釣魚",
+            ),
+            (
+                "ja-JP",
+                "inland_lake",
+                "✨ 輝く魚獲 ✨",
+                "輝く魚 · 池の自動釣り",
+            ),
+            (
+                "ko-KR",
+                "inland_lake",
+                "✨ 빛나는 어획 ✨",
+                "빛나는 물고기 · 연못 자동 낚시",
+            ),
+            (
+                "vi-VN",
+                "inland_lake",
+                "✨ Cá Rực Rỡ ✨",
+                "Cá Rực Rỡ · Tự động câu cá ở ao",
+            ),
+            (
+                "zh-CN",
+                "inland_lake",
+                "✨ 焕彩鱼获 ✨",
+                "焕彩鱼 · 鱼塘自动钓鱼",
+            ),
+            ("unknown", "coastal", "✨ 焕彩鱼获 ✨", "焕彩鱼 · 海岸巡逻"),
+        ];
+        for (index, (language, mode, title, body)) in cases.into_iter().enumerate() {
+            let event = AgentEventPayload {
+                v: 1,
+                event_id: format!("missing-name-{index}"),
+                instance_id: "one".into(),
+                kind: "fishing.radiant_catch".into(),
+                occurred_at: "now".into(),
+                data: RadiantCatchData {
+                    mode: mode.into(),
+                    fish_name: None,
+                    cast_index: Some(1),
+                },
+            };
+            assert_eq!(
+                catches.message(&json!({ "language": language }), event),
+                Some((title.into(), body.into()))
+            );
+        }
+    }
+
+    #[test]
+    fn inland_lake_catches_deduplicate_by_instance_and_event_id() {
+        use maapetit_maa::{AgentEventPayload, RadiantCatchData};
+        let mut catches = Catches::default();
+        let settings = json!({"language":"zh-CN"});
+        let event = AgentEventPayload {
+            v: 1,
+            event_id: "inland-dup".into(),
+            instance_id: "one".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "now".into(),
+            data: RadiantCatchData {
+                mode: "inland_lake".into(),
+                fish_name: Some("鲤鱼".into()),
+                cast_index: Some(4),
+            },
+        };
+        assert_eq!(
+            catches.message(&settings, event.clone()),
+            Some(("✨ 焕彩鱼获 ✨".into(), "鲤鱼 · 鱼塘自动钓鱼".into()))
+        );
+        assert!(catches.message(&settings, event.clone()).is_none());
+        let mut next_cast = event;
+        next_cast.event_id = "inland-dup-2".into();
+        assert_eq!(
+            catches.message(&settings, next_cast),
+            Some(("✨ 焕彩鱼获 ✨".into(), "鲤鱼 · 鱼塘自动钓鱼".into()))
+        );
+    }
+
     #[tokio::test]
     async fn radiant_delivery_reaches_only_the_enabled_local_webhook() {
         use axum::{routing::post, Json, Router};
@@ -597,6 +708,80 @@ mod tests {
             json!({"title":"✨ 焕彩鱼获 ✨","text":"青鱼 · 海岸巡逻"})
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn radiant_delivers_inland_lake_once_and_respects_switch_off() {
+        use axum::{routing::post, Json, Router};
+        use maapetit_maa::{AgentEventPayload, CoreEvent, EventBus, RadiantCatchData};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let router = Router::new().route(
+            "/",
+            post(move |Json(message): Json<Value>| async move {
+                tx.send(message).await.unwrap();
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let commit = |send_catch: bool| {
+            config
+                .commit(
+                    config.snapshot().revision,
+                    json!({
+                        "version":"1.0","instances":[],
+                        "settings":{
+                            "language":"zh-CN",
+                            "externalNotification":{
+                                "delivery":{"enable":true,"sendOnRadiantCatch":send_catch},
+                                "configs":[{"type":"customWebhook","id":"channel","url":url,
+                                    "body":r#"{"title":"{title}","text":"{content}"}"#}]
+                            }
+                        },
+                    }),
+                )
+                .unwrap();
+        };
+        let event = AgentEventPayload {
+            v: 1,
+            event_id: "inland-delivery".into(),
+            instance_id: "one".into(),
+            kind: "fishing.radiant_catch".into(),
+            occurred_at: "now".into(),
+            data: RadiantCatchData {
+                mode: "inland_lake".into(),
+                fish_name: Some("鲤鱼".into()),
+                cast_index: Some(4),
+            },
+        };
+        let emit = || {
+            let bus = EventBus::new(1);
+            let events = bus.agent_events();
+            bus.emit(CoreEvent::AgentEvent(event.clone()));
+            bus.emit(CoreEvent::AgentEvent(event.clone()));
+            drop(bus);
+            events
+        };
+
+        commit(true);
+        let mut events = emit();
+        radiant(&config, &mut events).await;
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"title":"✨ 焕彩鱼获 ✨","text":"鲤鱼 · 鱼塘自动钓鱼"})
+        );
+        assert!(rx.try_recv().is_err());
+
+        commit(false);
+        let mut events = emit();
+        radiant(&config, &mut events).await;
+        assert!(rx.try_recv().is_err());
+
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+        server.abort();
     }
 
     #[tokio::test]

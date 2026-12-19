@@ -5,11 +5,14 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import sys
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 
 CLIENT_EVENT_PREFIX = "__MAAPETIT_EVENT_V1__"
+
+RadiantCatchMode = Literal["coastal", "inland_lake"]
+RADIANT_CATCH_MODES: tuple[RadiantCatchMode, ...] = ("coastal", "inland_lake")
 
 
 def _write_event_line(line: str) -> None:
@@ -62,11 +65,13 @@ def emit_client_event(kind: str, data: dict[str, Any]) -> None:
 
 def emit_radiant_catch(
     *,
-    mode: str,
+    mode: RadiantCatchMode,
     fish_name: str | None,
     cast_index: int | None,
 ) -> None:
-    """Notify the client caught a confirmed radiant fish in the given fishing mode."""
+    """Notify the client that a radiant fish was caught in the given fishing mode."""
+    if mode not in RADIANT_CATCH_MODES:
+        raise ValueError(f"unsupported radiant-catch mode: {mode!r}")
     normalized_name = " ".join(str(fish_name or "").split())[:40] or None
     normalized_cast = max(0, int(cast_index)) if cast_index is not None else None
     emit_client_event(

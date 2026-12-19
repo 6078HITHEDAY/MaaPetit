@@ -1485,7 +1485,11 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_radiant_catch_event_emitted_without_screenshot_or_harvest(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
 
-        def _run_case(outcome: CastCaught):
+        def _run_case(
+            outcomes: CastCaught | list[CastCaught],
+            *,
+            stop_runtime_on_reel: bool = False,
+        ):
             world = _VirtualTileWorld(
                 cells,
                 start_xy=(0.0, 0.0),
@@ -1495,10 +1499,10 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 route_style="line",
             )
             reel_calls: list[dict[str, object]] = []
-            caught = [False]
+            pending = [outcomes] if isinstance(outcomes, CastCaught) else list(outcomes)
 
             def _detect_fish(_frame) -> list[FishShadow]:
-                if caught[0] or not -2.5 <= world.wy <= -0.8:
+                if len(reel_calls) >= len(pending) or not -2.5 <= world.wy <= -0.8:
                     return []
                 return [
                     FishShadow(
@@ -1509,7 +1513,9 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
 
             def _fake_reel(*_args, **kwargs):
                 reel_calls.append(kwargs)
-                caught[0] = True
+                outcome = pending[len(reel_calls) - 1]
+                if stop_runtime_on_reel:
+                    world.stopped = True
                 return outcome
 
             with patch.object(ilf, "emit_radiant_catch") as emit:
@@ -1530,18 +1536,35 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 )
             return reel_calls, emit
 
-        calls, emit = _run_case(CastCaught(name="青鱼", is_radiant=True))
+        # Species-name tracking off returns CastCaught(name=None, is_radiant=True).
+        calls, emit = _run_case(CastCaught(name=None, is_radiant=True))
         self.assertEqual(len(calls), 1)
         self.assertTrue(calls[0]["detect_radiant"])
         self.assertFalse(calls[0]["record_harvest"])
         self.assertIsNone(calls[0]["screenshot_dir"])
-        emit.assert_called_once_with(mode="inland_lake", fish_name="青鱼", cast_index=1)
+        emit.assert_called_once_with(mode="inland_lake", fish_name=None, cast_index=1)
 
-        _, emit = _run_case(CastCaught(name="沙丁鱼"))
+        _, emit = _run_case(CastCaught(name=None))
         emit.assert_not_called()
 
-        _, emit = _run_case(CastCaught(name="青鱼", is_radiant=True, stopped=True))
+        _, emit = _run_case(CastCaught(name=None, is_radiant=True, stopped=True))
         emit.assert_not_called()
+
+        _, emit = _run_case(CastCaught(name=None, is_radiant=True), stop_runtime_on_reel=True)
+        emit.assert_not_called()
+
+        calls, emit = _run_case([
+            CastCaught(name=None, is_radiant=True),
+            CastCaught(name=None, is_radiant=True),
+        ])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(
+            [call.kwargs for call in emit.call_args_list],
+            [
+                {"mode": "inland_lake", "fish_name": None, "cast_index": 1},
+                {"mode": "inland_lake", "fish_name": None, "cast_index": 2},
+            ],
+        )
 
     def test_dead_end_turnaround_mode_rotates_180_and_catches_on_return_pass(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}

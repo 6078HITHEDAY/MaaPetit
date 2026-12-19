@@ -2779,17 +2779,17 @@ def _fish_confirmed_target(
                 reset_escape=reset_escape,
                 knock_gate=knock_gate,
             )
-
-        if (
-            isinstance(loop_outcome, CastCaught)
-            and loop_outcome.is_radiant
-            and not loop_outcome.stopped
-        ):
-            emit_radiant_catch(
-                mode="inland_lake",
-                fish_name=loop_outcome.name,
-                cast_index=counters.casts + 1,
-            )
+            if (
+                isinstance(loop_outcome, CastCaught)
+                and loop_outcome.is_radiant
+                and not loop_outcome.stopped
+                and not runtime.stopped
+            ):
+                emit_radiant_catch(
+                    mode="inland_lake",
+                    fish_name=loop_outcome.name,
+                    cast_index=counters.casts + 1,
+                )
 
         if isinstance(loop_outcome, CastStopped) or (runtime.stopped and not isinstance(loop_outcome, CastCaught)):
             counters.stop_reason = "手动停止"

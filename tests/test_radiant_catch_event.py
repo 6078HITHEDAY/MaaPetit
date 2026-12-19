@@ -71,6 +71,12 @@ class ClientEventTests(unittest.TestCase):
             "cast_index": 4,
         })
 
+    def test_radiant_catch_event_rejects_unsupported_mode(self) -> None:
+        with patch.object(ce, "_write_event_line") as write_line:
+            with self.assertRaisesRegex(ValueError, "unsupported radiant-catch mode"):
+                ce.emit_radiant_catch(mode="spot", fish_name="青鱼", cast_index=1)  # type: ignore[arg-type]
+        write_line.assert_not_called()
+
 
 class CoastalRadiantEmissionTests(unittest.TestCase):
     def _call_wrapper(self, outcome: fs.CastReelOutcome):
