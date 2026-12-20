@@ -488,6 +488,42 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   flex-shrink: 0;
   padding: 10px var(--mp-page-gutter, 24px);
 }
+/* 统计页宽屏限宽：统计内容列按 1280px 居中后，这里让页头（日报/总览页签）与
+   报告类型工具条（渔获/赶海/捕虫标签栏及右侧操作）对齐同一内容列。
+   页头与工具条仍保持整行，页头毛玻璃背景不受影响。内缩与统计内容区一致：
+   手机（<768px）12px，md 起 24px（因此 768–1179px 比原页头 gutter 的
+   16/20px 各多 4–8px，是对齐内容列带来的有意变化）；手机布局不变。
+   页头规则必须留在 @layer components 内：平台规则（窗口按钮避让 caption）与
+   顶部横幅规则都是同层 !important，未分层的 !important 反而会被它们盖掉。
+   Windows/Linux 的 caption 留白大于内容列对齐值时，右侧以窗口按钮避让为准，
+   此时页头只保证左侧与内容列对齐。 */
+.mp-stats-layout {
+  --mp-stats-inset: 12px;
+}
+@media (min-width: 768px) {
+  .mp-stats-layout {
+    --mp-stats-inset: 24px;
+  }
+}
+.mp-stats-layout > .mp-page-toolbar {
+  padding-inline: max(var(--mp-stats-inset), calc((100% - 1280px) / 2));
+}
+@media (min-width: 768px) {
+  .mp-stats-layout > .mp-page-header {
+    padding-left: max(var(--mp-stats-inset), calc((100% - 1280px) / 2)) !important;
+    padding-right: max(
+      var(--mp-stats-inset),
+      var(--mp-caption-space, 0px),
+      calc((100% - 1280px) / 2)
+    ) !important;
+  }
+  :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page.mp-stats-layout > .mp-page-header {
+    padding-right: max(
+      var(--mp-stats-inset),
+      calc((100% - 1280px) / 2)
+    ) !important;
+  }
+}
 
 /* Shared action primitive: one quiet base, one accent focus, one compact label rule. */
 .mp-action {
@@ -496,7 +532,8 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  --mp-action-size: var(--mp-control-height);
+  height: var(--mp-action-size);
   min-width: 0;
   padding-inline: 9px;
   border: 1px solid transparent;
@@ -522,18 +559,14 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   flex-shrink: 0;
 }
 .mp-action-sm {
-  height: 28px;
+  --mp-action-size: var(--mp-control-sm);
   padding-inline: 8px;
   font-size: 12px;
 }
 .mp-action-icon {
-  width: 32px;
-  min-width: 32px;
+  width: var(--mp-action-size);
+  min-width: var(--mp-action-size);
   padding-inline: 0;
-}
-.mp-action-sm.mp-action-icon {
-  width: 28px;
-  min-width: 28px;
 }
 .mp-action-secondary {
   border-color: var(--color-border);
@@ -580,15 +613,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border-width: 0;
-  }
-}
-@media (max-width: 767px) {
-  .mp-action:not(.mp-action-sm) {
-    height: 36px;
-  }
-  .mp-action-icon:not(.mp-action-sm) {
-    width: 36px;
-    min-width: 36px;
   }
 }
 
@@ -776,18 +800,24 @@ html.dark .mp-tab.active .mp-tab-count {
 
 /* Artideck flat segmented control */
 .mp-segmented {
+  --mp-segment-height: var(--mp-control-sm);
+  /* Include the border and padding in each row, without fixing the height of wrapping groups. */
+  --mp-segment-inset: 3px;
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 2px;
+  padding: calc(var(--mp-segment-inset) - 1px);
   border-radius: var(--radius-md);
   background: var(--color-bg-panel, var(--color-bg-tertiary));
   border: 1px solid var(--color-border);
   gap: 2px;
 }
+.mp-segmented-md {
+  --mp-segment-height: var(--mp-control-height);
+}
 .mp-seg-item,
 .mp-segmented-item {
-  height: 26px;
+  height: calc(var(--mp-segment-height) - 2 * var(--mp-segment-inset));
   padding: 0 10px;
   border-radius: var(--radius-sm);
   font-size: var(--text-body);
@@ -991,7 +1021,6 @@ table.mp-table.mp-table-compact td {
   gap: 4px;
 }
 .mp-weekdays .mp-segmented-item {
-  height: 28px;
   padding-inline: 4px;
 }
 @container (width < 320px) {
@@ -1094,7 +1123,7 @@ table.mp-table.mp-table-compact td {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 36px;
+  height: var(--mp-control-height);
   max-width: 100%;
   padding: 4px;
   border-radius: var(--radius-md);
@@ -1102,6 +1131,10 @@ table.mp-table.mp-table-compact td {
   border: 1px solid var(--color-border);
   overflow: hidden;
   position: relative;
+}
+.mp-rail-sm {
+  height: var(--mp-control-sm);
+  padding-block: 1px;
 }
 .mp-ghost-icon {
   display: inline-flex;
@@ -1269,6 +1302,14 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   line-height: 20px;
   color: var(--color-text-primary);
 }
+::highlight(settings-match) {
+  background-color: var(--mp-selected-border);
+  color: var(--color-text-primary);
+}
+.mp-settings .mp-card-title {
+  font-size: var(--text-reading);
+  font-weight: 600;
+}
 .mp-set-row {
   min-height: 48px;
   padding: 10px 16px;
@@ -1325,6 +1366,13 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   line-height: 1;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+/* Compact pill for dense cards and list rows. */
+.mp-pill-sm {
+  height: 20px;
+  padding: 0 5px;
+  gap: 2px;
+  font-size: var(--text-caption);
 }
 .mp-pill-neutral, .mp-pill.neutral {
   background: var(--color-bg-panel);
@@ -1491,14 +1539,18 @@ html.dark .mp-conn-pill-connecting {
   background: transparent;
   transition: background-color 120ms var(--mp-ease);
 }
+.mp-resize-v:focus-visible::after,
 .mp-resize-v:hover::after,
 .mp-resize-v:active::after {
   background: var(--color-accent);
 }
+.mp-resize-v, .mp-resize-h {
+  touch-action: none;
+}
 .mp-resize-h {
   position: absolute;
   inset-inline: 0;
-  top: -4px;
+  top: 0;
   height: 8px;
   z-index: 20;
   cursor: row-resize;
@@ -1513,6 +1565,7 @@ html.dark .mp-conn-pill-connecting {
   background: transparent;
   transition: background-color 120ms var(--mp-ease);
 }
+.mp-resize-h:focus-visible::after,
 .mp-resize-h:hover::after,
 .mp-resize-h:active::after {
   background: var(--color-accent);
@@ -1933,8 +1986,9 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   justify-content: flex-end;
 }
 
-/* 统计页宽屏限宽：只约束统计滚动区内的内容（顶栏与报告类型切换条不在范围内），
-   沿用原版分组与排布，把整块内容限制在 1280px 并居中，避免 16:9 宽屏下卡片被无限拉宽。
+/* 统计页宽屏限宽：只约束统计滚动区内的内容，沿用原版分组与排布，
+   把整块内容限制在 1280px 并居中，避免 16:9 宽屏下卡片被无限拉宽。
+   页头与报告类型标签栏通过 `.mp-stats-layout` 对齐到同一内容列（见页头/工具条规则）。
    窄屏/手机内容不足 1280px 时仍占满整行，手机布局不变。
    这里用直接子项选择器而不是新增包装层，省掉整棵 JSX 的重排；也就是说统计滚动区
    的每个直接子项都会受限宽约束，以后若在滚动区里加新的直接子项需要留意这一点。 */
@@ -2112,6 +2166,87 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   outline-offset: 2px;
 }
 
+.mp-scale-rail[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+}
+
+/* Lift the surface without moving the native thumb or changing its hit area. */
+.mp-scale-rail[popover]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -10px -16px;
+  pointer-events: none;
+  border-radius: 999px;
+  background: var(--color-bg-panel);
+  box-shadow: var(--mp-shadow-popover), var(--mp-shadow-dialog);
+}
+
+html.dark .mp-scale-rail[popover]::before {
+  background: color-mix(in srgb, var(--color-bg-tertiary) 92%, var(--color-text-primary));
+}
+
+/* Keep the native range hit area, keyboard controls and forced-colors rendering. */
+@media (forced-colors: none) {
+  .mp-scale-rail[popover] .mp-slider:focus-visible { outline: none; }
+  .mp-slider {
+    --slider-rail: color-mix(in srgb, var(--color-switch-off) 55%, transparent);
+    --slider-track: linear-gradient(to right, var(--color-cta-bg) var(--mp-slider-fill), var(--slider-rail) var(--mp-slider-fill));
+    --slider-ring: 3px;
+    --slider-shadow: inset 0 0 0 var(--slider-ring) var(--color-cta-text), 0 0 0 1px var(--color-border);
+    appearance: none;
+    background: transparent;
+    border-radius: var(--radius-md);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html:not([data-mp-motion='off']) .mp-slider {
+      --slider-transition: box-shadow var(--mp-motion-press) var(--mp-ease);
+    }
+  }
+  .mp-slider:enabled:hover { --slider-ring: 2px; }
+  .mp-slider:enabled:active { --slider-ring: 4px; }
+  .mp-scale-rail[popover] .mp-slider {
+    --slider-shadow: inset 0 0 0 3px var(--color-cta-text),
+      0 0 0 6px color-mix(in srgb, var(--color-cta-bg) 20%, transparent);
+  }
+  .mp-slider:disabled { opacity: 0.55; }
+  .mp-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--slider-track);
+  }
+  .mp-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--slider-track);
+  }
+  .mp-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border-radius: 50%;
+    background: var(--color-cta-bg);
+    box-shadow: var(--slider-shadow);
+    transition: var(--slider-transition, none);
+  }
+  .mp-slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-cta-bg);
+    box-shadow: var(--slider-shadow);
+    transition: var(--slider-transition, none);
+  }
+}
+
 /* Paint over the existing border so focus never changes the field's size. */
 :is(.mp-input, .mp-select-trigger, .mp-field):hover:not(:disabled, [aria-disabled="true"], [aria-invalid="true"], :focus) {
   border-color: color-mix(in srgb, var(--color-border-strong) 72%, var(--color-text-primary));
@@ -2243,6 +2378,25 @@ html.dark .mp-cook-tag.is-custom {
   color: var(--color-accent-text);
 }
 
+/* 菜谱状态：点击修改；推算出的状态用虚线框，待确认不加底色 */
+.mp-cook-status {
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.mp-cook-status:hover {
+  border-color: var(--color-border-strong);
+}
+.mp-cook-status.is-unknown {
+  background: transparent;
+  color: var(--color-text-muted);
+  border-color: var(--color-border-strong);
+  border-style: dashed;
+}
+.mp-cook-status.is-inferred {
+  border-style: dashed;
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+
 .mp-cook-ing-chip {
   display: inline-flex;
   align-items: center;
@@ -2282,7 +2436,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
 .mp-cook-l1-head,
 .mp-cook-list-row {
   display: grid;
-  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px 128px 34px;
+  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px;
   align-items: center;
   gap: 14px;
 }
@@ -2290,7 +2444,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   padding: 2px 16px 6px;
 }
 .mp-cook-list-row {
-  grid-template-areas: 'dish app ings buff stamina econ check';
+  grid-template-areas: 'dish app ings buff stamina';
   padding: 10px 16px;
 }
 .mp-cook-list-rows {
@@ -2360,28 +2514,10 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.mp-cook-row-econ {
-  grid-area: econ;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.mp-cook-row-sep {
-  display: none;
-}
-.mp-cook-row-check {
-  grid-area: check;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 @container cooklist (min-width: 1400px) {
   .mp-cook-l1-head,
   .mp-cook-list-row {
-    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px 146px 40px;
+    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px;
     gap: 20px;
     padding-left: 20px;
     padding-right: 20px;
@@ -2464,22 +2600,6 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     justify-content: flex-start;
     flex-shrink: 0;
   }
-  .mp-cook-row-econ {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
-    font-size: var(--text-caption);
-    color: var(--color-text-muted);
-  }
-  .mp-cook-row-sep {
-    display: inline;
-  }
-  .mp-cook-row-check {
-    position: absolute;
-    top: -7px;
-    right: -7px;
-    z-index: 10;
-  }
 }
 @container cooklist (max-width: 479px) {
   .mp-cook-l1-head {
@@ -2494,8 +2614,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     grid-template-areas:
       'dish dish'
       'app ings'
-      'benefit benefit'
-      'econ econ';
+      'benefit benefit';
     align-items: start;
     row-gap: 12px;
     column-gap: 16px;
@@ -2534,26 +2653,6 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     min-width: 72px;
     justify-content: flex-start;
     flex-shrink: 0;
-  }
-  .mp-cook-row-econ {
-    grid-area: econ;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-top: 9px;
-    border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
-    font-size: var(--text-caption);
-    color: var(--color-text-muted);
-  }
-  .mp-cook-row-sep {
-    display: none;
-  }
-  .mp-cook-row-check {
-    position: absolute;
-    top: -7px;
-    right: -7px;
-    z-index: 10;
   }
 }
 

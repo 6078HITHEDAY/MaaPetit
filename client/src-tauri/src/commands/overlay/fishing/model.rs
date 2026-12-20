@@ -444,10 +444,14 @@ impl CoordinatorGuard {
         }
         Some(st.poll(window_exists, now))
     }
-    pub(super) fn wait(&self, wait_duration: Duration) {
+    pub(super) fn wait(&self, wait_duration: Duration, window_exists: bool) {
         let (lock, cvar) = state_pair();
         let st = lock.lock().unwrap();
-        if st.can_wait() {
+        // Config changes and shutdown signal this same condvar under the state lock.
+        // A parked harvest listener needs no periodic window lookup.
+        if st.harvest_standby(window_exists) {
+            drop(cvar.wait(st).unwrap());
+        } else if st.can_wait() {
             let _ = cvar.wait_timeout(st, wait_duration);
         }
     }
@@ -490,7 +494,19 @@ impl OverlayState {
         }
     }
 
+    fn harvest_standby(&self, window_exists: bool) -> bool {
+        self.options.enabled
+            && self.options.watch_harvest
+            && !self.options.visible
+            && (!window_exists || (self.window_is_hidden && !self.needs_config_emit(false)))
+            && self.can_wait()
+            && self.destroying_since.is_none()
+    }
+
     fn should_poll(&self, window_exists: bool, tick: u32) -> bool {
+        if self.harvest_standby(window_exists) {
+            return false;
+        }
         // 隐藏/未建窗时本就按 220ms 休眠，每轮直接探测游戏窗口，避免 220ms*4=880ms 双重降频
         self.wakeup_requested
             || self.shutdown
@@ -529,7 +545,9 @@ impl OverlayState {
         };
 
         let is_dynamic_island = self.options.ui_mode == "dynamic-island";
-        let island_telemetry_active = visible_now && is_dynamic_island;
+        // Resident catches must be able to wake a hidden island without creating a WebView.
+        let island_telemetry_active = is_dynamic_island
+            && (visible_now || (self.options.enabled && self.options.watch_harvest));
         let island_orb_hit = if is_dynamic_island
             && self.geometry.has_measured_size
             && self.geometry.resolved.css_width <= 170.0
@@ -1173,6 +1191,9 @@ impl OverlayState {
         }
         if !self.options.enabled {
             return !window_exists;
+        }
+        if self.options.watch_harvest && self.options.ui_mode == "dynamic-island" {
+            return false;
         }
         if !self.options.visible {
             return !window_exists || (self.window_is_hidden && !self.needs_config_emit(false));

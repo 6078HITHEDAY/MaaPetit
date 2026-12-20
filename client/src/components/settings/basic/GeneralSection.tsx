@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
@@ -11,6 +12,7 @@ import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { AggregatorSection } from './AggregatorSection';
 
 export function GeneralSection() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     multiAccountStats,
@@ -103,14 +105,11 @@ export function GeneralSection() {
   return (
     <section id="section-startup" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.startup')}</h2>
-      <div className="mp-card">
-        <div className="mp-card-head">
-          <h3 className="mp-card-title">{t('settings.cards.startupTray')}</h3>
-        </div>
+      <div hidden={!show('settings.autoStart', 'settings.autoStartInstance', 'settings.autoRunOnLaunch', 'settings.minimizeToTray')} className="mp-card">
 
         <div>
           {isTauri() && (
-            <div className="mp-set-row">
+            <div hidden={!show('settings.autoStart')} className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
                   <span>{t('settings.autoStart')}</span>
@@ -119,6 +118,7 @@ export function GeneralSection() {
               </div>
               <div className="mp-set-row-right">
                 <SwitchButton
+                  ariaLabel={t('settings.autoStart')}
                   value={autoStartEnabled}
                   onChange={handleAutoStartToggle}
                   disabled={autoStartLoading}
@@ -127,7 +127,7 @@ export function GeneralSection() {
             </div>
           )}
 
-          <div className="mp-set-row">
+          <div hidden={!show('settings.autoStartInstance')} className="mp-set-row">
             <div className="mp-set-row-left">
               <div className="mp-set-row-label">
                 <span>{t('settings.autoStartInstance')}</span>
@@ -157,7 +157,7 @@ export function GeneralSection() {
             </div>
           </div>
 
-          <div className="mp-set-row !pl-8">
+          <div hidden={!show('settings.autoRunOnLaunch')} className="mp-set-row !pl-8">
             <div className="mp-set-row-left">
               <div className={clsx('mp-set-row-label', !autoStartInstanceId && '!text-text-muted')}>
                 <span>{t('settings.autoRunOnLaunch')}</span>
@@ -166,6 +166,7 @@ export function GeneralSection() {
             </div>
             <div className="mp-set-row-right">
               <SwitchButton
+                ariaLabel={t('settings.autoRunOnLaunch')}
                 value={autoRunOnLaunch}
                 onChange={(v) => setAutoRunOnLaunch(v)}
                 disabled={!autoStartInstanceId}
@@ -174,7 +175,7 @@ export function GeneralSection() {
           </div>
 
           {isTauri() && (
-            <div className="mp-set-row">
+            <div hidden={!show('settings.minimizeToTray')} className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
                   <span>{t('settings.minimizeToTray')}</span>
@@ -182,16 +183,13 @@ export function GeneralSection() {
                 </div>
               </div>
               <div className="mp-set-row-right">
-                <SwitchButton value={minimizeToTray} onChange={(v) => setMinimizeToTray(v)} />
+                <SwitchButton ariaLabel={t('settings.minimizeToTray')} value={minimizeToTray} onChange={(v) => setMinimizeToTray(v)} />
               </div>
             </div>
           )}
         </div>
       </div>
-      <div className="mp-card">
-        <div className="mp-card-head">
-          <h3 className="mp-card-title">{t('settings.cards.accountAndCommunity')}</h3>
-        </div>
+      <div hidden={!show('settings.multiAccountStats')} className="mp-card">
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
@@ -208,7 +206,7 @@ export function GeneralSection() {
           </div>
         </div>
       </div>
-      <AggregatorSection embedded />
+      {show('settings.aggregatorSource.title') && <AggregatorSection embedded />}
     </section>
   );
 }

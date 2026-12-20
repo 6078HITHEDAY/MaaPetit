@@ -377,6 +377,7 @@ fn push_log_entry(buf: &mut TelemetryBuffer, entry: serde_json::Value) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PacketKind {
+    Harvest,
     State,
     Log,
     Ignored,
@@ -391,6 +392,7 @@ fn ingest_udp_packet(
     };
     let kind = val.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     match kind {
+        "harvest" => (PacketKind::Harvest, Some(val)),
         "state" => {
             buf.latest_state = Some(val.clone());
             (PacketKind::State, Some(val))
@@ -466,6 +468,13 @@ fn ensure_udp_receiver_running(app: &AppHandle) {
                             // Tauri v2 中 `WebviewWindow::emit` 默认广播给所有 WebView；
                             // 这里使用 `emit_to` 按窗口标签定向投递，避免双窗同开时重复触发双倍渲染。
                             match kind {
+                                PacketKind::Harvest => {
+                                    if send_island {
+                                        let _ = app_handle.emit_to("main", "harvest-island", &payload);
+                                    }
+                                    // Ephemeral scene data does not belong in debug traces.
+                                    continue;
+                                }
                                 PacketKind::State => {
                                     if send_debug
                                         && app_handle
@@ -693,11 +702,7 @@ fn ensure_tracker_running(app: &AppHandle) {
             let mut z_order = super::z_order::Tracker::default();
 
             while !stop_flag.load(Ordering::Acquire) {
-                let Some(window) = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-                    break;
-                };
-
-                let (enabled, visible, dragging, locked, header_px, hidden_by_min, island) = {
+                let (enabled, visible, dragging, locked, header_px, mut hidden_by_min, island) = {
                     let st = state_lock().lock().unwrap();
                     (
                         st.options.enabled,
@@ -714,9 +719,19 @@ fn ensure_tracker_running(app: &AppHandle) {
                     break;
                 }
 
-                // 每 ~220ms 跟踪一次游戏窗口位置、可用区域缩放与最小化状态
-                if tick.is_multiple_of(4) && !dragging {
+                // Hidden windows have no hit testing or Z-order work between anchor checks.
+                let check_anchor = tick.is_multiple_of(4) && !dragging;
+                tick = tick.wrapping_add(1);
+                if hidden_by_min && !check_anchor {
+                    std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));
+                    continue;
+                }
+                let Some(window) = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL) else {
+                    break;
+                };
+                if check_anchor {
                     reposition_overlay_window(&window, false);
+                    hidden_by_min = state_lock().lock().unwrap().hidden_by_minimize;
                 }
 
                 #[cfg(windows)]
@@ -731,7 +746,6 @@ fn ensure_tracker_running(app: &AppHandle) {
                     area.update(&window, dragging, locked, header_px, &mut last_ignore);
                 }
 
-                tick = tick.wrapping_add(1);
                 std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));
             }
         })
@@ -1168,6 +1182,15 @@ mod tests {
         );
         assert_eq!(st.options.header_height, 40.0);
         assert_eq!(st.geometry.header_height_px(), 60);
+    }
+
+    #[test]
+    fn harvest_does_not_replace_fishing_telemetry() {
+        let mut buf = TelemetryBuffer::default();
+        let (kind, _) = ingest_udp_packet(&mut buf, br#"{"kind":"harvest","scene":"insect"}"#);
+        assert_eq!(kind, PacketKind::Harvest);
+        assert!(buf.latest_state.is_none());
+        assert!(buf.logs.is_empty());
     }
 
     #[test]

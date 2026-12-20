@@ -1,3 +1,4 @@
+import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { PageFrame, PageHeader, PageToolbar } from '@/components/ui/PageFrame';
 import { migrateSharedTab } from '@/utils/spotFishingMigration';
 import {
@@ -9,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -31,15 +31,14 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
+import { useDropdownPosition } from '@/components/ui/SelectDropdown';
+import { useMenuNavigation } from '@/components/ui/useMenuNavigation';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import {
-  generateId,
-  initializeAllOptionValues,
   isBackgroundModeEnabled,
   isTaskBackgroundAllowed,
   isTaskCompatible,
-  sanitizeOptionValues,
 } from '@/stores/helpers';
 import { TaskList, AddTaskPanel, LogsPanel } from '@/components';
 import { EmptyInstanceGuide } from '@/components/TaskList';
@@ -56,7 +55,6 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { getInterfaceLangKey } from '@/i18n';
 import { resolveI18nText } from '@/services/contentResolver';
 import { isTaskAvailable } from '@/utils/developerTasks';
-import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
 import { stripPlaintextSecretsForDegradedImport } from '@/utils/lockedSecrets';
 import {
   exportFileWithToast,
@@ -64,9 +62,8 @@ import {
   getImportErrorType,
   importTabConfigFromClipboard,
   importTabConfigFromFile,
+  materializeImportedTabTasks,
 } from '@/utils/tabExportImport';
-import { getAllMxuSpecialTasks, getAllMxuSpecialTasksOptions } from '@/types/specialTasks';
-import type { SavedTask } from '@/types/config';
 import type { PresetItem } from '@/types/interface';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useShell } from './ShellContext';
@@ -176,7 +173,7 @@ export function FlowQuickPickMenu({
             onMouseDown={(e) => {
               if (e.button === 1 && canClose) e.preventDefault();
             }}
-            onContextMenu={onContextMenu ? (e) => onContextMenu(e, inst.id) : undefined}
+            onContextMenu={!isClosing && onContextMenu ? (e) => onContextMenu(e, inst.id) : undefined}
             onAuxClick={(e) => {
               if (e.button !== 1 || !canClose) return;
               e.preventDefault();
@@ -194,6 +191,7 @@ export function FlowQuickPickMenu({
             <button
               type="button"
               role="menuitem"
+              disabled={isClosing}
               onClick={() => onSelect(inst.id)}
               className="flex-1 min-w-0 h-full px-1.5 text-left text-reading flex items-center gap-2 rounded-xs"
             >
@@ -206,6 +204,7 @@ export function FlowQuickPickMenu({
             {canClose && (
               <button
                 type="button"
+                role="menuitem"
                 data-testid={`quick-pick-close-${inst.id}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -231,6 +230,7 @@ function resolvePresetIcon(preset: PresetItem): string {
   const name = preset.name.toLowerCase();
   const icon = preset.icon?.toLowerCase();
   if (name.includes('daily') || icon === 'gift') return GAME_ICONS.gift;
+  if (name === 'coastalfishing') return GAME_ICONS.shell;
   if (name.includes('bazaar') || name.includes('bridge')) return GAME_ICONS.starsea;
   if (name.includes('fish') || icon === 'fish' || icon === 'compass') return GAME_ICONS.fish;
   if (name.includes('cook')) return GAME_ICONS.dish;
@@ -328,9 +328,7 @@ export function DesktopMainWorkspace() {
 
   const [railOverflow, setRailOverflow] = useState(false);
   const [addFlowOpen, setAddFlowOpen] = useState(false);
-  const [addFlowPos, setAddFlowPos] = useState({ top: 56, left: 200 });
   const [quickPickOpen, setQuickPickOpen] = useState(false);
-  const [quickPickPos, setQuickPickPos] = useState({ top: 56, left: 200 });
   const [flowRevealToken, setFlowRevealToken] = useState(0);
   const [showRecentlyClosed, setShowRecentlyClosed] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -454,125 +452,52 @@ export function DesktopMainWorkspace() {
     }
   }, [railOverflow, quickPickOpen]);
 
-  // Close popovers on outside click / Escape
+  const closeAddFlow = useCallback(() => setAddFlowOpen(false), []);
+  const closeQuickPick = useCallback(() => setQuickPickOpen(false), []);
+  const { position: addFlowPos } = useDropdownPosition({
+    open: addFlowOpen && !isMobile,
+    triggerRef: addFlowBtnRef,
+    menuRef: addFlowMenuRef,
+    onClose: closeAddFlow,
+    minWidth: 280,
+    maxMenuHeight: Infinity,
+    align: 'start',
+  });
+  const { position: quickPickPos } = useDropdownPosition({
+    open: quickPickOpen && !isMobile,
+    triggerRef: quickPickBtnRef,
+    menuRef: quickPickMenuRef,
+    onClose: closeQuickPick,
+    minWidth: 240,
+    maxMenuHeight: 300,
+    align: 'start',
+  });
+  const navigateAddFlow = useMenuNavigation(!!addFlowPos, addFlowMenuRef, addFlowBtnRef, closeAddFlow);
+  const navigateQuickPick = useMenuNavigation(!!quickPickPos, quickPickMenuRef, quickPickBtnRef, closeQuickPick);
+
+  // Clamp only the displayed height. Enlarging the window restores the user's preference.
+  const [viewportHeight, setViewportHeight] = useState(() =>
+    typeof window === 'undefined' ? 800 : window.innerHeight,
+  );
   useEffect(() => {
-    if (!addFlowOpen && !quickPickOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        addFlowOpen &&
-        !addFlowMenuRef.current?.contains(target) &&
-        !addFlowBtnRef.current?.contains(target)
-      ) {
-        setAddFlowOpen(false);
-      }
-      if (
-        quickPickOpen &&
-        !quickPickMenuRef.current?.contains(target) &&
-        !quickPickBtnRef.current?.contains(target)
-      ) {
-        setQuickPickOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setAddFlowOpen(false);
-        setQuickPickOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [addFlowOpen, quickPickOpen]);
-
-  const handleQueueResizePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      const startX = event.clientX;
-      const startWidth = effectiveQueueWidth;
-      const onMove = (moveEvt: PointerEvent) => {
-        const delta = moveEvt.clientX - startX;
-        const next = Math.max(
-          MIN_QUEUE_WIDTH,
-          Math.min(maxAllowedQueueWidth, Math.round(startWidth + delta)),
-        );
-        setQueueWidth(next);
-      };
-      const onUp = (upEvt: PointerEvent) => {
-        const delta = upEvt.clientX - startX;
-        const next = Math.max(
-          MIN_QUEUE_WIDTH,
-          Math.min(maxAllowedQueueWidth, Math.round(startWidth + delta)),
-        );
-        setQueueWidth(next);
-        try {
-          window.localStorage.setItem(QUEUE_WIDTH_STORAGE_KEY, String(next));
-        } catch {}
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    },
-    [effectiveQueueWidth, maxAllowedQueueWidth],
-  );
-
-  const handleLogsResizePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      const startY = event.clientY;
-      const startHeight = logsHeight;
-      const maxH = Math.min(MAX_LOGS_HEIGHT, Math.round(window.innerHeight * 0.6));
-      const onMove = (moveEvt: PointerEvent) => {
-        const delta = startY - moveEvt.clientY;
-        const next = Math.max(MIN_LOGS_HEIGHT, Math.min(maxH, Math.round(startHeight + delta)));
-        setLogsHeight(next);
-      };
-      const onUp = (upEvt: PointerEvent) => {
-        const delta = startY - upEvt.clientY;
-        const next = Math.max(MIN_LOGS_HEIGHT, Math.min(maxH, Math.round(startHeight + delta)));
-        setLogsHeight(next);
-        try {
-          window.localStorage.setItem(LOGS_HEIGHT_STORAGE_KEY, String(next));
-        } catch {}
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    },
-    [logsHeight],
-  );
-
-  const handleResetQueueWidth = useCallback(() => {
-    setQueueWidth(DEFAULT_QUEUE_WIDTH);
-    try {
-      window.localStorage.setItem(QUEUE_WIDTH_STORAGE_KEY, String(DEFAULT_QUEUE_WIDTH));
-    } catch {}
+    const onResize = () => setViewportHeight(window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
+  const maxLogsHeight = Math.min(MAX_LOGS_HEIGHT, Math.round(viewportHeight * 0.6));
+  const effectiveLogsHeight = Math.min(logsHeight, maxLogsHeight);
 
-  const handleResetLogsHeight = useCallback(() => {
-    setLogsHeight(DEFAULT_LOGS_HEIGHT);
+  function saveSize(key: string, value: number) {
     try {
-      window.localStorage.setItem(LOGS_HEIGHT_STORAGE_KEY, String(DEFAULT_LOGS_HEIGHT));
+      window.localStorage.setItem(key, String(value));
     } catch {}
-  }, []);
+  }
 
   const handleOpenAddFlowMenu = () => {
     setShowRecentlyClosed(false);
     if (addFlowOpen) {
       setAddFlowOpen(false);
       return;
-    }
-    const rect = addFlowBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setAddFlowPos({
-        top: Math.round(rect.bottom + 6),
-        left: Math.min(Math.round(rect.left), Math.max(12, window.innerWidth - 292)),
-      });
     }
     setQuickPickOpen(false);
     setAddFlowOpen(true);
@@ -582,13 +507,6 @@ export function DesktopMainWorkspace() {
     if (quickPickOpen) {
       setQuickPickOpen(false);
       return;
-    }
-    const rect = quickPickBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setQuickPickPos({
-        top: Math.round(rect.bottom + 6),
-        left: Math.min(Math.round(rect.left), Math.max(12, window.innerWidth - 252)),
-      });
     }
     setAddFlowOpen(false);
     setQuickPickOpen(true);
@@ -620,33 +538,11 @@ export function DesktopMainWorkspace() {
       const { tabName } = result;
       const migration = migrateSharedTab(result.payload, useAppStore.getState());
       const { payload } = migration;
-      const specialTaskDefs = getAllMxuSpecialTasks().map((item) => item.taskDef);
-      const specialTaskOptions = getAllMxuSpecialTasksOptions();
-      const mergedDefs = [...projectInterface.task, ...specialTaskDefs];
-      const mergedOptions = { ...projectInterface.option, ...specialTaskOptions };
-      const importedTasks = payload.selectedTasks
-        .map((task) => {
-          const taskDef = mergedDefs.find((d) => d.name === task.taskName);
-          if (!taskDef) return null;
-          const defaultValues =
-            taskDef.option && mergedOptions
-              ? initializeAllOptionValues(taskDef.option, mergedOptions)
-              : {};
-          const cleanedValues = mergedOptions
-            ? decryptPasswordOptionValues(
-                sanitizeOptionValues(task.optionValues, mergedOptions),
-                mergedOptions,
-                projectName,
-              )
-            : {};
-          return {
-            ...task,
-            id: generateId(),
-            optionValues: { ...defaultValues, ...cleanedValues },
-            expanded: true,
-          };
-        })
-        .filter((task): task is SavedTask & { expanded: boolean } => task !== null);
+      const { tasks: importedTasks, mergedOptions } = materializeImportedTabTasks(
+        payload.selectedTasks,
+        projectInterface,
+        projectName,
+      );
 
       const degradedImport =
         useAppStore.getState().lockedSecrets.length > 0
@@ -1089,6 +985,7 @@ export function DesktopMainWorkspace() {
                         ref={quickPickBtnRef}
                         type="button"
                         onClick={handleOpenQuickPick}
+                        aria-haspopup="menu"
                         aria-expanded={quickPickOpen}
                         aria-label={t('redesign.nav.instances', '切换自动流')}
                         data-mp-tooltip={t('redesign.nav.instances', '切换自动流')}
@@ -1107,6 +1004,7 @@ export function DesktopMainWorkspace() {
                 icon={<Plus className="size-4" />}
                 ariaLabel={t('redesign.nav.newInstance')}
                 tooltip={t('redesign.nav.newInstance')}
+                aria-haspopup="menu"
                 aria-expanded={addFlowOpen}
                 onClick={handleOpenAddFlowMenu}
               />
@@ -1233,14 +1131,18 @@ export function DesktopMainWorkspace() {
 
         {/* Draggable vertical queue resize handle (Chapter 8: 8px hit-area, 2px blue hover guide, double-click reset) */}
         {hasQueue && !isNarrowSplit && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t('taskList.title', '调整队列宽度')}
-            data-mp-tooltip={t('preset.resizeQueueHint')}
-            onPointerDown={handleQueueResizePointerDown}
-            onDoubleClick={handleResetQueueWidth}
-            className="mp-resize-v"
+          <ResizeHandle
+            orientation="vertical"
+            label={t('taskList.title', '调整队列宽度')}
+            hint={t('preset.resizeQueueHint')}
+            value={effectiveQueueWidth}
+            min={MIN_QUEUE_WIDTH}
+            max={maxAllowedQueueWidth}
+            defaultValue={DEFAULT_QUEUE_WIDTH}
+            onChange={(width, commit) => {
+              setQueueWidth(width);
+              if (commit) saveSize(QUEUE_WIDTH_STORAGE_KEY, width);
+            }}
           />
         )}
 
@@ -1281,22 +1183,42 @@ export function DesktopMainWorkspace() {
         drawerMode
         drawerOpen={logsOpen}
         onToggleDrawer={toggleLogs}
-        drawerHeight={logsHeight}
-        onResizeDrawerPointerDown={handleLogsResizePointerDown}
-        onResetDrawerHeight={handleResetLogsHeight}
+        drawerHeight={effectiveLogsHeight}
+        resizeHandle={
+          <ResizeHandle
+            orientation="horizontal"
+            label={t('logs.title')}
+            hint={t('logs.resizeHeightHint')}
+            value={effectiveLogsHeight}
+            min={Math.min(MIN_LOGS_HEIGHT, maxLogsHeight)}
+            max={maxLogsHeight}
+            defaultValue={DEFAULT_LOGS_HEIGHT}
+            onChange={(height, commit) => {
+              setLogsHeight(height);
+              if (commit) saveSize(LOGS_HEIGHT_STORAGE_KEY, height);
+            }}
+          />
+        }
       />
         </>
       )}
 
       {/* Single-level + 新建自动流 dropdown (Chapter 8 m1-14: blank + presets + clipboard/TXT import) */}
       {!isMobile &&
-        addFlowOpen &&
+        addFlowOpen && addFlowPos &&
         createPortal(
           <div
             ref={addFlowMenuRef}
             role="menu"
-            style={{ top: addFlowPos.top, left: addFlowPos.left }}
-            className="fixed z-[160] w-[280px] max-h-[75vh] overflow-y-auto rounded-md border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
+            onKeyDown={navigateAddFlow}
+            style={{
+              top: addFlowPos.top,
+              bottom: addFlowPos.bottom,
+              left: addFlowPos.left,
+              width: addFlowPos.width,
+              maxHeight: `min(75vh, ${addFlowPos.maxHeight}px)`,
+            }}
+            className="fixed z-[160] overflow-y-auto rounded-md border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
           >
             <button
               type="button"
@@ -1380,13 +1302,20 @@ export function DesktopMainWorkspace() {
 
       {/* Overflow quick-pick dropdown */}
       {!isMobile &&
-        quickPickOpen &&
+        quickPickOpen && quickPickPos &&
         createPortal(
           <div
             ref={quickPickMenuRef}
             role="menu"
-            style={{ top: quickPickPos.top, left: quickPickPos.left }}
-            className="fixed z-[160] w-[240px] max-h-[300px] overflow-y-auto rounded-md border border-border bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
+            onKeyDown={navigateQuickPick}
+            style={{
+              top: quickPickPos.top,
+              bottom: quickPickPos.bottom,
+              left: quickPickPos.left,
+              width: quickPickPos.width,
+              maxHeight: quickPickPos.maxHeight,
+            }}
+            className="fixed z-[160] overflow-y-auto rounded-md border border-border bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
           >
             <FlowQuickPickMenu
               instances={instances}

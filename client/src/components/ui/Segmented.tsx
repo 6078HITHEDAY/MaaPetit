@@ -1,4 +1,5 @@
-import { useRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { useRef, type KeyboardEvent, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { findNextEnabledOptionIndex } from './SelectDropdown';
 import clsx from 'clsx';
 import { SelectionIndicator } from './SelectionIndicator';
 
@@ -52,6 +53,23 @@ export function Segmented<T extends string>({
 }: SegmentedProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const isTabs = semantic === 'tabs';
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const selected = options.findIndex(option => !option.disabled && option.value === value);
+  const tabStop = selected >= 0 ? selected : options.findIndex(option => !option.disabled);
+
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+    const { key } = event;
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    const step = key === 'ArrowLeft' || key === 'End' ? -1 : 1;
+    const start = key === 'Home' ? 0 : key === 'End' ? options.length - 1 : index + step;
+    const next = findNextEnabledOptionIndex(options, start, step);
+    if (next < 0) return;
+    buttons.current[next]?.focus();
+    if (options[next].value !== value) onChange(options[next].value);
+  }
+
   return (
     <div
       ref={containerRef}
@@ -59,6 +77,7 @@ export function Segmented<T extends string>({
       aria-label={ariaLabel}
       className={clsx(
         'mp-segmented',
+        size === 'md' && 'mp-segmented-md',
         'mp-has-selection-indicator',
         className,
       )}
@@ -68,11 +87,14 @@ export function Segmented<T extends string>({
         activeKey={value}
         variant="segmented"
       />
-      {options.map((option) => {
+      {options.map((option, index) => {
         const active = option.value === value;
         return (
           <button
             key={option.value}
+            ref={node => { buttons.current[index] = node; }}
+            tabIndex={isTabs ? (index === tabStop ? 0 : -1) : undefined}
+            onKeyDown={isTabs ? event => navigate(event, index) : undefined}
             type="button"
             role={isTabs ? 'tab' : undefined}
             aria-selected={isTabs ? active : undefined}
@@ -86,7 +108,7 @@ export function Segmented<T extends string>({
             }}
             className={clsx(
               'mp-seg-item relative z-[1]',
-              size === 'sm' ? '!h-6 !px-2.5 !text-xs' : '!h-7 !px-3 !text-reading',
+              size === 'sm' ? '!px-2.5 !text-xs' : '!px-3 !text-reading',
               active && 'active is-active text-text-primary',
               option.disabled && 'opacity-45 cursor-not-allowed',
             )}

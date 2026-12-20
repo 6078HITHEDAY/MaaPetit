@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { Slider } from '@/components/ui/Slider';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +25,7 @@ const DEBUG_OVERLAY_POSITIONS: readonly DebugOverlayPosition[] = [
 ];
 
 export function DebugSection() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     projectInterface,
@@ -128,11 +130,8 @@ export function DebugSection() {
   return (
     <section id="section-debug" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.debug')}</h2>
-      <div className="mp-card">
-        <div className="mp-card-head">
-          <h3 className="mp-card-title">{t('settings.cards.devSwitches')}</h3>
-        </div>
-        <div className="mp-set-row">
+      <div hidden={!show('debug.devMode', 'debug.saveDraw', 'debug.videoPreview', 'debug.saveReplay')} className="mp-card">
+        <div hidden={!show('debug.devMode')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('debug.devMode')}</span>
@@ -140,10 +139,10 @@ export function DebugSection() {
             </div>
           </div>
           <div className="mp-set-row-right">
-            <SwitchButton value={devMode} onChange={(v) => setDevMode(v)} />
+            <SwitchButton ariaLabel={t('debug.devMode')} value={devMode} onChange={(v) => setDevMode(v)} />
           </div>
         </div>
-        <div className="mp-set-row">
+        <div hidden={!show('debug.saveDraw')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('debug.saveDraw')}</span>
@@ -151,14 +150,14 @@ export function DebugSection() {
             </div>
           </div>
           <div className="mp-set-row-right">
-            <SwitchButton value={saveDraw} onChange={(v) => setSaveDraw(v)} />
+            <SwitchButton ariaLabel={t('debug.saveDraw')} value={saveDraw} onChange={(v) => setSaveDraw(v)} />
           </div>
         </div>
         <TaskVideoSettings devMode={devMode} />
       </div>
       {/* 独立调试信息悬浮窗（桌面端专属；仅 Windows 支持） */}
       {isTauri() && backendOS === 'windows' && (
-        <div className="mp-card">
+        <div hidden={!show('debug.debugOverlayTitle')} className="mp-card">
           <div className="mp-set-row">
             <div className="mp-set-row-left">
               <div className="mp-set-row-label">
@@ -168,6 +167,7 @@ export function DebugSection() {
             </div>
             <div className="mp-set-row-right">
               <SwitchButton
+                ariaLabel={t('debug.debugOverlayTitle')}
                 value={debugOverlay.enabled}
                 onChange={(v) => setDebugOverlay({ enabled: v })}
               />
@@ -181,7 +181,7 @@ export function DebugSection() {
                     {t('debug.island')}
                   </span>
                 </div>
-                <SwitchButton value={!!debugOverlay.island} onChange={(island) => setDebugOverlay({ island })} />
+                <SwitchButton ariaLabel={t('debug.island')} value={!!debugOverlay.island} onChange={(island) => setDebugOverlay({ island })} />
               </div>
               {debugOverlay.island && <>
                 <div className="flex items-center justify-between gap-3">
@@ -323,6 +323,7 @@ export function DebugSection() {
                   <HelpTip alwaysVisible content={t('debug.debugOverlayShowDetailHint')} />
                 </div>
                 <SwitchButton
+                  ariaLabel={t('debug.debugOverlayShowDetail')}
                   value={debugOverlay.showDetailLogs}
                   onChange={(v) => setDebugOverlay({ showDetailLogs: v })}
                 />
@@ -337,6 +338,7 @@ export function DebugSection() {
                   <HelpTip alwaysVisible content={t('debug.debugOverlayLockHint')} />
                 </div>
                 <SwitchButton
+                  ariaLabel={t('debug.debugOverlayLock')}
                   value={debugOverlay.clickThroughLocked}
                   onChange={(v) => setDebugOverlay({ clickThroughLocked: v })}
                 />
@@ -347,7 +349,7 @@ export function DebugSection() {
       )}
 
       {/* 版本、系统与路径信息 */}
-      <div className="mp-card">
+      <div hidden={!show('settings.cards.envDiagnostics', 'debug.maafwVersion', 'debug.systemInfo')} className="mp-card">
         <div className="mp-card-head">
           <h3 className="mp-card-title">{t('settings.cards.envDiagnostics')}</h3>
           {tauriRuntime && (

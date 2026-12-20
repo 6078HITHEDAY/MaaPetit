@@ -315,6 +315,7 @@
     "custom_action_param": {
       "max_catches": 0,
       "bite_timeout": 20.0,
+      "fast_bite": false,
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
@@ -336,6 +337,18 @@
     "action": "Custom",
     "custom_action": "maapetit.recipe_explore",
     "timeout": 7200000
+  },
+  "MaaPetit_CookingInventoryScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.cooking_inventory_scan",
+    "timeout": 900000
+  },
+  "MaaPetit_CookingRecipeScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.cooking_recipe_scan",
+    "timeout": 1200000
   },
   "MaaPetit_AutoCook": {
     "recognition": "DirectHit",

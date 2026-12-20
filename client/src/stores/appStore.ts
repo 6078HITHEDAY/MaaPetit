@@ -1,5 +1,6 @@
 import { migrateSpotFlow } from '@/utils/spotFishingMigration';
-import { beginDelivery, finishDelivery } from '@/utils/notificationDeliveryHistory';
+import { currentWeixin, subscribeWeixin } from '@/utils/weixinSession';
+import { beginDelivery, finishDelivery, reconcileTests, testKey } from '@/utils/notificationDeliveryHistory';
 import i18n, { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
 import { toast } from 'sonner';
 import {
@@ -14,7 +15,6 @@ import {
   LEGACY_PREACTION_INDEX_PREFIX,
   LEGACY_PREACTION_KEY,
   makeLegacyChannelId,
-  parseLegacyChannelIndex,
   remapLegacyChannelIds,
   stripLockedSecretsFromInstance,
   stripLockedSecretsFromPreAction,
@@ -88,6 +88,11 @@ import {
   getPretaskItem,
   resolveCompatTaskDef,
 } from '@/types/pretasks';
+import {
+  isStartGameTaskName,
+  normalizeLegacyTaskName,
+  START_GAME_TASK_NAME,
+} from '@/utils/startGameTask';
 import {
   loadExternalNotificationSettings,
   serializeExternalNotificationSettings,
@@ -1082,8 +1087,13 @@ export const useAppStore = create<AppState>()(
       const newTasks: SelectedTask[] = [];
 
       for (const presetTask of preset.task) {
-        const prerequisite = getPretaskItems(pi).find((item) => item.name === presetTask.name || pretaskName(item) === presetTask.name);
-        const taskDef = pi.task.find((t) => t.name === presetTask.name) || (prerequisite ? buildPretaskDef(prerequisite) : undefined);
+        const normalizedName = normalizeLegacyTaskName(presetTask.name);
+        const prerequisite = getPretaskItems(pi).find(
+          (item) => item.name === presetTask.name || pretaskName(item) === presetTask.name,
+        );
+        const taskDef =
+          pi.task.find((t) => t.name === normalizedName) ||
+          (prerequisite ? buildPretaskDef(prerequisite) : undefined);
         if (!taskDef) {
           loggers.task.warn(
             `[applyPreset] Task "${presetTask.name}" referenced in preset "${presetName}" not found in project interface and will be skipped.`,
@@ -1570,6 +1580,17 @@ export const useAppStore = create<AppState>()(
       const snapshotTaskNames = new Set(config.interfaceTaskSnapshot || []);
 
       // 检测新增任务（相比快照）并与已保存的 newTaskNames 合并
+      const hadLegacyStartGame =
+        config.instances.some((inst) =>
+          inst.tasks.some((t) => isStartGameTaskName(t.taskName) && t.taskName !== START_GAME_TASK_NAME),
+        ) ||
+        (config.recentlyClosed || []).some((rc) =>
+          rc.tasks.some((t) => isStartGameTaskName(t.taskName) && t.taskName !== START_GAME_TASK_NAME),
+        );
+      if (hadLegacyStartGame) {
+        snapshotTaskNames.add(START_GAME_TASK_NAME);
+      }
+
       const savedNewTaskNames = new Set(config.newTaskNames || []);
       const detectedNewTaskNames: string[] = [];
       if (pi) {
@@ -1610,8 +1631,14 @@ export const useAppStore = create<AppState>()(
         inst.tasks.every((task) => task.taskName === 'exploration' || !task.enabled) &&
         !inst.schedulePolicies?.length && !inst.preActions?.length && !inst.preAction
       )).map(migrateFlow).map((inst) => {
+        const normalizedTasks = inst.tasks.map((t) => {
+          const taskName = normalizeLegacyTaskName(t.taskName);
+          return taskName === t.taskName ? t : { ...t, taskName };
+        });
         // 记录被过滤掉的无效任务
-        const invalidTasks = inst.tasks.filter((t) => t.taskName !== 'exploration' && !validTaskNames.has(t.taskName));
+        const invalidTasks = normalizedTasks.filter(
+          (t) => t.taskName !== 'exploration' && !validTaskNames.has(t.taskName),
+        );
         if (invalidTasks.length > 0) {
           loggers.config.warn(
             `实例 "${inst.name}" 中有 ${invalidTasks.length} 个无效任务被移除:`,
@@ -1621,7 +1648,7 @@ export const useAppStore = create<AppState>()(
 
         // 恢复已保存的任务，过滤掉无效任务（taskName 在 interface 或 MXU
         // 特殊任务中不存在的），并清理已删除的 option
-        const savedTasks: SelectedTask[] = inst.tasks
+        const savedTasks: SelectedTask[] = normalizedTasks
           .filter((t) => validTaskNames.has(t.taskName))
           .map((t) => {
             // MXU 特殊任务使用独立的选项系统，直接保留其
@@ -1950,14 +1977,16 @@ export const useAppStore = create<AppState>()(
         },
         recentlyClosed: (config.recentlyClosed || []).map(migrateFlow).map((rc) => ({
           ...rc,
-          tasks: rc.tasks.map((t) =>
-            isMxuSpecialTask(t.taskName)
-              ? t
+          tasks: rc.tasks.map((t) => {
+            const taskName = normalizeLegacyTaskName(t.taskName);
+            return isMxuSpecialTask(taskName)
+              ? { ...t, taskName }
               : {
                   ...t,
+                  taskName,
                   optionValues: restoreOptionValuesFromConfig(t.optionValues, pi, pi?.name),
-                },
-          ),
+                };
+          }),
         })),
         // 记录新增任务；仅冷启动检测到新增任务时自动展开面板，外部热同步保持本端当前开关状态不变
         newTaskNames: detectedNewTaskNames,
@@ -2257,8 +2286,26 @@ export const useAppStore = create<AppState>()(
         // Keep the host timestamp across reloads and when a new run replaces a running one.
         let instancesChanged = false;
         const mappedInstances = currentState.instances.map((instance) => {
+          if (skipRunning(instance.id)) return instance;
           const backend = states.instances[instance.id];
-          if (!backend || skipRunning(instance.id)) return instance;
+          if (!backend) {
+            if (
+              instance.isRunning ||
+              instance.activeRunId !== undefined ||
+              instance.activeRunStartedAt !== undefined ||
+              instance.runFrameSize !== undefined
+            ) {
+              instancesChanged = true;
+              return {
+                ...instance,
+                isRunning: false,
+                activeRunId: undefined,
+                activeRunStartedAt: undefined,
+                runFrameSize: undefined,
+              };
+            }
+            return instance;
+          }
           const { isRunning, activeRun } = backend;
           const activeRunId = activeRun?.id;
           const activeRunStartedAt = activeRun?.startedAt;
@@ -2686,7 +2733,7 @@ export const useAppStore = create<AppState>()(
         },
       })),
     updateExternalNotificationConfig: (id, config) => {
-      if (!id) return;
+      if (!id || get().externalNotification.configs.filter(c => c.id === id).length !== 1) return;
       set((state) => ({
         externalNotification: {
           ...state.externalNotification,
@@ -2698,18 +2745,18 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         const configs = state.externalNotification.configs;
         let next: typeof configs | null = null;
-        if (id) {
-          next = configs.filter((c) => c.id !== id);
-        } else if (typeof index === 'number' && index >= 0 && index < configs.length) {
+        if (typeof index === 'number' && configs[index]?.id === id) {
           next = configs.filter((_, i) => i !== index);
+        } else if (id && configs.filter(c => c.id === id).length === 1) {
+          next = configs.filter(c => c.id !== id);
         }
         if (!next) return {};
         return { externalNotification: { ...state.externalNotification, configs: next } };
       });
     },
-    notificationDeliveryHistory: { generation: 0, pendingTests: new Map(), channels: {}, latest: null },
-    beginNotificationDispatch: (ids, source) => {
-      const history = beginDelivery(get().notificationDeliveryHistory, ids, source);
+    notificationDeliveryHistory: { generation: 0, manual: new Map(), latest: null },
+    beginNotificationDispatch: (targets, source) => {
+      const history = beginDelivery(get().notificationDeliveryHistory, targets, source);
       set({ notificationDeliveryHistory: history });
       return history.generation;
     },
@@ -3219,9 +3266,10 @@ async function drainConfigSaveQueue(): Promise<boolean> {
     const uploadedChannels = config.settings.externalNotification?.configs ?? [];
     const legacyIdRemap = new Map<string, string>();
     for (const [index, channel] of uploadedChannels.entries()) {
-      if (parseLegacyChannelIndex(channel.id) === undefined) continue;
+      if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
+      const original = makeLegacyChannelId(channel.legacyChannelIndex);
       const nextId = makeLegacyChannelId(index);
-      if (nextId !== channel.id) legacyIdRemap.set(channel.id, nextId);
+      if (nextId !== original) legacyIdRemap.set(original, nextId);
     }
     const legacyIdRemapChanged = legacyIdRemap.size > 0;
     if (serialized === _lastPersistedConfigJson) {
@@ -3292,8 +3340,8 @@ async function drainConfigSaveQueue(): Promise<boolean> {
         // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
         // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
         for (const [index, channel] of uploadedChannels.entries()) {
-          if (parseLegacyChannelIndex(channel.id) !== undefined) {
-            channel.id = makeLegacyChannelId(index);
+          if ('legacyChannelIndex' in channel) {
+            channel.legacyChannelIndex = index;
           }
         }
       }
@@ -3355,6 +3403,24 @@ function debouncedSaveConfig() {
     void persistConfigIfDirty(state, { immediate: true });
   }, 500);
 }
+
+// Observe every committed draft transition, including imports and legacy ID remaps.
+useAppStore.subscribe((state, previous) => {
+  if (state.externalNotification.configs === previous.externalNotification.configs
+    && state.lockedSecrets === previous.lockedSecrets) return;
+  const history = reconcileTests(state.notificationDeliveryHistory, previous, state);
+  if (history !== state.notificationDeliveryHistory) useAppStore.setState({ notificationDeliveryHistory: history });
+});
+
+let boundWeixin = currentWeixin();
+subscribeWeixin(() => {
+  const old = boundWeixin;
+  boundWeixin = currentWeixin();
+  if (!old || old.id === boundWeixin?.id) return;
+  const history = useAppStore.getState().notificationDeliveryHistory;
+  const manual = new Map(history.manual);
+  if (manual.delete(testKey(old))) useAppStore.setState({ notificationDeliveryHistory: { ...history, manual } });
+});
 
 useAppStore.subscribe(
   (state) => state.configPersistenceReady,

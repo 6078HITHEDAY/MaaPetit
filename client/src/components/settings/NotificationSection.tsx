@@ -1,3 +1,5 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
+import { ActionMenu } from '../ui/ActionMenu';
 import { SegmentedButton } from '../ui/Segmented';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { NotificationPreview } from './notification/NotificationPreview';
@@ -16,18 +18,20 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
-import { inspectChannel } from '@/notifications/channel';
+import { duplicateChannelIds, inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
+import { useDesktopNotification } from './notification/useDesktopNotification';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { reportMarkdownPreview, reportPreview } from '@/notifications/reportPreview';
+import { reportMarkdownPreview, reportPreview } from '@/services/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
 import { Segmented } from '../ui/Segmented';
 import { useNotificationHistory } from './notification/useNotificationHistory';
+import { testKey } from '@/utils/notificationDeliveryHistory';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
 type BindState = {
@@ -49,6 +53,7 @@ const inputClassName =
 const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
 
 export function NotificationSection() {
+  const show = useSettingMatch();
   const { t, i18n } = useTranslation();
   const {
     language,
@@ -75,8 +80,11 @@ export function NotificationSection() {
       resetLockedConfigSecrets: state.resetLockedConfigSecrets,
     })),
   );
+  const desktop = isTauri();
+  const local = useDesktopNotification(desktop, language);
   const deliveryHistory = useNotificationHistory(
     notificationHistory.latest?.source === 'test' ? notificationHistory.latest : null,
+    local.testRevision,
   );
   const { delivery, configs } = externalNotification;
   const hasLocked = hasLockedSecrets(lockedSecrets);
@@ -269,7 +277,6 @@ export function NotificationSection() {
   const channelName = (config: ExternalNotificationConfig) =>
     t(config.type === 'customWebhook' ? 'notification.channelCustomWebhook' : 'notification.channelQqBot');
 
-  const desktop = isTauri();
   const { detailLevel, includeFishingStats } = delivery;
   const preview = useMemo(
     () => reportPreview(language, detailLevel, includeFishingStats),
@@ -279,12 +286,22 @@ export function NotificationSection() {
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
-  const [addingChannel, setAddingChannel] = useState(false);
+  const [addingDesktop, setAddingDesktop] = useState(false);
+  const showDesktop = desktop && local.supported && (addingDesktop || local.enabled || local.saveFailed);
+  const destinations = [
+    ...(desktop && !showDesktop && local.supported ? [{
+      id: 'systemNotification', label: t('notification.desktop.name'), onSelect: () => setAddingDesktop(true),
+    }] : []),
+    ...(desktop && weixin.add ? [weixin.add] : []),
+    { id: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, onSelect: handleAdd },
+    { id: 'qqBot', label: t('notification.channelQqBot'), disabled: hasLocked, onSelect: handleAddQq },
+  ];
   const samples = [
     { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
     { kind: 'tree', example: reportPreview(language, detailLevel, includeFishingStats, 'tree'), label: t('notificationReport.treePreview') },
     { kind: 'end', example: preview, label: t('notificationReport.endPreview') },
   ] as const;
+  const duplicates = duplicateChannelIds(configs);
   const channels = configs.map((config, index) => {
     const repeated = configs.some(other => other !== config && other.type === config.type);
     const label = repeated ? `${channelName(config)} #${index + 1}` : channelName(config);
@@ -292,18 +309,20 @@ export function NotificationSection() {
     const { issue, summary } = channelLocked
       ? { issue: undefined, summary: t('notification.lockedChannelSummary') }
       : inspectChannel(config);
-    const configured = !issue;
+    const duplicate = duplicates.has(config.id);
+    const configured = !duplicate && !issue;
     const active = desktop && delivery.enable && configured && !channelLocked && config.enabled !== false;
-    return { config, label, summary, channelLocked, configured, issue, active };
+    return { config, label, summary, channelLocked, configured, issue, active, duplicate };
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
+  if (delivery.enable && local.active) targets.push(t('notification.desktop.name'));
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
 
   return (
     <section id="section-notification" className="space-y-3">
-      {!desktop && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
+      {show() && !desktop && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.notification')}</h2>
-      <div className="mp-card">
+      <div hidden={!show('notification.enable')} className="mp-card">
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
@@ -320,16 +339,16 @@ export function NotificationSection() {
           </div>
         </div>
       </div>
-      <div className="space-y-1 text-xs leading-5 text-text-secondary empty:hidden" role="status">
+      <div hidden={!show('notification.enable')} className="space-y-1 text-xs leading-5 text-text-secondary empty:hidden" role="status">
         {delivery.enable && <p className="font-medium text-text-primary">{!desktop ? t('notification.desktopStatus')
           : receivers.length ? t('notification.receivers', { names: receivers.join(' · ') })
           : t('notification.noTargets')}</p>}
         {desktop && weixin.problem && <p className="text-warning">ClawBot · {t(`notification.${weixin.problem}`)}</p>}
       </div>
 
-      <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.instances')}</h3>
-      <div className="mp-card">
-        <div className="mp-set-row">
+      <h3 hidden={!show('notification.sendWhenComplete', 'notification.sendWhenError', 'notification.sendWhenStopped')} className="text-sm font-bold text-text-primary">{t('redesign.nav.instances')}</h3>
+      <div hidden={!show('notification.sendWhenComplete', 'notification.sendWhenError', 'notification.sendWhenStopped')} className="mp-card">
+        <div hidden={!show('notification.sendWhenComplete')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
               <span>{t('notification.sendWhenComplete')}</span>
@@ -344,7 +363,7 @@ export function NotificationSection() {
             />
           </div>
         </div>
-        <div className="mp-set-row">
+        <div hidden={!show('notification.sendWhenError')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
               <span>{t('notification.sendWhenError')}</span>
@@ -359,7 +378,7 @@ export function NotificationSection() {
             />
           </div>
         </div>
-        <div className="mp-set-row">
+        <div hidden={!show('notification.sendWhenStopped')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
               <span>{t('notification.sendWhenStopped')}</span>
@@ -376,7 +395,7 @@ export function NotificationSection() {
         </div>
       </div>
 
-      <FishingNotifications whale={delivery.radiantWhale === true}
+      {show('notification.fishing', 'notificationReport.includeFishingStats') && <FishingNotifications whale={delivery.radiantWhale === true}
         onStyleChange={radiantWhale => setExternalNotificationDelivery({ radiantWhale })}
         language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
         targets={desktop ? receivers : undefined}
@@ -395,17 +414,17 @@ export function NotificationSection() {
             />
           </div>
         </div>
-      </FishingNotifications>
-      {desktop && (
+      </FishingNotifications>}
+      {desktop && show() && (
         <>
           <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.aggregator')}</h3>
           <SubscriptionLinks />
         </>
       )}
 
-      <h3 className="text-sm font-bold text-text-primary">{t('notification.reportGroup')}</h3>
-      <div className="mp-card">
-        <div className="mp-set-row">
+      <h3 hidden={!show('notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat')} className="text-sm font-bold text-text-primary">{t('notification.reportGroup')}</h3>
+      <div hidden={!show('notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat')} className="mp-card">
+        <div hidden={!show('notification.reportGroup', 'notificationReport.detailLevel')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('notificationReport.detailLevel')}</span>
@@ -424,7 +443,7 @@ export function NotificationSection() {
             />
           </div>
         </div>
-        <NotificationPreview id="notification-report-preview" title={t('notificationReport.previewTitle')}>
+        {show('notification.reportGroup', 'notificationReport.previewTitle', 'notification.qqFormat') && <NotificationPreview id="notification-report-preview" title={t('notificationReport.previewTitle')}>
           <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
           <div className="mp-segmented flex-wrap self-start" role="group" aria-label={t('notification.qqFormat')}>
             {(['plain', 'markdown', 'json'] as const).map(item => (
@@ -459,7 +478,7 @@ export function NotificationSection() {
               </div>
             </figure>
           ))}
-        </NotificationPreview>
+        </NotificationPreview>}
       </div>
 
       {hasLocked && (
@@ -502,59 +521,38 @@ export function NotificationSection() {
         }}
       />
 
-      <div className="flex items-center justify-between gap-3">
+      <div hidden={!show('notification.addDestination')} className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
-          {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) })}
+          {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) + Number(showDesktop) })}
         </h3>
-        <button type="button" className="mp-btn mp-btn-sm" aria-expanded={addingChannel}
-          onClick={() => setAddingChannel(!addingChannel)}>
-          <Plus className="size-4" />
-          {t('notification.addDestination')}
-        </button>
+        <ActionMenu
+          icon={<Plus className="size-4" />}
+          label={t('notification.addDestination')}
+          showLabel
+          variant="secondary"
+          items={destinations}
+        />
       </div>
-      <div hidden={!addingChannel} className="space-y-2 text-xs text-text-secondary">
-        {desktop && <p className="text-xs text-text-secondary">{t('notification.compatibility')}</p>}
-        {!delivery.enable && !hasLocked && <p className="text-warning">{t('notification.addWarning')}</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          {desktop && weixin.trigger}
-          <button
-            type="button"
-            onClick={() => { handleAdd(); setAddingChannel(false); }}
-            disabled={hasLocked}
-            className="mp-btn mp-btn-sm disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t('notification.addChannel', { name: t('notification.channelCustomWebhook') })}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => { handleAddQq(); setAddingChannel(false); }}
-            disabled={hasLocked}
-            className="mp-btn mp-btn-sm disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t('notification.addChannel', { name: t('notification.channelQqBot') })}</span>
-          </button>
-        </div>
-      </div>
+      {show('notification.addDestination') && !delivery.enable && !hasLocked && (
+        <p className="text-xs text-warning">{t('notification.addWarning')}</p>
+      )}
 
-      {desktop && weixin.panel}
+      {show('notification.addDestination') && showDesktop && local.panel}
+      {show('notification.addDestination') && desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {channels.map(({ config, label, summary, channelLocked, configured, issue }, index) => {
-        const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
-          ? notificationHistory.channels[config.id]
-          : undefined;
-        const testing = notificationHistory.pendingTests.has(config.id);
+      {show('notification.addDestination') && channels.map(({ config, label, summary, channelLocked, configured, issue, duplicate }, index) => {
+        const channelDelivery = notificationHistory.manual.get(testKey(config));
+        const testing = channelDelivery?.result === null;
         const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
-        const expanded = !channelLocked && isChannelExpanded(config, configured);
-        const statusText = channelLocked ? t('config.lockedBadge')
+        const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);
+        const statusText = duplicate ? t('notification.duplicateId') : channelLocked ? t('config.lockedBadge')
           : bindState ? t(bindingLabels[bindState.phase])
           : issue && (desktop || issue !== 'missing') ? t(`notification.${issue}`)
           : !desktop ? t('notification.unavailable') : null;
 
         return (
-          <article key={config.id || `locked-channel-${index}`} className="mp-card">
+          <article key={JSON.stringify([config.id, duplicate ? index : null])} className="mp-card">
             <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0 flex-1 basis-48 flex items-center gap-3">
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
@@ -580,8 +578,8 @@ export function NotificationSection() {
               <div className="flex flex-wrap items-center gap-2">
                 <ChannelAutomatic
                   channel={label}
-                  disabled={channelLocked}
-                  value={config.enabled !== false}
+                  disabled={channelLocked || duplicate}
+                  value={!duplicate && config.enabled !== false}
                   onChange={(enabled) => updateExternalNotificationConfig(config.id, { ...config, enabled })}
                 />
                 {configured && (
@@ -596,7 +594,7 @@ export function NotificationSection() {
                     <span>{t('notification.sendTest')}{config.type === 'qqBot' && config.format === 'markdown' && ' · Markdown'}</span>
                   </button>
                 )}
-                {expanded && (
+                {(expanded || (duplicate && !channelLocked)) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -610,7 +608,7 @@ export function NotificationSection() {
                 )}
                 <button
                   type="button"
-                  disabled={channelLocked}
+                  disabled={channelLocked || duplicate}
                   aria-expanded={expanded}
                   onClick={() => toggleChannelExpanded(config, configured)}
                   className="mp-btn mp-btn-sm mp-btn-ghost"
@@ -707,12 +705,12 @@ export function NotificationSection() {
                             className={clsx('mp-btn mp-btn-sm', (config.format ?? 'plain') === format && 'mp-btn-selected')}
                             onClick={() => updateExternalNotificationConfig(config.id, { ...config, format })}
                           >
-                            {format === 'plain' ? t('notification.qqPlain') : 'Markdown (β)'}
+                            {format === 'plain' ? t('notification.qqPlain') : 'Markdown'}
                           </button>
                         ))}
                       </div>
                       {config.format === 'markdown' && (
-                        <p className="text-xs leading-5 text-text-secondary">{t('notification.qqExperiment')}</p>
+                        <p className="text-xs leading-5 text-text-secondary">{t('notification.qqMarkdownHint')}</p>
                       )}
                       {!bindState && (
                         <>
@@ -827,7 +825,7 @@ export function NotificationSection() {
               </div>
             )}
 
-            {(testing || (!channelLocked && channelDelivery?.result)) && (
+            {!duplicate && (testing || (!channelLocked && channelDelivery?.result)) && (
               <div className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
                 {testing && <div role="status">{t('notification.testSending')}</div>}
                 {!channelLocked && channelDelivery?.result && <div><DeliveryReceipt result={channelDelivery.result} /></div>}
@@ -837,13 +835,13 @@ export function NotificationSection() {
         );
       })}
 
-      {deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
-      {deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
-      {deliveryHistory.status === 'unavailable' && (
+      {show() && deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
+      {show() && deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
+      {show() && deliveryHistory.status === 'unavailable' && (
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>
       )}
 
-      <div className="mp-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div hidden={!show()} className="mp-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="mp-card-title">{t('notification.botRemoteRedirectTitle')}</h3>
           <p className="text-xs text-text-muted">{t('notification.botRemoteRedirectHint')}</p>

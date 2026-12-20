@@ -1,5 +1,7 @@
 mod commands;
 mod debug_export;
+#[cfg(windows)]
+mod desktop_notification;
 mod debug_trace;
 mod debug_incidents;
 #[cfg(target_os = "linux")]
@@ -114,6 +116,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
             maapetit_maa::CoreEvent::RedeemCodesChanged => (
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
+            ),
+            maapetit_maa::CoreEvent::CuisineRecordChanged => (
+                "cuisine-record-changed",
+                self.0.emit("cuisine-record-changed", ()),
             ),
             maapetit_maa::CoreEvent::IntegrityChanged => (
                 "integrity-changed",
@@ -232,6 +238,8 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            #[cfg(windows)]
+            desktop_notification::install();
             if let Some(guard) = instance_guard {
                 guard.flush_startup_warnings();
                 app.manage(guard);

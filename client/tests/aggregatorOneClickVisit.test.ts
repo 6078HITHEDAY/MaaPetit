@@ -141,17 +141,17 @@ describe('AggregatorPage one-click star visit button and status', () => {
     const shopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(shopHtml).toContain('data-aggregator-visit-btn="AB12CD34"');
     expect(shopHtml).toContain(i18n.t('aggregator.copyIdentity'));
-    expect(shopHtml).toContain('UID 123456789');
+    expect(shopHtml).toContain('UID 123***789');
     expect(shopHtml).not.toContain('data-aggregator-visit-btn="12345678"');
     expect(shopHtml).not.toContain('data-aggregator-visit-btn="EF56GH78"');
 
     fixture.channel = 'vegetable_price';
     fixture.view = 'list';
     fixture.response = makeResponse('vegetable_prices', [
-      { id: 'v1', author_name: '菜农', star_code: 'VEG12345', crops_data: '番茄:48' },
+      { id: 'v1', author_name: '菜农', star_code: 'USA-VEG12345', crops_data: '番茄:48' },
     ]);
     const vegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(vegHtml).toContain('data-aggregator-visit-btn="VEG12345"');
+    expect(vegHtml).toContain('data-aggregator-visit-btn="USA-VEG12345"');
 
     fixture.channel = 'featured_flower';
     fixture.view = 'card';
