@@ -63,12 +63,14 @@ jobs:
               - '.github/workflows/ci.yml'
             client:
               - 'client/src/**'
+              - 'client/tests/**'
               - 'client/public/**'
               - 'client/index.html'
               - 'client/package.json'
               - 'client/pnpm-lock.yaml'
               - 'client/tsconfig*.json'
               - 'client/vite.config.*'
+              - 'client/vitest.config.*'
               - '.node-version'
               - '.github/workflows/ci.yml'
             rust:
@@ -89,7 +91,7 @@ jobs:
               - 'CHANGELOG.md'
               - 'LICENSE'
               - 'THIRD_PARTY_NOTICES.md'
-              - 'src/maapetit/mcp.py'
+              - 'src/maapetit/mcp/**'
               - 'tests/test_docs_and_mcp.py'
               - '.github/workflows/ci.yml'
             github_yaml:
