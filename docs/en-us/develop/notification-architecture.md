@@ -7,7 +7,7 @@ To change when a reminder fires, start with the event source. To add a channel, 
 ## Entry points
 
 ```text
-Run results, fishing events, tree progress, desktop subscriptions, Star Order
+Run results, fishing events, tree progress, desktop subscriptions, StarDash
   └─ Capture plan → Recheck recipients and event → Send → Channel results and history
 Single-channel test
   └─ Selected target and fixed sample → Send → Channel results and history
@@ -26,16 +26,24 @@ Bot command → Reply to the originating private chat
 | Radiant catch | `sendOnRadiantCatch` defaults to on. The host accepts `fishing.radiant_catch` events in `coastal` and `inland_lake` modes | `radiantCatch` |
 | No catch | `SharedFishing_NoCatchNotify` defaults to off for each of the three tasks. Check after five minutes without a catch. Pauses do not count and recovery defers the check | `fishingNoCatch` |
 | Shopping and vegetable prices | The running desktop client checks subscriptions and submits a reminder to the host | `shopping`, `vegetablePrice` |
-| Star Order | The Windows desktop checks the hour when resident assist and `AssistStarOrder` are enabled. External delivery also requires the master switch and an eligible recipient | `starOrder` |
+| StarDash | The Windows desktop checks the hour when resident assist and `AssistStarOrder` are enabled. External delivery also requires the master switch and an eligible recipient | `starOrder` |
 | Channel test | The user selects one usable target. The test sends a fixed sample even when automatic delivery is off | `test` |
 
 > [!NOTE]
-> The resident assist instance identified by `EXPLORATION_INSTANCE_ID` keeps local run history but skips ordinary run reports, task progress and catch alerts. A separate desktop timer drives Star Order reminders. Muting the chime affects only local sound.
+> The resident assist instance identified by `EXPLORATION_INSTANCE_ID` keeps local run history but skips ordinary run reports, task progress and catch alerts. A separate desktop timer drives StarDash reminders. Muting the chime affects only local sound.
+
+Optional automatic checks open the order list only between casts on inland and coastal fishing patrols. They reuse the controller capture and read Simplified or Traditional Chinese game text. Manual play keeps the hourly reminder. The filter compares base pay without express fees and requires an Accept button. Missing stock and hidden dishes do not exclude an order. The assistant never accepts orders. Results must return within 53 seconds of the hour. Delivery still uses the existing single-use 60-second grant. Up to four quiet periods use local device time. The bell lasts 60 seconds from display and returns as a static badge when the game regains focus.
 
 Two other entry points have their own delivery rules.
 
 - The `System Notification` and `Webhook` queue actions run at their position in the queue. `maapetit-maa/src/mxu_actions.rs` calls `notify_rust` or requests the configured URL with GET. Both retain the outcome semantics of queue actions.
 - Bot commands under "Settings > Notifications & Connections > Remote Access" run through `maapetit-app/src/bot/`. Queries use `botCommands` with a fallback to the legacy `qqCommands` key. Remote start and stop also require `botControl`. Both permissions default to off. Replies go only to the originating private chat. Automatic delivery grants no control permissions.
+
+## QQ BotKey pairing
+
+`maapetit-app/src/qq_botkey/` requests a fresh token for the supplied credentials and shares an exclusive per-AppID connection lease with the command gateway. The temporary gateway starts the timer at READY, accepts only a `C2C_MESSAGE_CREATE` event whose content exactly matches the code, extracts `author.user_openid` and disconnects. Pairing works with command queries off.
+
+`settings/notification/qqBotKey/` checks the original channel object, unique ID, position and credential locks before committing. Cancelling, collapsing or switching methods discards late pairing responses. The configuration queue stages all three fields together in the outgoing `qqBot` snapshot. The card and manual tests switch recipients after the host confirms the save. Existing secret storage, delivery revisions and command permissions apply.
 
 ## Task progress and end-of-run reports
 
@@ -88,9 +96,9 @@ The host checks task state outside the configuration lock, then marks submission
 
 - **Radiant catches.** `src/maapetit/agent/client_events.py` emits events. `Catches` in `delivery.rs` retains the last 128 pairs of instance ID and event ID. Different casts can yield the same fish name. Never use that name as a deduplication key. Catch reminders, interval timing and local effects operate independently. `components/RadiantCatchAurora.tsx` reads `delivery.radiantWhale` for the local style. Automatic delivery checks `delivery.sendOnRadiantCatch`. Playing the effect provides no evidence of delivery.
 - **No catch.** `Episodes` in `no_catch.rs` deduplicates by native task and episode. A confirmed catch starts a new period. Check the instance, task preference and current state again before sending. A stop takes priority.
-- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. Star orders use the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
+- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. StarDash uses the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
 - **ServerChan Max.** `maapetit-notification/src/serverchan_max.rs` splits text by its UTF-8 size and checks the grant before every submission. Each segment needs HTTP 200 and matching decimal strings in `pushid` and `message_id` before the next can start. Keep the accepted count on revocation or rejection. A lost response leaves the result unknown. See the [delivery IPC](notification-delivery-ipc.md).
-- **Star Order.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
+- **StarDash.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
 
 ## Integrating a new event or channel
 
@@ -116,7 +124,7 @@ The host checks task state outside the configuration lock, then marks submission
 | Settings migration and consent | New recipients inherit old events | Toggle off and on, rebind and revert, rename, re-encrypt and lock one channel |
 | Report and preview | A label disappears or escaping changes the content | Compare tasks, time, counts and missing fields across plain text, QQ Markdown and decoded default webhook JSON |
 | Subscriptions and history | Uncertain results cause duplicates or late results overwrite new requests | Finish two requests out of order. Cover mixed acceptance, unknown results only and explicit failures only |
-| Resident assist and Star Order | Suppressing run reports also disables the hourly reminder | Check assist shutdown, the hour boundary, waking more than a minute late and muting the chime separately |
+| Resident assist and StarDash | Suppressing run reports also disables the hourly reminder | Check assist shutdown, the hour boundary, waking more than a minute late and muting the chime separately |
 
 Run the applicable checks from the repository root. Use local mock endpoints. Wait for a receipt or task state instead of guessing how long an asynchronous operation takes.
 

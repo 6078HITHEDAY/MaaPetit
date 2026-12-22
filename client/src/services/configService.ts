@@ -1,3 +1,4 @@
+import type { ConfigEvent } from '@/types/configEvent';
 import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
 import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
@@ -10,8 +11,9 @@ import { query, commitConfig, importHostConfig } from './hostClient';
 
 const log = loggers.config;
 
-/** Correlate an event with its writer even when another client's event arrives first. */
-export type ConfigEvent = { revision: number; change: string | null };
+// Keep the existing service export for callers outside this module.
+export type { ConfigEvent };
+
 let client: string | undefined;
 let sequence = 0;
 
@@ -277,9 +279,22 @@ async function saveConfigInternal(
     if (receipt.revision < revision) return { ok: true };
     revision = receipt.revision;
     degraded = !!receipt.lockedSecrets.length || !!receipt.storeError;
-    return { ok: true, lockedSecrets: receipt.lockedSecrets, storeError: receipt.storeError };
+    return {
+      ok: true,
+      lockedSecrets: receipt.lockedSecrets,
+      storeError: receipt.storeError,
+      notificationChannelSlots: receipt.notificationChannelSlots,
+    };
   } catch (error) {
-    log.error('保存配置失败:', error);
+    const hasChannelSecrets = config.settings.externalNotification?.configs?.some(channel => {
+      switch (channel?.type) {
+        case 'qqBot': return !!channel.appSecret;
+        case 'customWebhook': return !!(channel.url || channel.headers || channel.body);
+        case 'serverChanMax': return !!channel.sendKey;
+      }
+    });
+    if (hasChannelSecrets) log.error('保存含通知凭据的配置失败');
+    else log.error('保存配置失败:', error);
     if (error && typeof error === 'object' && 'detail' in error) {
       const kind = error.detail;
       if (kind === 'mixedKeyRejected' || kind === 'lockedDeleteForbidden' || kind === 'staleDegradedView') {
@@ -291,7 +306,8 @@ async function saveConfigInternal(
       // Let the store finish draining its write queue before fetching the winning revision.
       setTimeout(() => window.dispatchEvent(new Event('config-conflict')), 0);
     }
-    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError) {
+    // Development preview storage is plaintext. A channel save needs the host vault.
+    if (!isTauri() && import.meta.env.DEV && error instanceof TypeError && !hasChannelSecrets) {
       try {
         localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
         return { ok: true };

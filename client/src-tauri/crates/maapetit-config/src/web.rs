@@ -267,7 +267,7 @@ fn merge_options(
 /// Normalize Bot command authorization keys before projecting or saving,
 /// preserving legacy `qqCommands` booleans and stripping non-boolean values.
 fn delivery_view(delivery: &Value) -> Value {
-    let mut view = select(delivery, DELIVERY);
+    let mut view = select(delivery, crate::channel_fields::DELIVERY_FIELDS);
     if view.get("botCommands").and_then(Value::as_bool).is_none() {
         // A malformed/null new key falls back to the legacy boolean instead of
         // leaving a non-boolean value in the browser projection.
@@ -295,7 +295,19 @@ fn notification_inputs<'a>(
     let mut ids = HashSet::new();
     let mut slots = HashSet::new();
     let mut inputs = Vec::new();
-    for item in incoming.as_array().ok_or(Invalid("缺少列表"))? {
+    let items = incoming.as_array().ok_or(Invalid("缺少列表"))?;
+    for (index, item) in items.iter().enumerate() {
+        // A placeholder carries no editable data. Only the checked host
+        // revision can supply its contents when the channels are merged.
+        if item.is_null() {
+            if !saved
+                .get(index)
+                .is_some_and(crate::future_channels::hidden_slot)
+            {
+                return Err(Invalid("无效的通知渠道占位"));
+            }
+            continue;
+        }
         let old = if let Some(slot) = item.get("legacyChannelIndex") {
             let index = slot
                 .as_u64()
@@ -332,21 +344,15 @@ fn notification_inputs<'a>(
 fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, CommitError> {
     let mut channels = Vec::new();
     for (item, old) in notification_inputs(&previous_settings["configs"], &incoming["configs"])? {
-        let (fields, secret) = match item["type"].as_str() {
-            Some("customWebhook") => (&["url", "headers", "body"][..], "url"),
-            Some("qqBot") => (
-                &["appId", "appSecret", "userOpenid", "format"][..],
-                "appSecret",
-            ),
-            Some("serverChanMax") => (&["sendKey"][..], "sendKey"),
-            _ => return Err(Invalid("未知通知渠道")),
-        };
+        let policy = crate::channel_fields::stored(item).ok_or(Invalid("未知通知渠道"))?;
+        let fields = policy.editable;
+        let secret = policy.primary;
         let mut channel = select(item, &["id", "type"]);
-        if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
+        if !item[secret].as_str().is_some_and(|v| !v.trim().is_empty()) && old["type"] == item["type"] {
             channel = old.clone();
             // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
             for &key in fields {
-                if item[key].as_str().is_some_and(|s| !s.is_empty()) {
+                if item[key].as_str().is_some_and(|s| !s.trim().is_empty()) {
                     channel[key] = item[key].clone();
                 }
             }
@@ -389,20 +395,6 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
     }
     Ok(json!({"delivery": delivery,"configs":channels}))
 }
-
-/// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
-const DELIVERY: &[&str] = &[
-    "enable",
-    "sendWhenComplete",
-    "sendWhenError",
-    "sendWhenStopped",
-    "sendOnRadiantCatch",
-    "radiantWhale",
-    "detailLevel",
-    "includeFishingStats",
-    "botCommands",
-    "botControl",
-];
 
 fn canonical_task_name(v: &Value) -> Option<&str> {
     match v.as_str() {
@@ -459,7 +451,18 @@ impl AppConfigState {
         if let Some(channels) = notify["configs"].as_array() {
             let visible: Vec<_> = channels
                 .iter()
-                .map(|v| select(v, &["id", "type", "enabled", "format"]))
+                .enumerate()
+                .map(|(index, channel)| {
+                    if crate::future_channels::hidden_slot(channel) {
+                        return Null;
+                    }
+                    let mut visible = select(channel, &["id", "type", "enabled", "format"]);
+                    if channel.get("id").is_none() || channel["id"] == "" {
+                        visible["id"] = json!("");
+                        visible["legacyChannelIndex"] = json!(index);
+                    }
+                    visible
+                })
                 .collect();
             view["settings"]["externalNotification"] =
                 json!({"delivery":delivery_view(&notify["delivery"]),"configs":visible});
@@ -699,7 +702,7 @@ mod tests {
     fn delivery_projection_keeps_bot_command_switch() {
         let delivery = select(
             &json!({"enable":true,"botCommands":false,"qqCommands":true,"secret":"hidden"}),
-            DELIVERY,
+            crate::channel_fields::DELIVERY_FIELDS,
         );
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());
@@ -1004,6 +1007,31 @@ mod tests {
     }
 
     #[test]
+    fn paired_qq_credentials_survive_web_save_and_reopen_without_web_disclosure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let store = AppConfigState::acquire(root, root).unwrap();
+        let mut config = store.web_config()["config"].take();
+        let channel = json!({
+            "id":"paired", "type":"qqBot", "enabled":false, "format":"markdown",
+            "appId":"123456789", "appSecret":"{{SECRET_77l4khkf}}", "userOpenid":"private-recipient"
+        });
+        config["settings"]["externalNotification"] = json!({"configs":[channel]});
+        store.apply_web(ConfigChange { _locks: None, revision: 0, config, change: None }).unwrap();
+        let sealed = store.snapshot();
+        assert!(!sealed.value.to_string().contains("pairing-fixture"));
+        assert!(sealed.value["settings"]["externalNotification"]["configs"][0]["appSecret"]
+            .as_str().unwrap().starts_with("enc:v2:"));
+        drop(store);
+
+        let reopened = AppConfigState::acquire(root, root).unwrap();
+        let browser = reopened.web_config();
+        assert_eq!(browser["config"]["settings"]["externalNotification"]["configs"][0],
+            json!({"type":"qqBot", "id":"paired", "enabled":false, "format":"markdown"}));
+        assert_eq!(reopened.desktop_config().unwrap()["config"]["settings"]["externalNotification"]["configs"][0], channel);
+    }
+
+    #[test]
     fn serverchan_max_send_key_is_hidden_and_preserved_on_web_edits() {
         let root = temp_dir().join(format!("maapetit-serverchan-{}", process_id()));
         let store = AppConfigState::open(&root, &root);
@@ -1106,6 +1134,20 @@ mod tests {
         ]});
         let edit = json!({"configs":[{"type":"customWebhook","id":"same","url":""}]});
         assert!(notifications(&saved, &edit).is_err());
+    }
+
+    #[test]
+    fn blank_web_credentials_preserve_only_the_original_channel() {
+        for (kind, key) in [("qqBot", "appSecret"), ("customWebhook", "url"), ("serverChanMax", "sendKey")] {
+            let saved = json!({"configs":[{"type":kind,"id":"a",(key):"private"}]});
+            for blank in ["", "  "] {
+                let input = json!({"configs":[{"type":kind,"id":"a",(key):blank}]});
+                assert_eq!(notifications(&saved, &input).unwrap()["configs"][0][key], "private");
+            }
+            let mut backup = saved.clone();
+            crate::redact::strip_credential_fields(&mut backup);
+            assert!(!backup.to_string().contains("private"));
+        }
     }
 
     #[test]
