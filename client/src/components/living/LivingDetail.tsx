@@ -11,7 +11,9 @@ import { handbookName } from '@/utils/handbook';
 import { neighbors } from '@/utils/handbookNeighbors';
 import { GIFT_REACTIONS } from '@/utils/neighborGifts';
 import { HandbookHero, HandbookLink, HandbookSection } from '../handbook/HandbookUI';
+import { craftProfitText } from './livingCardInfo';
 import { LivingWays } from './LivingWays';
+import { WishButton } from './WishButton';
 
 /** 一件家具或服饰的详情：基本信息、怎么获得、同套组的物品、友邻的反应 */
 export function LivingDetail({ catalog, item, owned, onToggle, onOpen, onSearchAggregator, onJumpToNeighbor }: {
@@ -28,6 +30,7 @@ export function LivingDetail({ catalog, item, owned, onToggle, onOpen, onSearchA
   const text = (value: string) => livingLabel(value, language);
   const id = String(item.id);
   const isOwned = owned.has(id);
+  const profit = craftProfitText(item, t);
   const members = item.set ? catalog.sets.get(item.set) ?? [] : [];
   const facts: [string, string][] = [
     [t('handbook.living.kind'), [text(catalog.kindName(item.kind)), ...(item.sub ? [text(item.sub)] : [])].join(' · ')],
@@ -36,6 +39,7 @@ export function LivingDetail({ catalog, item, owned, onToggle, onOpen, onSearchA
     ...(item.materials ? [[t('handbook.living.material'), item.materials.map(text).join(' · ')] as [string, string]] : []),
     ...(item.styles ? [[t('handbook.living.style'), item.styles.map(text).join(' · ')] as [string, string]] : []),
     ...(item.sell !== undefined ? [[t('handbook.living.sell'), t('handbook.coinsAmount', { price: item.sell })] as [string, string]] : []),
+    ...(profit ? [[t('handbook.living.profit'), profit] as [string, string]] : []),
   ];
   const reactions = GIFT_REACTIONS
     .map((reaction) => ({
@@ -57,6 +61,7 @@ export function LivingDetail({ catalog, item, owned, onToggle, onOpen, onSearchA
 
       <HandbookSection title={t('handbook.living.howToGet')}>
         <LivingWays catalog={catalog} item={item} onSearchAggregator={onSearchAggregator} />
+        <WishButton id={id} name={livingItemName(item, language)} />
       </HandbookSection>
 
       <HandbookSection title={t('handbook.living.facts')}>
