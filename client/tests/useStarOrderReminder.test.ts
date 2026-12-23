@@ -35,6 +35,7 @@ vi.mock('@/stores/appStore', () => ({
 vi.mock('@/i18n', () => ({
   default: { language: 'zh-CN', t: (key: string) => key.endsWith('.hidden') ? '未知料理' : key.endsWith('.planet') ? '未知星球' : key },
   isChineseDerivedLanguage: (language?: string | null) => ['zh-CN', 'zh-TW', 'neko', 'lzh'].includes(language ?? ''),
+  isClassicalChineseLanguage: (language?: string | null) => (language ?? '').trim().toLowerCase() === 'lzh',
   uiLanguage: () => 'zh-CN',
   intlLocale: () => 'zh-CN',
 }));

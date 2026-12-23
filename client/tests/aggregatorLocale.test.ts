@@ -20,11 +20,11 @@ describe('community market localisation', () => {
     expect(marketItemName('行人信号灯', 'ko-KR')).toBe('보행자 신호등');
     expect(marketItemName('行人信号灯', 'vi-VN')).toBe('Đèn Cho Người Đi Bộ');
     expect(marketItemName('行人信号灯', 'neko')).toBe('行人信号灯');
-    expect(marketItemName('行人信号灯', 'lzh')).toBe('行人信号灯');
+    expect(marketItemName('行人信号灯', 'lzh')).toBe('行人信號燈');
     expect(marketItemName('灰色西装外套', 'vi-VN')).toBe('Áo Khoác Vest Xám');
     expect(marketItemName(' 碎木 ', 'vi-VN')).toBe('Mảnh Gỗ Vỡ');
     expect(marketItemName('灰色西装外套', 'neko')).toBe('灰色西装外套');
-    expect(marketItemName('灰色西装外套', 'lzh')).toBe('灰色西装外套');
+    expect(marketItemName('灰色西装外套', 'lzh')).toBe('灰色西裝外套');
   });
 
   it('keeps user-typed names without an official match unchanged', () => {
@@ -57,7 +57,7 @@ describe('community market localisation', () => {
         expect(marketItemName(name, 'ja-JP'), `ja:${name}`).not.toBe(name);
       }
       expect(marketItemName(name, 'neko'), `neko:${name}`).toBe(name);
-      expect(marketItemName(name, 'lzh'), `lzh:${name}`).toBe(name);
+      expect(marketItemName(name, 'lzh'), `lzh:${name}`).toBe(marketItemName(name, 'zh-TW'));
     }
     expect(marketItemName('胡萝卜', 'zh-TW')).toBe('胡蘿蔔');
     expect(marketItemName('菠萝', 'zh-TW')).toBe('鳳梨');

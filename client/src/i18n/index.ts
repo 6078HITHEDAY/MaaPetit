@@ -46,6 +46,13 @@ export function isChineseDerivedLanguage(language?: string | null): boolean {
   return resolved === 'zh-CN' || resolved === 'zh-TW';
 }
 
+/** 文言文（lzh）使用繁体字形，数据名称与说明沿用官方繁体中文图鉴资料。 */
+export function isClassicalChineseLanguage(language?: string | null): boolean {
+  if (!language) return false;
+  const lower = language.trim().toLowerCase();
+  return lower === 'lzh' || lower.startsWith('lzh-') || lower.startsWith('lzh_');
+}
+
 /** 将 neko / lzh 等非标准语言代码映射为 Intl API 可接受的 locale。 */
 export function intlLocale(language?: string | null): string {
   if (language) {

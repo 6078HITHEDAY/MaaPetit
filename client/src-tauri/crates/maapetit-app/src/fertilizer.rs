@@ -64,8 +64,8 @@ impl Timer {
             Lang::Ja => ("肥料の完成通知", format!("肥料{bags}袋がそろそろ受け取れます。\n所要時間 {h}時間{m}分 · 完成予定 {at}")),
             Lang::Ko => ("비료 제작 완료 알림", format!("비료 {bags}포를 수령할 시간입니다.\n소요 시간 {h}시간 {m}분 · 완료 예정 {at}")),
             Lang::Vi => ("Phân bón đã sẵn sàng", format!("Đã đến lúc thu {bags} túi phân bón.\nThời gian ủ {h} giờ {m} phút · Dự kiến hoàn thành {at}")),
-            Lang::Neko => ("配肥完成喵", format!("{bags} 份肥料预计已经做好啦喵，记得去领取喵！\n配肥耗时 {h} 小时 {m} 分钟 · 预计完成 {at}")),
-            Lang::Lzh => ("配肥已成", format!("計 {bags} 份肥已製，請往取。\n配肥費 {h} 小時 {m} 分鐘 · 計成於 {at}")),
+            Lang::Neko => ("肥料做好啦喵", format!("{bags} 份肥料差不多做好啦，主人记得去领取哦～\n配肥用了 {h} 小时 {m} 分钟 · 预计 {at} 完成")),
+            Lang::Lzh => ("配肥已畢", format!("計 {bags} 份肥已製成，請往取之。\n配肥費 {h} 小時 {m} 分鐘 · 期於 {at} 告成")),
             Lang::ZhCn => ("配肥完成提醒", format!("预计 {bags} 份肥料已制作完成，记得前往领取！\n配肥耗时 {h} 小时 {m} 分钟 · 预计完成 {at}")),
         };
         (title.into(), body)
@@ -262,8 +262,8 @@ mod tests {
         assert_eq!(data["id"], batch.id);
         assert!(data["hostNow"].as_i64().unwrap() >= now);
         assert_eq!(view.timer.message(Some("zh-Hant")).0, "配肥完成提醒");
-        assert_eq!(view.timer.message(Some("neko")).0, "配肥完成喵");
-        assert_eq!(view.timer.message(Some("lzh")).0, "配肥已成");
+        assert_eq!(view.timer.message(Some("neko")).0, "肥料做好啦喵");
+        assert_eq!(view.timer.message(Some("lzh")).0, "配肥已畢");
         assert_eq!(view.timer.message(Some("en-GB")).0, "Fertilizer ready");
         assert_eq!(view.timer.message(None), view.timer.message(Some("system")));
     }

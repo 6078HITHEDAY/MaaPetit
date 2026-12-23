@@ -2,8 +2,65 @@ use chrono::{DateTime, TimeZone};
 use maapetit_account::{FishingMetric as Metric, FishingReportStats, FishingStop};
 use maapetit_maa::{BuiltinTask, RunTrigger as Trigger};
 use maapetit_notification::markdown_escape as esc;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
-// The host report renderer currently has Chinese and English templates.
+static HANDBOOK_ZH_TW_NAMES: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+/// Classical Chinese reports use the official Traditional names for recorded fish.
+fn traditional_name(name: &str) -> &str {
+    let names = HANDBOOK_ZH_TW_NAMES.get_or_init(|| {
+        let source = include_str!("../../../../src/data/handbook/locales/zh-TW.json");
+        let document: serde_json::Value =
+            serde_json::from_str(source).expect("valid Traditional handbook names");
+        document["names"]
+            .as_object()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        value.as_str().map(|value| (key.clone(), value.to_owned()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    names.get(name).map_or(name, String::as_str)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReportLang {
+    ZhCn,
+    En,
+    Neko,
+    Lzh,
+}
+
+impl ReportLang {
+    fn from_locale(locale: &str) -> Self {
+        match locale.split(['-', '_']).next() {
+            Some(code) if code.eq_ignore_ascii_case("neko") => Self::Neko,
+            Some(code) if code.eq_ignore_ascii_case("lzh") => Self::Lzh,
+            Some(code) if code.eq_ignore_ascii_case("zh") => Self::ZhCn,
+            _ => Self::En,
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+            Self::En => "en-US",
+            Self::Neko => "neko",
+            Self::Lzh => "lzh",
+        }
+    }
+
+    fn cjk(self) -> bool {
+        self != Self::En
+    }
+}
+
+/// Resolve the report language from the preference, falling back to the system locale.
 pub(crate) fn report_locale(preference: Option<&str>, system: impl FnOnce() -> Option<String>) -> &'static str {
     let detected;
     let locale = match preference.map(str::trim) {
@@ -13,16 +70,7 @@ pub(crate) fn report_locale(preference: Option<&str>, system: impl FnOnce() -> O
         }
         Some(explicit) => explicit,
     };
-    match locale.split(['-', '_']).next() {
-        Some(code)
-            if code.eq_ignore_ascii_case("zh")
-                || code.eq_ignore_ascii_case("neko")
-                || code.eq_ignore_ascii_case("lzh") =>
-        {
-            "zh-CN"
-        }
-        _ => "en-US",
-    }
+    ReportLang::from_locale(locale).code()
 }
 
 #[derive(Clone, Copy)]
@@ -33,9 +81,9 @@ impl ReportJob {
         Self(position, task)
     }
 
-    fn display(self, zh: bool) -> String {
+    fn display(self, lang: ReportLang) -> String {
         match self.1 {
-            Some(task) => format!("#{} {}", self.0, task.label(zh)),
+            Some(task) => format!("#{} {}", self.0, task.label_in(lang.code())),
             None => format!("#{}", self.0),
         }
     }
@@ -162,7 +210,7 @@ impl RunReport {
         lines: &mut ReportLines,
     ) -> String {
         let text = Text {
-            zh: report_locale(language, sys_locale::get_locale) == "zh-CN",
+            lang: ReportLang::from_locale(report_locale(language, sys_locale::get_locale)),
         };
         let start = DateTime::from_timestamp_millis(self.start)
             .map(|time| time.with_timezone(zone).naive_local());
@@ -178,19 +226,26 @@ impl RunReport {
             ReportOutcome::TreeChopping(minutes, count) => {
                 use maapetit_maa::TreeCount::*;
                 let title = text.get("自动砍树进度", "Auto tree chopping progress");
-                let mut body = if text.zh {
-                    format!("任务仍在运行 · 已计时 {minutes} 分钟")
-                } else {
-                    format!("Task still running · Timer: {minutes} min")
+                let mut body = match text.lang {
+                    ReportLang::ZhCn => format!("任务仍在运行 · 已计时 {minutes} 分钟"),
+                    ReportLang::Lzh => format!("任務仍在運行 · 已計時 {minutes} 分鐘"),
+                    ReportLang::Neko => format!("任务还在跑喵 · 已经计时 {minutes} 分钟啦"),
+                    ReportLang::En => format!("Task still running · Timer: {minutes} min"),
                 };
                 if let Some(count) = count {
-                    let detail = match (text.zh, count) {
-                        (true, Points(n)) => format!("本次任务已完成 {n} 处砍树点"),
-                        (true, Actions(n)) => format!("本次盲砍已执行 {n} 个点位"),
-                        (true, Confirmed(n)) => format!("本次任务已确认砍树 {n} 棵"),
-                        (false, Points(n)) => format!("Chopping points completed: {n}"),
-                        (false, Actions(n)) => format!("Blind chopping points attempted: {n}"),
-                        (false, Confirmed(n)) => format!("Trees confirmed: {n}"),
+                    let detail = match (text.lang, count) {
+                        (ReportLang::ZhCn, Points(n)) => format!("本次任务已完成 {n} 处砍树点"),
+                        (ReportLang::ZhCn, Actions(n)) => format!("本次盲砍已执行 {n} 个点位"),
+                        (ReportLang::ZhCn, Confirmed(n)) => format!("本次任务已确认砍树 {n} 棵"),
+                        (ReportLang::Lzh, Points(n)) => format!("本次任務已成 {n} 處伐木點"),
+                        (ReportLang::Lzh, Actions(n)) => format!("本次盲伐已行 {n} 個點位"),
+                        (ReportLang::Lzh, Confirmed(n)) => format!("本次任務已確認伐木 {n} 棵"),
+                        (ReportLang::Neko, Points(n)) => format!("这次任务已经完成 {n} 处砍树点啦"),
+                        (ReportLang::Neko, Actions(n)) => format!("这次盲砍已经试了 {n} 个点位哦"),
+                        (ReportLang::Neko, Confirmed(n)) => format!("这次任务确认砍掉了 {n} 棵树喵"),
+                        (ReportLang::En, Points(n)) => format!("Chopping points completed: {n}"),
+                        (ReportLang::En, Actions(n)) => format!("Blind chopping points attempted: {n}"),
+                        (ReportLang::En, Confirmed(n)) => format!("Trees confirmed: {n}"),
                     };
                     body.push('\n');
                     body.push_str(&detail);
@@ -212,7 +267,7 @@ impl RunReport {
                 "Galactic Bazaar Bridge fishing progress",
             ),
         };
-        let title = match (text.zh, date.as_deref()) {
+        let title = match (text.cjk(), date.as_deref()) {
             (true, Some(date)) => format!("【{status}】{source} · {date}"),
             (true, None) => format!("【{status}】{source}"),
             (false, Some(date)) => format!("{status} · {source} · {date}"),
@@ -220,11 +275,7 @@ impl RunReport {
         };
         let seconds = self.end.saturating_sub(self.start).max(0) as u64 / 1000;
         let elapsed = text.duration(seconds);
-        let elapsed = if text.zh {
-            format!("约 {elapsed}")
-        } else {
-            format!("about {elapsed}")
-        };
+        let elapsed = format!("{} {elapsed}", text.get("约", "about"));
         let time_line = match (start, end) {
             (Some(start), _) if matches!(self.outcome, ReportOutcome::Rejected) => {
                 start.format("%H:%M").to_string()
@@ -421,15 +472,147 @@ type Tier = (Metric, &'static str, &'static str);
 
 #[derive(Clone, Copy)]
 struct Text {
-    zh: bool,
+    lang: ReportLang,
 }
+
+const NEKO_PHRASES: &[(&str, &str)] = &[
+    ("手动", "手动点的"),
+    ("定时", "定时到的"),
+    ("自启动", "自启动的"),
+    ("自动砍树进度", "自动砍树进度喵"),
+    ("运行完成", "任务跑完啦"),
+    ("任务失败", "任务没成喵"),
+    ("已停止", "停止啦"),
+    ("启动未完成", "启动没成"),
+    ("海岸巡逻进度", "海岸巡逻进度喵"),
+    ("鱼塘钓鱼进度", "鱼塘钓鱼进度喵"),
+    ("星空街市绕桥钓鱼进度", "星空街市绕桥钓鱼进度喵"),
+    ("钓鱼统计暂不可用", "钓鱼统计暂时看不了喵"),
+    ("MaaPetit 敬上", "MaaPetit 敬上喵～"),
+    ("请在本地检查配置和运行状态", "主人去本地看看配置和运行状态嘛"),
+    ("失败", "失败啦"),
+    ("成功", "成功啦"),
+    ("暂无已确认的任务结果", "还没有确认下来的任务结果哦"),
+    ("部分任务未取得最终结果", "有些任务还没拿到最终结果"),
+    ("请在本地检查运行记录", "主人去本地看看运行记录嘛"),
+    ("小时", "小时"),
+    ("分钟", "分钟"),
+    ("秒", "秒"),
+    ("0 秒", "0 秒"),
+    ("、", "、"),
+    ("：", "："),
+    ("条/时", "条/时"),
+    ("炫彩", "焕彩"),
+    ("金品质", "金色品质"),
+    ("紫品质", "紫色品质"),
+    ("进食", "进食"),
+    ("本场累计", "这场累计"),
+    ("抛竿", "抛竿"),
+    ("效率", "效率"),
+    ("逃脱", "跑掉"),
+    ("超时", "超时"),
+    ("金边", "金边"),
+    ("新鱼种", "新鱼种"),
+    ("手动停止", "主人手动停下的"),
+    ("体力耗尽", "没力气啦"),
+    ("快捷栏已无食物", "快捷栏里没吃的啦"),
+    ("快捷栏未配置食物", "快捷栏还没配食物哦"),
+    ("联机生机值已耗尽", "联机生机值用完啦"),
+    ("停止原因", "停下来的原因"),
+    ("｜", "｜"),
+    ("未识别渔获", "没认出来的渔获"),
+    ("鱼名识别关闭", "鱼名识别没打开"),
+    ("部分场次缺少鱼名识别设置记录", "有些场次没记鱼名识别的设置呢"),
+    ("约", "大约"),
+    ("项", "项"),
+    ("次", "次"),
+    ("钓鱼小结", "钓鱼小结喵"),
+    ("渔获", "渔获"),
+];
+
+const LZH_PHRASES: &[(&str, &str)] = &[
+    ("手动", "手動"),
+    ("定时", "定時"),
+    ("自启动", "自啟動"),
+    ("自动砍树进度", "自動伐木進度"),
+    ("运行完成", "運行已畢"),
+    ("任务失败", "任務未成"),
+    ("已停止", "已停止"),
+    ("启动未完成", "啟動未成"),
+    ("海岸巡逻进度", "海岸巡邏進度"),
+    ("鱼塘钓鱼进度", "魚塘垂釣進度"),
+    ("星空街市绕桥钓鱼进度", "星空街市繞橋垂釣進度"),
+    ("钓鱼统计暂不可用", "釣魚統計暫不可用"),
+    ("MaaPetit 敬上", "MaaPetit 謹上"),
+    ("请在本地检查配置和运行状态", "請於本地檢視設定與運行狀態"),
+    ("失败", "失敗"),
+    ("成功", "成功"),
+    ("暂无已确认的任务结果", "暫無已確認之任務結果"),
+    ("部分任务未取得最终结果", "部分任務未得最終結果"),
+    ("请在本地检查运行记录", "請於本地檢視運行紀錄"),
+    ("小时", "小時"),
+    ("分钟", "分鐘"),
+    ("秒", "秒"),
+    ("0 秒", "0 秒"),
+    ("、", "、"),
+    ("：", "："),
+    ("条/时", "條/時"),
+    ("炫彩", "煥彩"),
+    ("金品质", "金品質"),
+    ("紫品质", "紫品質"),
+    ("进食", "進食"),
+    ("本场累计", "本場累計"),
+    ("抛竿", "拋竿"),
+    ("效率", "效率"),
+    ("逃脱", "逃脫"),
+    ("超时", "逾時"),
+    ("金边", "金邊"),
+    ("新鱼种", "新魚種"),
+    ("手动停止", "手動停止"),
+    ("体力耗尽", "體力耗盡"),
+    ("快捷栏已无食物", "快捷欄已無食物"),
+    ("快捷栏未配置食物", "快捷欄未配置食物"),
+    ("联机生机值已耗尽", "聯機生機值已耗盡"),
+    ("停止原因", "停止之由"),
+    ("｜", "｜"),
+    ("未识别渔获", "未辨之漁獲"),
+    ("鱼名识别关闭", "魚名辨識未啟"),
+    ("部分场次缺少鱼名识别设置记录", "部分場次缺魚名辨識設定之紀錄"),
+    ("约", "約"),
+    ("项", "項"),
+    ("次", "次"),
+    ("钓鱼小结", "垂釣小結"),
+    ("渔获", "漁獲"),
+];
 
 impl Text {
     fn get(self, zh: &'static str, en: &'static str) -> &'static str {
-        if self.zh {
-            zh
+        match self.lang {
+            ReportLang::ZhCn => zh,
+            ReportLang::En => en,
+            ReportLang::Neko | ReportLang::Lzh => {
+                let table = if self.lang == ReportLang::Neko {
+                    NEKO_PHRASES
+                } else {
+                    LZH_PHRASES
+                };
+                table
+                    .iter()
+                    .find(|(key, _)| *key == zh)
+                    .map_or(zh, |(_, value)| *value)
+            }
+        }
+    }
+
+    fn cjk(self) -> bool {
+        self.lang.cjk()
+    }
+
+    fn name(self, name: &str) -> String {
+        if self.lang == ReportLang::Lzh {
+            traditional_name(name).to_owned()
         } else {
-            en
+            name.to_owned()
         }
     }
 
@@ -454,7 +637,7 @@ impl Text {
         let list = jobs
             .iter()
             .take(limit)
-            .map(|job| job.display(self.zh))
+            .map(|job| job.display(self.lang))
             .collect::<Vec<_>>()
             .join(self.get("、", ", "));
         let left = self.remaining(jobs.len().saturating_sub(limit));
@@ -462,10 +645,11 @@ impl Text {
     }
 
     fn job_count(self, zh: &'static str, en: &'static str, count: usize) -> String {
-        if self.zh {
-            format!("{zh} {count} 项")
+        let label = self.get(zh, en);
+        if self.cjk() {
+            format!("{label} {count} {}", self.get("项", "items"))
         } else {
-            format!("{en} {count}")
+            format!("{label} {count}")
         }
     }
 
@@ -473,10 +657,11 @@ impl Text {
         if count == 0 {
             return String::new();
         }
-        if self.zh {
-            format!("（另 {count} 项）")
-        } else {
-            format!(" ({count} more)")
+        match self.lang {
+            ReportLang::ZhCn => format!("（另 {count} 项）"),
+            ReportLang::Lzh => format!("（另 {count} 項）"),
+            ReportLang::Neko => format!("（还有 {count} 项哦）"),
+            ReportLang::En => format!(" ({count} more)"),
         }
     }
 
@@ -495,15 +680,18 @@ impl Text {
         }
         let formatted = match metric {
             Metric::Duration => self.duration(value),
-            Metric::Eats if self.zh => format!("{value} 次"),
+            Metric::Eats if self.cjk() => format!("{value} {}", self.get("次", "times")),
             _ => value.to_string(),
         };
         let coverage = if recorded == total {
             String::new()
-        } else if self.zh {
-            format!("（仅 {recorded}/{total} 场有记录）")
         } else {
-            format!(" ({recorded}/{total} sessions recorded)")
+            match self.lang {
+                ReportLang::ZhCn => format!("（仅 {recorded}/{total} 场有记录）"),
+                ReportLang::Lzh => format!("（僅 {recorded}/{total} 場有紀錄）"),
+                ReportLang::Neko => format!("（只有 {recorded}/{total} 场有记录哦）"),
+                ReportLang::En => format!(" ({recorded}/{total} sessions recorded)"),
+            }
         };
         Some(format!("{formatted}{coverage}"))
     }
@@ -560,11 +748,7 @@ impl Text {
             (Metric::Gold, self.get("金品质", "Gold quality"), "🟡"),
             (Metric::Purple, self.get("紫品质", "Purple quality"), "🟣"),
         ];
-        let caught = if self.zh {
-            format!("渔获 {catches}")
-        } else {
-            format!("Catches {catches}")
-        };
+        let caught = format!("{} {catches}", self.get("渔获", "Catches"));
         let rate = self.efficiency(stats);
         if !detailed {
             let mut plain_core = vec![caught.clone()];
@@ -608,12 +792,12 @@ impl Text {
             lines.push_pair(heading.clone(), format!("**{}**", esc(&heading)));
         } else {
             let count = stats.sessions();
-            let mut heading = if self.zh {
-                format!("钓鱼小结 · {count} 场")
-            } else if count == 1 {
-                "Fishing summary · 1 session".into()
-            } else {
-                format!("Fishing summary · {count} sessions")
+            let mut heading = match self.lang {
+                ReportLang::ZhCn => format!("钓鱼小结 · {count} 场"),
+                ReportLang::Lzh => format!("垂釣小結 · {count} 場"),
+                ReportLang::Neko => format!("钓鱼小结喵 · {count} 场"),
+                ReportLang::En if count == 1 => "Fishing summary · 1 session".into(),
+                ReportLang::En => format!("Fishing summary · {count} sessions"),
             };
             if let Some(duration) = duration {
                 heading.push_str(" · ");
@@ -697,8 +881,12 @@ impl Text {
         self.recognition(stats, &mut details);
         if let Some(reason) = stats.stop().filter(|_| !progress) {
             let reason = match reason {
-                FishingStop::CatchLimit { count } if self.zh => format!("已钓够 {count} 条"),
-                FishingStop::CatchLimit { count } => format!("Catch target reached ({count})"),
+                FishingStop::CatchLimit { count } => match self.lang {
+                    ReportLang::ZhCn => format!("已钓够 {count} 条"),
+                    ReportLang::Lzh => format!("已釣足 {count} 條"),
+                    ReportLang::Neko => format!("已经钓够 {count} 条啦"),
+                    ReportLang::En => format!("Catch target reached ({count})"),
+                },
                 FishingStop::Manual => self.get("手动停止", "Manually stopped").into(),
                 FishingStop::Stamina => self.get("体力耗尽", "Stamina depleted").into(),
                 FishingStop::FoodDepleted => {
@@ -710,8 +898,12 @@ impl Text {
                 FishingStop::CoopEnergy => {
                     self.get("联机生机值已耗尽", "Co-op energy depleted").into()
                 }
-                FishingStop::TimeLimit { minutes } if self.zh => format!("已达到 {minutes} 分钟"),
-                FishingStop::TimeLimit { minutes } => format!("Time limit reached ({minutes} min)"),
+                FishingStop::TimeLimit { minutes } => match self.lang {
+                    ReportLang::ZhCn => format!("已达到 {minutes} 分钟"),
+                    ReportLang::Lzh => format!("已達 {minutes} 分鐘"),
+                    ReportLang::Neko => format!("已经到 {minutes} 分钟啦"),
+                    ReportLang::En => format!("Time limit reached ({minutes} min)"),
+                },
             };
             let line = format!("{} · {reason}", self.get("停止原因", "Stop reason"));
             details.push((line.clone(), format!("⏹️ {}", esc(&line))));
@@ -751,7 +943,7 @@ impl Text {
                 let list = names
                     .iter()
                     .take(shown)
-                    .map(|(name, count)| format!("{name} ×{count}"))
+                    .map(|(name, count)| format!("{} ×{count}", self.name(name)))
                     .collect::<Vec<_>>()
                     .join(self.get("、", ", "));
                 let tail = format!("{list}{}", self.remaining(names.len() - shown));
@@ -779,13 +971,16 @@ impl Text {
             let line: String = if off == stats.sessions() {
                 self.get("鱼名识别关闭", "Fish identification disabled")
                     .into()
-            } else if self.zh {
-                format!("{off}/{} 场关闭鱼名识别", stats.sessions())
             } else {
-                format!(
-                    "Identification disabled in {off}/{} sessions",
-                    stats.sessions()
-                )
+                match self.lang {
+                    ReportLang::ZhCn => format!("{off}/{} 场关闭鱼名识别", stats.sessions()),
+                    ReportLang::Lzh => format!("{off}/{} 場關閉魚名辨識", stats.sessions()),
+                    ReportLang::Neko => format!("{off}/{} 场没开鱼名识别哦", stats.sessions()),
+                    ReportLang::En => format!(
+                        "Identification disabled in {off}/{} sessions",
+                        stats.sessions()
+                    ),
+                }
             };
             let escaped = esc(&line);
             out.push((line, escaped));
@@ -845,10 +1040,10 @@ mod tests {
         }
         for (pref, expected) in [
             ("zh-TW", "zh-CN"),
-            ("neko", "zh-CN"),
-            ("lzh", "zh-CN"),
-            ("NEKO", "zh-CN"),
-            ("lzh-TW", "zh-CN"),
+            ("neko", "neko"),
+            ("lzh", "lzh"),
+            ("NEKO", "neko"),
+            ("lzh-TW", "lzh"),
             ("en-US", "en-US"),
             ("xx", "en-US"),
         ] {
@@ -861,8 +1056,8 @@ mod tests {
         let report = example_report(false);
         for (preference, template) in [
             ("zh-TW", "zh-CN"),
-            ("neko", "zh-CN"),
-            ("lzh", "zh-CN"),
+            ("neko", "neko"),
+            ("lzh", "lzh"),
             ("ja-JP", "en-US"),
             ("xx", "en-US"),
         ] {
@@ -923,7 +1118,7 @@ mod tests {
         let active = maapetit_account::track_fishing_run("example");
         let mut examples = serde_json::Map::new();
         let tree = RunReport::new(ReportOutcome::TreeChopping(30, Some(maapetit_maa::TreeCount::Points(47))), Trigger::Manual, 0, 0);
-        for language in ["zh-CN", "en-US"] {
+        for language in ["zh-CN", "en-US", "neko", "lzh"] {
             let (title, content, markdown) =
                 tree.render_delivery(&Utc, Some(language), false, false, None, true);
             assert_eq!(
@@ -952,7 +1147,7 @@ mod tests {
                 .await
                 .unwrap();
             let report = example_report(progress);
-            for language in ["zh-CN", "en-US"] {
+            for language in ["zh-CN", "en-US", "neko", "lzh"] {
                 for (detail, detailed) in [("compact", false), ("detailed", true)] {
                     for (include, stats_enabled) in [("with", true), ("without", false)] {
                         let (title, content, markdown) = report.render_delivery(

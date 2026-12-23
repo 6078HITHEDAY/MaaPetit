@@ -480,10 +480,17 @@ describe('starsea source references', () => {
 });
 
 describe('Chinese-derived novelty languages', () => {
-  it.each(['neko', 'lzh'])('keeps canonical Simplified Chinese handbook data for %s', (language) => {
-    expect(resolveHandbookPackLocale(language)).toBeNull();
-    expect(localizedItemName('小麦', 'Wheat', language)).toBe('小麦');
-    expect(localizeCropPlantName('小麦', language)).toBe('小麦');
-    expect(handbookName({ 'zh-CN': '小麦', 'zh-TW': '小麥', en: 'Wheat' }, language)).toBe('小麦');
+  it('keeps canonical Simplified Chinese handbook data for neko', () => {
+    expect(resolveHandbookPackLocale('neko')).toBeNull();
+    expect(localizedItemName('小麦', 'Wheat', 'neko')).toBe('小麦');
+    expect(localizeCropPlantName('小麦', 'neko')).toBe('小麦');
+    expect(handbookName({ 'zh-CN': '小麦', 'zh-TW': '小麥', en: 'Wheat' }, 'neko')).toBe('小麦');
+  });
+
+  it('uses official Traditional Chinese handbook data for lzh', () => {
+    expect(resolveHandbookPackLocale('lzh')).toBe('zh-TW');
+    expect(localizedItemName('小麦', 'Wheat', 'lzh')).toBe('小麥');
+    expect(localizeCropPlantName('小麦', 'lzh')).toBe('小麥');
+    expect(handbookName({ 'zh-CN': '小麦', 'zh-TW': '小麥', en: 'Wheat' }, 'lzh')).toBe('小麥');
   });
 });

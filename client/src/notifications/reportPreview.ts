@@ -26,7 +26,7 @@ function localizeEnExample(sample: ReportPreviewExample): ReportPreviewExample {
 
 // The Rust renderer verifies these sanitized samples, including QQ Markdown.
 export function reportPreview(
-  language: 'zh-CN' | 'en-US',
+  language: 'zh-CN' | 'en-US' | 'neko' | 'lzh',
   detail: 'compact' | 'detailed',
   includeStats: boolean,
   event: 'tree' | 'progress' | 'failure' = 'failure',

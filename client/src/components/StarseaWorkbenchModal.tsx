@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, isClassicalChineseLanguage, uiLanguage } from '@/i18n';
 import { Check, ChevronRight, Map as MapIcon, MapPin, X } from 'lucide-react';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
@@ -118,7 +118,7 @@ const GALAXY_INFO: Readonly<Record<GalaxyLocale, Readonly<Record<string, { landf
 function resolveGalaxyLocale(locale: string): GalaxyLocale | null {
   const lower = locale.toLowerCase();
   if (lower === 'zh-cn') return null;
-  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
+  if (isClassicalChineseLanguage(locale) || lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
   if (isChineseDerivedLanguage(locale)) return null;
   if (isVietnameseLanguage(locale)) return 'vi';
   if (lower.startsWith('ja')) return 'ja';

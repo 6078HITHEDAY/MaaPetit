@@ -1,4 +1,4 @@
-import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, isClassicalChineseLanguage, uiLanguage } from '@/i18n';
 import data from '@/data/handbook/creatures.json';
 import { handbookName, matchesHandbookQuery, matchesProgress, type HandbookNames } from './handbook';
 import { normalizeFishLookupName } from './fishRarity';
@@ -40,7 +40,8 @@ const creatureByZhName = new Map(creatures.map((item) => [item.names['zh-CN'], i
  */
 export function localizedCreatureName(zhName: string, language: string): string {
   const lang = uiLanguage(language);
-  if (isChineseDerivedLanguage(lang)) return zhName;
+  // Chinese UIs keep the recorded Chinese name; Classical Chinese uses Traditional glyphs.
+  if (isChineseDerivedLanguage(lang) && !isClassicalChineseLanguage(lang)) return zhName;
   const creature = creatureByZhName.get(zhName.trim()) ?? creatureByZhName.get(normalizeFishLookupName(zhName));
   return creature ? handbookName(creature.names, lang) : zhName;
 }

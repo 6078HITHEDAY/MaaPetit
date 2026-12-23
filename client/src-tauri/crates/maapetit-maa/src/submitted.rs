@@ -1,5 +1,6 @@
 //! Freeze only reviewed, built-in identities at native submission. Never retain client labels.
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BuiltinTask {
@@ -192,6 +193,31 @@ impl BuiltinTask {
             self.en
         }
     }
+
+    /// Localized label matching the bundled interface dictionaries for community languages.
+    pub fn label_in(self, language: &str) -> &'static str {
+        match language {
+            "en-US" => self.en,
+            "neko" => community_label("neko", self.key).unwrap_or(self.zh),
+            "lzh" => community_label("lzh", self.key).unwrap_or(self.zh),
+            _ => self.zh,
+        }
+    }
+}
+
+static NEKO_TASKS: OnceLock<serde_json::Value> = OnceLock::new();
+static LZH_TASKS: OnceLock<serde_json::Value> = OnceLock::new();
+
+fn community_label(language: &str, key: &str) -> Option<&'static str> {
+    let (cache, source) = match language {
+        "neko" => (&NEKO_TASKS, include_str!("../../../../../resource/i18n/neko.json")),
+        "lzh" => (&LZH_TASKS, include_str!("../../../../../resource/i18n/lzh.json")),
+        _ => return None,
+    };
+    let dictionary = cache
+        .get_or_init(|| serde_json::from_str(source).expect("valid bundled task dictionary"));
+    let path = format!("task.{key}.label");
+    dictionary.get(path.as_str())?.as_str()
 }
 
 /// Native IDs are only meaningful within their owning submission.
@@ -259,6 +285,18 @@ mod tests {
                 assert_eq!(
                     dictionary[format!("task.{}.label", task.key)],
                     task.label(chinese)
+                );
+            }
+        }
+        for (language, source) in [
+            ("neko", include_str!("../../../../../resource/i18n/neko.json")),
+            ("lzh", include_str!("../../../../../resource/i18n/lzh.json")),
+        ] {
+            let dictionary: serde_json::Value = serde_json::from_str(source).unwrap();
+            for task in ORDINARY {
+                assert_eq!(
+                    dictionary[format!("task.{}.label", task.key)],
+                    task.label_in(language)
                 );
             }
         }

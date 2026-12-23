@@ -207,6 +207,8 @@ describe('localizedCreatureName', () => {
     expect(localizedCreatureName('红纹刺鳅', 'en-US')).toBe('Fire Eel');
     expect(localizedCreatureName('红纹刺鳅', 'zh-CN')).toBe('红纹刺鳅');
     expect(localizedCreatureName('红纹刺鳅', 'zh-TW')).toBe('红纹刺鳅');
+    expect(localizedCreatureName('红纹刺鳅', 'lzh')).toBe('紅紋刺鰍');
+    expect(localizedCreatureName('红纹刺鳅', 'neko')).toBe('红纹刺鳅');
   });
 
   it('normalizes OCR / traditional fish variants and keeps unknown names', () => {

@@ -2,7 +2,7 @@ import { SortControl } from '@/components/ui/SortControl';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { intlLocale, isChineseDerivedLanguage } from '@/i18n';
+import { intlLocale, isChineseDerivedLanguage, isClassicalChineseLanguage } from '@/i18n';
 import { PageHeaderTabs } from '@/components/ui/PageFrame';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
@@ -106,7 +106,7 @@ const HIGHLIGHT_LABELS: Readonly<Record<'zh-TW' | 'en' | 'ja' | 'ko' | 'vi', Rea
 function localizeHighlight(tag: string, language: string): string {
   const lower = language.toLowerCase();
   if (lower === 'zh-cn') return tag;
-  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return HIGHLIGHT_LABELS['zh-TW'][tag] ?? tag;
+  if (isClassicalChineseLanguage(language) || lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return HIGHLIGHT_LABELS['zh-TW'][tag] ?? tag;
   if (isChineseDerivedLanguage(language)) return tag;
   if (isVietnameseLanguage(language)) return HIGHLIGHT_LABELS.vi[tag] ?? tag;
   if (lower.startsWith('ja')) return HIGHLIGHT_LABELS.ja[tag] ?? tag;

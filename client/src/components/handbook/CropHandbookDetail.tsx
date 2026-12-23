@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { getRecipeName } from '@/utils/cuisineRecipes';
 import { CROP_CATALOG, type CropDef } from '@/utils/cropPlanting';
 import { cropDetails, dreamcrownNotes, recipesForCrop } from '@/utils/handbookCrops';
-import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, isClassicalChineseLanguage, uiLanguage } from '@/i18n';
 import { isVietnameseLanguage, localizedItemName } from '@/utils/handbook';
 import { ownedRecipeIds } from '@/utils/cuisineOwnedRecipes';
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
@@ -154,7 +154,7 @@ const DREAMCROWN_NOTES_LOCALES: Readonly<Record<NoteLocale, Readonly<Record<stri
 function resolveNoteLocale(language: string): NoteLocale | null {
   const lower = language.toLowerCase();
   if (lower === 'zh-cn') return null;
-  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
+  if (isClassicalChineseLanguage(language) || lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
   if (isChineseDerivedLanguage(language)) return null;
   if (isVietnameseLanguage(language)) return 'vi';
   if (lower.startsWith('ja')) return 'ja';

@@ -365,14 +365,18 @@ it('matches the host language fallback and omits disabled statistics', () => {
       reportPreview('zh-CN', 'detailed', true, event),
     );
     for (const locale of ['neko', 'lzh']) {
-      expect(reportPreview(locale, 'detailed', true, event)).toEqual(
+      expect(reportPreview(locale, 'detailed', true, event)).not.toEqual(
         reportPreview('zh-CN', 'detailed', true, event),
       );
-      expect(reportPreview(locale, 'detailed', false, event)).toEqual(
+      expect(reportPreview(locale, 'detailed', false, event)).not.toEqual(
         reportPreview('zh-CN', 'detailed', false, event),
       );
     }
   }
+  expect(reportPreview('neko', 'detailed', false, 'failure').content).toContain('MaaPetit 敬上喵～');
+  expect(reportPreview('lzh', 'detailed', false, 'failure').content).toContain('MaaPetit 謹上');
+  expect(reportPreview('neko', 'detailed', true, 'progress').title).toContain('钓鱼进度喵');
+  expect(reportPreview('lzh', 'detailed', true, 'progress').title).toContain('垂釣進度');
 
   expect(reportPreview('zh-CN', 'compact', false).content).toBe(
     '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上',

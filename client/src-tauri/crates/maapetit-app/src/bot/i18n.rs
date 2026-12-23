@@ -50,6 +50,7 @@ impl Lang {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn pick(
         self,
         zh_cn: &'static str,
@@ -172,8 +173,8 @@ impl Lang {
             "このメニューを表示",
             "이 메뉴 표시",
             "Hiển thị menu này",
-            "显示本菜单喵",
-            "顯示本選單",
+            "给主人看看本菜单喵",
+            "展示本選單",
         )
     }
 
@@ -185,8 +186,8 @@ impl Lang {
             "自動フローの実行状態",
             "자동 흐름 실행 상태",
             "Trạng thái luồng tự động",
-            "自动流运行状态喵",
-            "自動流執行之狀態",
+            "看看自动流跑得怎么样",
+            "自動流運行狀態",
         )
     }
 
@@ -198,13 +199,13 @@ impl Lang {
             "起動（番号を省略すると現在の自動フローを起動）",
             "시작(번호를 생략하면 현재 자동 흐름 시작)",
             "Bắt đầu (bỏ số để bắt đầu luồng hiện tại)",
-            "启动（省略编号就启动当前自动流喵）",
+            "启动（不写编号就启动当前自动流哦）",
             "啟動（略去編號即啟動當前自動流）",
         )
     }
 
     pub fn desc_stop(self) -> &'static str {
-        self.pick("停止", "停止", "Stop", "停止", "중지", "Dừng", "停止喵", "停止")
+        self.pick("停止", "停止", "Stop", "停止", "중지", "Dừng", "停下当前自动流", "停止")
     }
 
     pub fn desc_progress(self) -> &'static str {
@@ -215,8 +216,8 @@ impl Lang {
             "現在の釣り進捗",
             "현재 낚시 진행",
             "Tiến độ câu cá hiện tại",
-            "本轮钓鱼进度小结喵",
-            "本輪釣魚進度小結",
+            "本轮钓鱼的小结来啦",
+            "本輪垂釣進度小結",
         )
     }
 
@@ -228,8 +229,8 @@ impl Lang {
             "本日の釣り小結",
             "오늘의 낚시 요약",
             "Tóm tắt câu cá hôm nay",
-            "今日钓鱼小结喵",
-            "今日釣魚小結",
+            "今天钓鱼的小汇总",
+            "今日垂釣小結",
         )
     }
 
@@ -241,7 +242,7 @@ impl Lang {
             "自動フロー：",
             "자동 흐름:",
             "Luồng tự động:",
-            "自动流喵：",
+            "自动流有这些喵：",
             "自動流：",
         )
     }
@@ -273,7 +274,7 @@ impl Lang {
     }
 
     pub fn idle(self) -> &'static str {
-        self.pick("空闲", "閒置", "idle", "待機中", "대기 중", "rảnh", "空闲喵", "閒置")
+        self.pick("空闲", "閒置", "idle", "待機中", "대기 중", "rảnh", "闲着呢", "閒置")
     }
 
     pub fn no_instances(self) -> &'static str {
@@ -284,7 +285,7 @@ impl Lang {
             "MaaPetit の設定に自動フローがありません",
             "MaaPetit 설정에 인스턴스가 없습니다",
             "Không có luồng tự động nào trong cấu hình MaaPetit",
-            "MaaPetit 配置里没有实例喵",
+            "MaaPetit 配置里还没有实例呢",
             "MaaPetit 配置中並無實例",
         )
     }
@@ -297,7 +298,7 @@ impl Lang {
             Self::Ja => format!("番号は 1 から指定してください（全 {len} 件）"),
             Self::Ko => format!("번호는 1부터 시작해야 합니다(총 {len}개)"),
             Self::Vi => format!("Số phải bắt đầu từ 1 (tổng {len})"),
-            Self::Neko => format!("编号要从 1 开始喵（共 {len} 个）"),
+            Self::Neko => format!("编号得从 1 数起哦（共 {len} 个）"),
             Self::Lzh => format!("編號自 1 始（凡 {len} 個）"),
         }
     }
@@ -310,7 +311,7 @@ impl Lang {
             Self::Ja => format!("番号 {arg} の自動フローはありません（全 {len} 件）"),
             Self::Ko => format!("번호 {arg}인 인스턴스가 없습니다(총 {len}개)"),
             Self::Vi => format!("Không có luồng số {arg} (tổng {len})"),
-            Self::Neko => format!("没有编号 {arg} 的实例喵（共 {len} 个）"),
+            Self::Neko => format!("人家没找到编号 {arg} 的实例呢（共 {len} 个）"),
             Self::Lzh => format!("無編號 {arg} 之實例（凡 {len} 個）"),
         }
     }
@@ -323,7 +324,7 @@ impl Lang {
             Self::Ja => format!("自動フローが見つかりません：{arg}"),
             Self::Ko => format!("인스턴스를 찾을 수 없습니다: {arg}"),
             Self::Vi => format!("Không tìm thấy luồng: {arg}"),
-            Self::Neko => format!("找不到实例喵：{arg}"),
+            Self::Neko => format!("没找到这个实例：{arg}"),
             Self::Lzh => format!("未見實例：{arg}"),
         }
     }
@@ -336,7 +337,7 @@ impl Lang {
             "複数の自動フローが該当します。/メニュー で番号を確認し、番号を指定して再試行してください。",
             "일치하는 자동 흐름이 여러 개입니다. /메뉴 명령으로 번호를 확인한 후 번호로 다시 시도하세요.",
             "Có nhiều luồng phù hợp. Gửi /menu để xem số thứ tự rồi thử lại bằng số đó.",
-            "匹配到多个自动流喵，请发 /菜单 查看编号，再用编号重试喵。",
+            "有好几个自动流都匹配上啦，主人发 /菜单 看看编号，再拿编号试一次嘛。",
             "符合多個自動流，請傳 /選單 查閱編號，再以編號重試。",
         )
     }
@@ -349,7 +350,7 @@ impl Lang {
             Self::Ja => format!("⚠️ {name} はすでに実行中です"),
             Self::Ko => format!("⚠️ {name}이(가) 이미 실행 중입니다"),
             Self::Vi => format!("⚠️ {name} đang chạy rồi"),
-            Self::Neko => format!("⚠️ {name} 已经在运行了喵"),
+            Self::Neko => format!("⚠️ {name} 已经在跑啦"),
             Self::Lzh => format!("⚠️ {name} 方行"),
         }
     }
@@ -374,8 +375,8 @@ impl Lang {
             Self::Vi => format!(
                 "⚠️ Không thể bắt đầu: {name} cần quyền quản trị. Hãy chạy MaaPetit bằng quyền quản trị rồi thử lại."
             ),
-            Self::Neko => format!("⚠️ 启动失败喵：{name} 需要管理员权限，请以管理员身份运行 MaaPetit 后再试喵。"),
-            Self::Lzh => format!("⚠️ 啟未成：{name} 需管理員之權，請以管理員身分行 MaaPetit 而後復試。"),
+            Self::Neko => format!("⚠️ 启动没成功：{name} 要管理员权限呢，主人先用管理员身份运行 MaaPetit 再试一次吧。"),
+            Self::Lzh => format!("⚠️ 啟動未成：{name} 需管理員之權，請以管理員身分執行 MaaPetit 而後復試。"),
         }
     }
 
@@ -387,7 +388,7 @@ impl Lang {
             "❌ 実行状態の取得に失敗しました",
             "❌ 실행 상태를 읽지 못했습니다",
             "❌ Không đọc được trạng thái chạy",
-            "❌ 读取运行状态失败喵",
+            "❌ 人家的运行状态读不到呢",
             "❌ 讀取運行狀態失敗",
         )
     }
@@ -400,8 +401,8 @@ impl Lang {
             Self::Ja => format!("❌ 自動フローが初期化されていません：{name}"),
             Self::Ko => format!("❌ 인스턴스가 초기화되지 않았습니다: {name}"),
             Self::Vi => format!("❌ Luồng chưa được khởi tạo: {name}"),
-            Self::Neko => format!("❌ 实例还没初始化喵：{name}"),
-            Self::Lzh => format!("❌ 實例未備：{name}"),
+            Self::Neko => format!("❌ 实例还没准备好：{name}"),
+            Self::Lzh => format!("❌ 實例尚未備妥：{name}"),
         }
     }
 
@@ -413,7 +414,7 @@ impl Lang {
             Self::Ja => format!("現在実行中ではありません：{name}"),
             Self::Ko => format!("현재 실행 중이 아닙니다: {name}"),
             Self::Vi => format!("Hiện không chạy: {name}"),
-            Self::Neko => format!("当前没有在运行喵：{name}"),
+            Self::Neko => format!("现在没有在跑哦：{name}"),
             Self::Lzh => format!("今未行：{name}"),
         }
     }
@@ -426,7 +427,7 @@ impl Lang {
             Self::Ja => format!("✅ 停止を送信しました：{name}"),
             Self::Ko => format!("✅ 중지 요청을 보냈습니다: {name}"),
             Self::Vi => format!("✅ Đã gửi yêu cầu dừng: {name}"),
-            Self::Neko => format!("✅ 已发送停止喵：{name}"),
+            Self::Neko => format!("✅ 已经喊停啦：{name}"),
             Self::Lzh => format!("✅ 已傳止令：{name}"),
         }
     }
@@ -439,8 +440,8 @@ impl Lang {
             Self::Ja => format!("❌ 停止に失敗しました：{name}"),
             Self::Ko => format!("❌ 중지하지 못했습니다: {name}"),
             Self::Vi => format!("❌ Không thể dừng: {name}"),
-            Self::Neko => format!("❌ 停止失败喵：{name}"),
-            Self::Lzh => format!("❌ 止未成：{name}"),
+            Self::Neko => format!("❌ 没能停下来：{name}"),
+            Self::Lzh => format!("❌ 停止未成：{name}"),
         }
     }
 
@@ -452,7 +453,7 @@ impl Lang {
             "不明なコマンドです。/メニュー で使用可能なコマンドを確認してください。",
             "알 수 없는 명령입니다. /메뉴 로 사용 가능한 명령을 확인하세요.",
             "Lệnh không xác định. Gửi /menu để xem các lệnh khả dụng.",
-            "未知指令喵，发 /菜单 看看能用什么喵。",
+            "人家看不懂这个指令呢，发 /菜单 瞧瞧有哪些能用哒。",
             "未知指令，可傳 /選單 以覽可用之令。",
         )
     }
@@ -465,8 +466,8 @@ impl Lang {
             Self::Ja => "リモート開始/停止制御は無効です\nMaaPetit の設定 → 通知設定 で「Bot のリモート開始/停止を許可」を有効にしてから再試行してください。",
             Self::Ko => "원격 시작/중지 제어가 꺼져 있습니다\nMaaPetit 설정 → 알림 설정에서 「Bot 원격 시작/중지 허용」을 켠 후 다시 시도하세요.",
             Self::Vi => "Điều khiển bắt đầu/dừng từ xa đang tắt\nHãy bật \"Cho phép Bot bắt đầu/dừng từ xa\" trong MaaPetit Cài đặt → Thông báo rồi thử lại.",
-            Self::Neko => "远程启停控制还没开启喵\n请在 MaaPetit 设置 → 通知设置 中开启「允许 Bot 远程启停」后再试喵。",
-            Self::Lzh => "遠端啟停未啟\n請於 MaaPetit 置設 → 通知置設 中啟「許 Bot 遠端啟停」，而後復試。",
+            Self::Neko => "远程启停控制还没打开哦\n去 MaaPetit 设置 → 通知设置 里打开「允许 Bot 远程启停」再试一次嘛。",
+            Self::Lzh => "遠端啟停控制未開啟\n請於 MaaPetit 設定 → 通知設定 中開啟「允許 Bot 遠端啟停」，而後復試。",
         }
     }
 
@@ -477,8 +478,8 @@ impl Lang {
             Self::En | Self::Vi => "Command permissions or account binding changed. Check your settings and send the command again.",
             Self::Ja => "コマンド権限または連携先が変更されました。設定を確認し、もう一度コマンドを送信してください。",
             Self::Ko => "명령 권한 또는 계정 연결이 변경되었습니다. 설정을 확인한 후 명령을 다시 보내세요.",
-            Self::Neko => "指令授权或绑定有变更喵，请确认设置后重新发送指令喵。",
-            Self::Lzh => "指令之權或綁定已易，請核置設而後重傳。",
+            Self::Neko => "指令授权或绑定变了哦，确认一下设置再重新发送指令吧。",
+            Self::Lzh => "指令之權或綁定已易，請核設定而後重傳。",
         }
     }
 
@@ -490,8 +491,8 @@ impl Lang {
             "リモート開始/停止：無効（設定 → 通知設定で有効化）",
             "원격 시작/중지: 꺼짐 (설정 → 알림 설정에서 활성화)",
             "Bắt đầu/dừng từ xa: đang tắt (bật trong Cài đặt → Thông báo)",
-            "远程启停控制：未开启喵（可在设置 → 通知设置中开启）",
-            "遠端啟停：未啟（可於置設 → 通知置設中啟之）",
+            "远程启停控制：还没开哦（在设置 → 通知设置 里打开）",
+            "遠端啟停控制：未開啟（可於設定 → 通知設定中開啟）",
         )
     }
 
@@ -503,7 +504,7 @@ impl Lang {
             Self::Ja => format!("✅ 起動リクエストを送信しました：{name}"),
             Self::Ko => format!("✅ 시작 요청을 제출했습니다: {name}"),
             Self::Vi => format!("✅ Đã gửi yêu cầu bắt đầu: {name}"),
-            Self::Neko => format!("✅ 已提交启动请求喵：{name}"),
+            Self::Neko => format!("✅ 启动请求已经交上去啦喵：{name}"),
             Self::Lzh => format!("✅ 已呈啟動之請：{name}"),
         }
     }
@@ -516,8 +517,8 @@ impl Lang {
             Self::Ja => format!("✅ 自動フローを起動しました：{name}"),
             Self::Ko => format!("✅ 자동 흐름을 시작했습니다: {name}"),
             Self::Vi => format!("✅ Luồng tự động đã bắt đầu: {name}"),
-            Self::Neko => format!("✅ 自动流已启动喵：{name}"),
-            Self::Lzh => format!("✅ 自動流已啟：{name}"),
+            Self::Neko => format!("✅ 自动流跑起来啦：{name}"),
+            Self::Lzh => format!("✅ 自動流已啟動：{name}"),
         }
     }
 
@@ -529,8 +530,8 @@ impl Lang {
             Self::Ja => format!("起動をキャンセルしました：{name}"),
             Self::Ko => format!("시작이 취소되었습니다: {name}"),
             Self::Vi => format!("Đã hủy bắt đầu: {name}"),
-            Self::Neko => format!("已取消启动喵：{name}"),
-            Self::Lzh => format!("已罷啟動：{name}"),
+            Self::Neko => format!("启动已经取消啦喵：{name}"),
+            Self::Lzh => format!("啟動已罷：{name}"),
         }
     }
 
@@ -542,8 +543,8 @@ impl Lang {
             Self::Ja => format!("⚠️ 起動に失敗しました：{name} は起動前チェックを通過しませんでした。タスク設定またはゲーム環境を確認してください。"),
             Self::Ko => format!("⚠️ 시작 실패: {name}이(가) 시작 전 검사를 통과하지 못했습니다. 작업 설정 또는 게임 환경을 확인하세요."),
             Self::Vi => format!("⚠️ Không thể bắt đầu: {name} chưa vượt qua bước kiểm tra trước khi chạy. Hãy kiểm tra cấu hình tác vụ hoặc môi trường trò chơi."),
-            Self::Neko => format!("⚠️ 启动失败喵：{name} 未通过启动前检查，请检查任务配置或游戏环境喵。"),
-            Self::Lzh => format!("⚠️ 啟未成：{name} 未過啟前之檢，請察任務置設或戲境。"),
+            Self::Neko => format!("⚠️ 启动没成功：{name} 没过启动前检查呢，看看任务配置或游戏环境吧。"),
+            Self::Lzh => format!("⚠️ 啟動未成：{name} 未過啟動前檢查，請檢視任務設定或遊戲環境。"),
         }
     }
 
@@ -555,8 +556,8 @@ impl Lang {
             Self::Ja => format!("⚠️ 起動に失敗しました：{name} は現在起動または停止中です。しばらくしてから再試行してください。"),
             Self::Ko => format!("⚠️ 시작 실패: {name}이(가) 현재 시작 또는 중지 중입니다. 잠시 후 다시 시도하세요."),
             Self::Vi => format!("⚠️ Không thể bắt đầu: {name} đang trong quá trình bắt đầu hoặc dừng. Vui lòng thử lại sau."),
-            Self::Neko => format!("⚠️ 启动失败喵：{name} 当前正在启动或停止中，请稍后再试喵。"),
-            Self::Lzh => format!("⚠️ 啟未成：{name} 方啟方止，請稍後復試。"),
+            Self::Neko => format!("⚠️ 启动没成功：{name} 正在启动或停止中，主人稍后再试嘛。"),
+            Self::Lzh => format!("⚠️ 啟動未成：{name} 正在啟停之中，請稍後復試。"),
         }
     }
 
@@ -568,8 +569,8 @@ impl Lang {
             Self::Ja => format!("⚠️ 起動に失敗しました：自動フロー {name} が見つかりません。"),
             Self::Ko => format!("⚠️ 시작 실패: 자동 흐름 {name}을(를) 찾을 수 없습니다."),
             Self::Vi => format!("⚠️ Không thể bắt đầu: không tìm thấy luồng tự động {name}."),
-            Self::Neko => format!("⚠️ 启动失败喵：找不到自动流 {name} 喵。"),
-            Self::Lzh => format!("⚠️ 啟未成：未見自動流 {name}。"),
+            Self::Neko => format!("⚠️ 启动没成功：找不到自动流 {name} 呢。"),
+            Self::Lzh => format!("⚠️ 啟動未成：未見自動流 {name}。"),
         }
     }
 
@@ -581,8 +582,8 @@ impl Lang {
             "⚠️ 起動に失敗しました：デスクトップ側の準備ができていません。MaaPetit が正常に動作しているか確認してください。",
             "⚠️ 시작 실패: 데스크톱 앱이 준비되지 않았습니다. MaaPetit이 정상 실행 중인지 확인하세요.",
             "⚠️ Không thể bắt đầu: ứng dụng máy tính chưa sẵn sàng. Hãy kiểm tra MaaPetit đang chạy bình thường.",
-            "⚠️ 启动失败喵：桌面端还没就绪，请确认 MaaPetit 正常运行喵。",
-            "⚠️ 啟未成：桌面端未備，請確認 MaaPetit 運行如常。",
+            "⚠️ 启动没成功：桌面端还没准备好，确认一下 MaaPetit 正常运行吧。",
+            "⚠️ 啟動未成：桌面端未備，請確認 MaaPetit 運行如常。",
         )
     }
 
@@ -594,8 +595,8 @@ impl Lang {
             Self::Ja => format!("❌ 起動に失敗しました：{name}。MaaPetit のログを確認してください。"),
             Self::Ko => format!("❌ 시작 실패: {name}. MaaPetit 로그를 확인하세요."),
             Self::Vi => format!("❌ Không thể bắt đầu: {name}. Hãy xem nhật ký MaaPetit."),
-            Self::Neko => format!("❌ 启动失败喵：{name}，请查看 MaaPetit 日志喵。"),
-            Self::Lzh => format!("❌ 啟未成：{name}，請閱 MaaPetit 之日誌。"),
+            Self::Neko => format!("❌ 启动没成功：{name}，去看看 MaaPetit 日志吧。"),
+            Self::Lzh => format!("❌ 啟動未成：{name}，請閱 MaaPetit 之日誌。"),
         }
     }
 
@@ -607,8 +608,8 @@ impl Lang {
             Self::Ja => format!("❌ 起動結果が無効です：{name}"),
             Self::Ko => format!("❌ 시작 결과가 올바르지 않습니다: {name}"),
             Self::Vi => format!("❌ Kết quả bắt đầu không hợp lệ: {name}"),
-            Self::Neko => format!("❌ 启动结果无效喵：{name}"),
-            Self::Lzh => format!("❌ 啟果無效：{name}"),
+            Self::Neko => format!("❌ 启动结果有点不对劲：{name}"),
+            Self::Lzh => format!("❌ 啟動結果無效：{name}"),
         }
     }
 
@@ -620,8 +621,8 @@ impl Lang {
             "⚠️ 起動リクエストが多すぎます。しばらくしてから再試行してください。",
             "⚠️ 시작 요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
             "⚠️ Có quá nhiều yêu cầu bắt đầu. Vui lòng thử lại sau.",
-            "⚠️ 启动请求太多啦喵，请稍后重试喵。",
-            "⚠️ 啟請過多，請稍後復試。",
+            "⚠️ 启动请求积太多啦，主人稍后再试嘛。",
+            "⚠️ 啟動之請過多，請稍後復試。",
         )
     }
 
@@ -633,8 +634,8 @@ impl Lang {
             "❌ 起動リクエストの送信に失敗しました：デスクトップ側の準備ができていない可能性があります。しばらくしてから再試行してください。",
             "❌ 시작 요청을 보내지 못했습니다: 데스크톱 앱이 준비되지 않았을 수 있습니다. 잠시 후 다시 시도하세요.",
             "❌ Không gửi được yêu cầu bắt đầu: ứng dụng máy tính có thể chưa sẵn sàng. Vui lòng thử lại sau.",
-            "❌ 启动请求发送失败喵：桌面端可能还没就绪，请稍后重试喵。",
-            "❌ 啟請未傳：桌面端或尚未備，請稍後復試。",
+            "❌ 启动请求没送出去：桌面端可能还没准备好，稍后再试一次哦。",
+            "❌ 啟動之請未傳：桌面端或尚未備，請稍後復試。",
         )
     }
 
@@ -646,8 +647,8 @@ impl Lang {
             Self::Ja => format!("⏱️ 起動リクエストがタイムアウトしました：{name} の結果がデスクトップ側から届きません。MaaPetit の画面が正常に動作しているか確認して再試行してください。"),
             Self::Ko => format!("⏱️ 시작 요청 시간 초과: {name}의 데스크톱 결과를 받지 못했습니다. MaaPetit 화면이 정상 실행 중인지 확인한 후 다시 시도하세요."),
             Self::Vi => format!("⏱️ Yêu cầu bắt đầu quá hạn: chưa nhận được kết quả từ máy tính cho {name}. Hãy kiểm tra giao diện MaaPetit đang chạy bình thường rồi thử lại."),
-            Self::Neko => format!("⏱️ 启动请求超时喵：{name} 没收到桌面端结果，请确认 MaaPetit 界面正常运行后再试喵。"),
-            Self::Lzh => format!("⏱️ 啟動之請逾時：{name} 未得桌面端之果，請核 MaaPetit 介面運行如常而後復試。"),
+            Self::Neko => format!("⏱️ 启动请求等超时啦：{name} 还没收到桌面端的结果，确认 MaaPetit 界面正常运行后再试一次哦。"),
+            Self::Lzh => format!("⏱️ 啟動之請逾時：{name} 未得桌面端結果，請確認 MaaPetit 介面運行如常而後復試。"),
         }
     }
 
@@ -659,8 +660,8 @@ impl Lang {
             "⚠️ 起動リクエストはすでに処理中です。しばらくお待ちください。",
             "⚠️ 이미 처리 중인 시작 요청이 있습니다. 잠시 기다려 주세요.",
             "⚠️ Đã có một yêu cầu bắt đầu đang được xử lý. Vui lòng chờ.",
-            "⚠️ 已有启动请求在处理中喵，请稍候喵。",
-            "⚠️ 已有啟請待理，請稍候。",
+            "⚠️ 已经有个启动请求在处理啦，主人稍等一下下～",
+            "⚠️ 已有啟動之請待理，請稍候。",
         )
     }
 
@@ -672,8 +673,8 @@ impl Lang {
             Self::Ja => format!("⏱️ 起動リクエストはタイムアウトしましたが、自動フロー {name} はすでに実行中です。MaaPetit の画面状態を確認してください。"),
             Self::Ko => format!("⏱️ 시작 요청 시간 초과: 자동 흐름 {name}이(가) 이미 실행 중입니다. MaaPetit 화면 상태를 확인하세요."),
             Self::Vi => format!("⏱️ Yêu cầu bắt đầu quá hạn, nhưng luồng tự động {name} đang chạy. Hãy kiểm tra trạng thái giao diện MaaPetit."),
-            Self::Neko => format!("⏱️ 启动请求超时喵，但检测到自动流已经在运行：{name}。请检查 MaaPetit 界面状态喵。"),
-            Self::Lzh => format!("⏱️ 啟動之請逾時，然已見自動流行：{name}。請查 MaaPetit 介面之狀。"),
+            Self::Neko => format!("⏱️ 启动请求等超时啦，不过人家看到自动流已经在跑了：{name}。去看看 MaaPetit 界面的状态吧。"),
+            Self::Lzh => format!("⏱️ 啟動之請逾時，然已見自動流運行：{name}。請查 MaaPetit 介面狀態。"),
         }
     }
 
@@ -701,7 +702,7 @@ impl Lang {
             "⚠️ 統計リクエストが多すぎます。しばらくしてから再試行してください。",
             "⚠️ 통계 요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
             "⚠️ Có quá nhiều yêu cầu thống kê. Vui lòng thử lại sau.",
-            "⚠️ 统计请求太多啦喵，请稍后重试喵。",
+            "⚠️ 统计请求积太多啦，稍后再试嘛。",
             "⚠️ 統計之請過多，請稍後復試。",
         )
     }
@@ -714,7 +715,7 @@ impl Lang {
             "❌ 統計リクエストの送信に失敗しました：デスクトップ側の準備ができていない可能性があります。しばらくしてから再試行してください。",
             "❌ 통계 요청을 보내지 못했습니다: 데스크톱 앱이 준비되지 않았을 수 있습니다. 잠시 후 다시 시도하세요.",
             "❌ Không gửi được yêu cầu thống kê: ứng dụng máy tính có thể chưa sẵn sàng. Vui lòng thử lại sau.",
-            "❌ 统计请求发送失败喵：桌面端可能还没就绪，请稍后重试喵。",
+            "❌ 统计请求没送出去：桌面端可能还没准备好，稍后再试一次哦。",
             "❌ 統計之請未傳：桌面端或尚未備，請稍後復試。",
         )
     }
@@ -727,7 +728,7 @@ impl Lang {
             "⏱️ 統計の取得がタイムアウトしました。しばらくしてから再試行してください。",
             "⏱️ 통계 조회 시간 초과. 잠시 후 다시 시도하세요.",
             "⏱️ Truy vấn thống kê quá hạn. Vui lòng thử lại sau.",
-            "⏱️ 统计查询超时喵，请稍后重试喵。",
+            "⏱️ 统计查询等超时啦喵，稍后再试嘛。",
             "⏱️ 統計之查逾時，請稍後復試。",
         )
     }
@@ -740,8 +741,8 @@ impl Lang {
             Self::Ja => format!("開始 {index}"),
             Self::Ko => format!("시작 {index}"),
             Self::Vi => format!("Bắt đầu {index}"),
-            Self::Neko => format!("开始 {index} 喵"),
-            Self::Lzh => format!("始 {index}"),
+            Self::Neko => format!("开始 {index} 啦"),
+            Self::Lzh => format!("開始 {index}"),
         }
     }
 
@@ -753,7 +754,7 @@ impl Lang {
             "■ 現在の停止",
             "■ 현재 중지",
             "■ Dừng hiện tại",
-            "■ 停止当前喵",
+            "■ 停下当前",
             "■ 停止當前",
         )
     }
@@ -761,13 +762,13 @@ impl Lang {
     pub fn button_status(self) -> &'static str {
         self.pick(
             "状态", "狀態", "Status", "ステータス", "상태", "Trạng thái",
-            "状态喵",
+            "状态",
             "狀態",
         )
     }
 
     pub fn button_menu(self) -> &'static str {
-        self.pick("菜单", "選單", "Menu", "メニュー", "메뉴", "Menu", "菜单喵", "選單")
+        self.pick("菜单", "選單", "Menu", "メニュー", "메뉴", "Menu", "菜单", "選單")
     }
 
     pub fn button_progress(self) -> &'static str {
@@ -778,7 +779,7 @@ impl Lang {
             "釣り進捗",
             "낚시 진행",
             "Tiến độ câu cá",
-            "钓鱼进度喵",
+            "钓鱼进度",
             "釣魚進度",
         )
     }
@@ -791,7 +792,7 @@ impl Lang {
             "釣り小結",
             "낚시 요약",
             "Tóm tắt câu cá",
-            "钓鱼小结喵",
+            "钓鱼小结",
             "釣魚小結",
         )
     }
@@ -804,7 +805,7 @@ impl Lang {
             "QQ クライアントを更新してください",
             "QQ 클라이언트를 업그레이드하세요",
             "Vui lòng nâng cấp ứng dụng QQ",
-            "请升级 QQ 客户端喵",
+            "QQ 客户端记得升升级哦",
             "請升級 QQ 用戶端",
         )
     }
