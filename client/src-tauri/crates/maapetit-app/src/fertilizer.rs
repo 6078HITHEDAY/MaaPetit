@@ -65,7 +65,7 @@ impl Timer {
             Lang::Ko => ("비료 제작 완료 알림", format!("비료 {bags}포를 수령할 시간입니다.\n소요 시간 {h}시간 {m}분 · 완료 예정 {at}")),
             Lang::Vi => ("Phân bón đã sẵn sàng", format!("Đã đến lúc thu {bags} túi phân bón.\nThời gian ủ {h} giờ {m} phút · Dự kiến hoàn thành {at}")),
             Lang::Neko => ("配肥完成喵", format!("{bags} 份肥料预计已经做好啦喵，记得去领取喵！\n配肥耗时 {h} 小时 {m} 分钟 · 预计完成 {at}")),
-            Lang::Lzh => ("配肥已成", format!("預計 {bags} 份肥料已製成，請往領取。\n配肥所耗 {h} 小時 {m} 分鐘 · 預計完成 {at}")),
+            Lang::Lzh => ("配肥已成", format!("計 {bags} 份肥已製，請往取。\n配肥費 {h} 小時 {m} 分鐘 · 計成於 {at}")),
             Lang::ZhCn => ("配肥完成提醒", format!("预计 {bags} 份肥料已制作完成，记得前往领取！\n配肥耗时 {h} 小时 {m} 分钟 · 预计完成 {at}")),
         };
         (title.into(), body)

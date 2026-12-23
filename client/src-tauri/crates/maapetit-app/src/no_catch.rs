@@ -104,8 +104,8 @@ fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str
         ),
         Some("lzh") => (
             ["海岸垂釣", "魚塘垂釣", "星空街市繞橋垂釣"],
-            format!("連續 {minutes} 分鐘無所獲"),
-            "任務尚在運行，請檢查垂釣位置與魚竿。",
+            format!("連 {minutes} 分鐘無獲"),
+            "任務尚行，請察垂釣之位與竿。",
         ),
         _ => (
             ["海岸钓鱼", "鱼塘钓鱼", "星空街市绕桥钓鱼"],
