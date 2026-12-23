@@ -24,6 +24,7 @@ Before starting implementation, please coordinate briefly so multiple contributo
 - **Bilingual parity**:
   - Any new or modified task/option label in `tasks/*.json` or `options/*.json` must update both `resource/i18n/zh_cn.json` and `resource/i18n/en_us.json`.
   - Any documentation change under `docs/zh-cn/` must be mirrored at the matching path under `docs/en-us/` (see [Documentation Guidelines](documentation-guidelines.md)).
+  - `vi_vn`, `neko`, and `lzh` are community-maintained locales that may lag behind and fall back at runtime (Vietnamese to English; neko/lzh to Simplified Chinese). Do not copy text from incompatible-license language packs such as CC BY-NC-SA into them.
 
 ## Pre-PR Verification & In-Game Testing
 

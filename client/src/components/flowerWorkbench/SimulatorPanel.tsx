@@ -5,7 +5,7 @@ import {
   AlertTriangle, Ban, Flower2, Grid3X3, Info, Maximize2, RotateCcw, SlidersHorizontal, Sparkles, Trash2,
   Wand2, X,
 } from 'lucide-react';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import {
   COLOR_SWATCHES, flowerKey, trialRecipe, getFlowerIconName, type FlowerPlantCell,
 } from '@/utils/flowerHybrid';
@@ -87,7 +87,7 @@ const GardenCapacity = memo(function GardenCapacity({
         </span>
         <div className="flex items-center gap-2 font-mono tabular-nums">
           <span className="text-text-secondary">
-            {t('flowerWorkbench.capacityReferenceLoad', { load: totalLoad.toLocaleString(uiLanguage()), limit: CHUNK_LOAD_LIMIT.toLocaleString(uiLanguage()) })}
+            {t('flowerWorkbench.capacityReferenceLoad', { load: totalLoad.toLocaleString(intlLocale()), limit: CHUNK_LOAD_LIMIT.toLocaleString(intlLocale()) })}
           </span>
           <span
             className={clsx(

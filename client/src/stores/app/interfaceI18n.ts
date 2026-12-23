@@ -1,3 +1,4 @@
+import { isChineseDerivedLanguage } from '@/i18n';
 import type { Instance, ProjectInterface } from '@/types/interface';
 
 /**
@@ -15,7 +16,7 @@ export function lookupInterfaceI18n(
   const exact = allTranslations[lang]?.[key];
   if (exact) return exact;
 
-  const fallbackOrder = lang.startsWith('zh') ? ['zh_cn', 'en_us'] : ['en_us', 'zh_cn'];
+  const fallbackOrder = isChineseDerivedLanguage(lang) || lang.startsWith('zh') ? ['zh_cn', 'en_us'] : ['en_us', 'zh_cn'];
   for (const fb of fallbackOrder) {
     const val = allTranslations[fb]?.[key];
     if (val) return val;

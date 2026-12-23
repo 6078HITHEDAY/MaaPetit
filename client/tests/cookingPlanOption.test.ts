@@ -163,7 +163,7 @@ describe('task list summary', () => {
     cookingOptionSummary(planInput, 'oops', record);
     cookingOptionSummary(reserveInput, '{', record);
     expect(keys).toHaveLength(2);
-    for (const locale of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN']) {
+    for (const locale of ['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN', 'neko', 'lzh']) {
       const bundle = (await import(`../src/i18n/locales/${locale}.ts`)).default;
       for (const key of keys) expect(typeof lookup(bundle, key), `${locale} ${key}`).toBe('string');
     }

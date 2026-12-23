@@ -6,7 +6,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
 
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
-import { resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
+import { intlLocale, resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
 import { useFishingSurface } from '@/hooks/useFishingSurface';
 import type { GameServer, FishingOverlayUiMode } from '@/types/config';
 import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
@@ -57,7 +57,7 @@ const DEFAULT_CONFIG: OverlayBackendConfig = {
 };
 
 function formatNumber(n: number): string {
-  return n.toLocaleString(uiLanguage());
+  return n.toLocaleString(intlLocale());
 }
 
 function formatOneDecimal(n: number): string {

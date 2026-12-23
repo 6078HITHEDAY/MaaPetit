@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { BarChart3, Crown, TrendingUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import { SegmentedButton } from '@/components/ui/Segmented';
 import {
   formatAppVersionTag,
@@ -83,7 +83,7 @@ export function FishingComparisonChart({
   formatSessionOption,
 }: FishingComparisonChartProps) {
   const { t, i18n } = useTranslation();
-  const lang = uiLanguage(i18n.language);
+  const lang = intlLocale(i18n.language);
   const TC = (key: string, vars?: Record<string, unknown>) =>
     t(`stats.fishing.compare.${key}`, vars);
   const TStyle = (key: string) => t(`stats.fishing.dashboard.chart.${key}`);

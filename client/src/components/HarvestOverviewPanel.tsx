@@ -3,7 +3,7 @@ import { SortControl } from '@/components/ui/SortControl';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import clsx from 'clsx';
 import {
   calcCatchesPerHour,
@@ -79,7 +79,7 @@ export function HarvestOverviewPanel({
 }: HarvestOverviewPanelProps) {
   const { t, i18n } = useTranslation();
   const server = useAppStore(state => state.gameServer);
-  const lang = uiLanguage(i18n.language);
+  const lang = intlLocale(i18n.language);
   const meta = HARVEST_KIND_META[kind];
   const kt = (key: string, options?: Record<string, unknown>) => t(`stats.harvest.kinds.${kind}.${key}`, options);
   const fmt = (value: number) => value.toLocaleString(lang);

@@ -1,4 +1,5 @@
 import { SegmentedButton } from './ui/Segmented';
+import { isChineseDerivedLanguage } from '@/i18n';
 import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
@@ -145,7 +146,7 @@ export function ResidentAssistModal({
     if (!open || !orderEnabled || !card) return;
     const observer = new ResizeObserver(([entry]) => {
       // Leave room for both time selectors, independent of which switches are on.
-      setCompactOrders(entry.contentRect.width < (language.startsWith('zh') ? 588 : 768));
+      setCompactOrders(entry.contentRect.width < (isChineseDerivedLanguage(language) ? 588 : 768));
     });
     observer.observe(card);
     return () => observer.disconnect();

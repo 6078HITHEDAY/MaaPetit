@@ -2,7 +2,7 @@ import { useMarketPolling, type MarketPolicy } from './useMarketPolling';
 import { fetchAggregatedPages, pricePageBudget } from '@/market/listingPages';
 import { aggregatorFetch } from '@/services/aggregatorService';
 import type { AggregatorListData } from '@/market/contract';
-import i18n from '@/i18n';
+import i18n, { isChineseDerivedLanguage } from '@/i18n';
 
 import { loggers } from '@/utils/logger';
 import { marketItemName } from '@/components/aggregator/aggregatorLocale';
@@ -46,7 +46,7 @@ const prices: MarketPolicy<ReturnType<typeof loadAggregatorVegetablePriceSubscri
       (content, batch) => persistVegetablePriceDispatch(batch, requestId,
         () => submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content), current),
       (batch) => {
-        const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
+        const isCjkLang = isChineseDerivedLanguage(i18n.language) || /^ja/i.test(i18n.language);
         return buildAggregatorVegetablePriceAlertText(batch, {
           targetReached: i18n.t('aggregator.priceSubscriptions.targetReached'),
           price: i18n.t('aggregator.priceSubscriptions.price'),

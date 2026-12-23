@@ -14,7 +14,7 @@ import {
   splitShopItemNames,
   type CropPrice,
 } from '@/services/aggregatorService';
-import { uiLanguage } from '@/i18n';
+import { intlLocale, isChineseDerivedLanguage } from '@/i18n';
 import type { AggregatorSource } from '@/types/config';
 import type {
   AggregatorChannel,
@@ -105,7 +105,7 @@ export function getChannelSiteUrl(
         ? 'ko/'
         : lang === 'zh-tw' || lang === 'zh-hk' || lang === 'zh-hant'
           ? 'zh-hant/'
-          : lang.startsWith('zh')
+          : isChineseDerivedLanguage(language)
             ? 'zh-hans/'
             : '';
   return `https://gameta.gg/petit-planet/${prefix}greenmarket/`;
@@ -194,7 +194,7 @@ export function nextChannelResetMs(channel: AggregatorChannel, now = Date.now())
 }
 
 export function resetDuration(ms: number, language: string): string {
-  const unit = (value: number, name: string) => new Intl.NumberFormat(language, {
+  const unit = (value: number, name: string) => new Intl.NumberFormat(intlLocale(language), {
     style: 'unit', unit: name, unitDisplay: 'narrow',
   }).format(value);
   if (ms < 60_000) return unit(Math.max(0, Math.ceil(ms / 1000)), 'second');
@@ -302,7 +302,7 @@ export function sortClientItems(items: AggregatorItem[], order: LocalItemOrder):
       return order === 'likesAsc' ? delta : -delta;
     }
     if (order === 'name' || order === 'nameDesc') {
-      const delta = String(a.item_name ?? a.flower ?? a.title ?? '').localeCompare(String(b.item_name ?? b.flower ?? b.title ?? ''), uiLanguage());
+      const delta = String(a.item_name ?? a.flower ?? a.title ?? '').localeCompare(String(b.item_name ?? b.flower ?? b.title ?? ''), intlLocale());
       return order === 'name' ? delta : -delta;
     }
     const time = (item: AggregatorItem) => { const value = Date.parse(String(item.published_at ?? item.created_at ?? '')); return Number.isFinite(value) ? value : 0; };
@@ -380,7 +380,7 @@ export function filterClientItems(
 
   const keyword = (options.search ?? '').trim();
   const language = options.language;
-  const usePinyin = !language || language.toLowerCase().startsWith('zh');
+  const usePinyin = !language || isChineseDerivedLanguage(language);
   if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
       if (item.gameta_catalog_item && /^#?\d+$/.test(keyword)) {

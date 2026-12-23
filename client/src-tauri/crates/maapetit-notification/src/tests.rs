@@ -23,7 +23,7 @@ fn markdown_escape_keeps_midline_hashes_and_escapes_block_markers() {
 
 #[test]
 fn plain_test_notifications_keep_the_source_in_every_locale() {
-    for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
+    for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN", "neko", "lzh"] {
         for kind in ["customWebhook", "qqBot", "telegram"] {
             let mut config = delivery_config(kind);
             let date = chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
@@ -31,6 +31,22 @@ fn plain_test_notifications_keep_the_source_in_every_locale() {
             assert!(title.starts_with("02-29"));
             assert!(body.contains("MaaPetit"));
             assert!(config.qq_markdown.is_none());
+        }
+    }
+    for locale in ["neko", "lzh"] {
+        let mut config = delivery_config("qqBot");
+        config.format = Some("markdown".into());
+        let date = chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+        let (title, body) = test_message(&mut config, Some(locale), date);
+        assert!(title.starts_with("02-29"));
+        assert!(body.contains("MaaPetit"));
+        let markdown = config.qq_markdown.as_deref().unwrap();
+        assert!(markdown.contains(&title));
+        for other in ["zh-CN", "zh-TW", "en-US"] {
+            let mut plain = delivery_config("customWebhook");
+            let (other_title, other_body) = test_message(&mut plain, Some(other), date);
+            assert_ne!(title, other_title, "{locale} vs {other}");
+            assert_ne!(body, other_body, "{locale} vs {other}");
         }
     }
 }

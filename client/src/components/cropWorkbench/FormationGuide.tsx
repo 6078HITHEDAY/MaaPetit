@@ -1,4 +1,5 @@
 import { Grid3X3 } from 'lucide-react';
+import { isChineseDerivedLanguage } from '@/i18n';
 import clsx from 'clsx';
 import { getColorTagDisplay, getColorTagInfo, type CropDef, type CropMutantDef } from '@/utils/cropPlanting';
 import { handbookSelected } from '../handbook/HandbookUI';
@@ -23,7 +24,7 @@ export function FormationGuide({ selectedCrop, selectedMutant, formationId, onSe
   const tagMeta = getColorTagInfo(primaryTag);
   const name = cropName(selectedCrop);
   const cropLabel = <span className="max-w-full line-clamp-2 break-words text-micro leading-tight" data-mp-tooltip={name}>
-    {lang.startsWith('zh') ? name.slice(0, 2) : name}
+    {isChineseDerivedLanguage(lang) ? name.slice(0, 2) : name}
   </span>;
   const labels = {
     crop: cropLabel, center: cropLabel,

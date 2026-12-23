@@ -7,7 +7,7 @@ import { normalizeShoppingName, type ShoppingItem } from '@/aggregator/shoppingL
 import type { AggregatorSource } from '@/types/config';
 import { SellerButton, type CodeRenderer } from './SellerCodes';
 import { toast } from 'sonner';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import { removeAggregatorItemSubscription, type AggregatorItemSubscription } from '@/aggregator/aggregatorItemSubscriptions';
 import { FloatingScroll } from '../ui/FloatingScroll';
 import { ShoppingReminderPicker } from './ShoppingReminderPicker';
@@ -88,7 +88,7 @@ export function ShoppingList({
   };
   const picker = (name: string, additional = false) => <ShoppingReminderPicker itemName={name}
     displayName={name ? nameOf(name) : ''} subscriptions={reminders} onChange={save} additional={additional} />;
-  const time = new Intl.DateTimeFormat(uiLanguage(i18n.language), { dateStyle: 'medium', timeStyle: 'short' });
+  const time = new Intl.DateTimeFormat(intlLocale(i18n.language), { dateStyle: 'medium', timeStyle: 'short' });
   const removeAlert = (id: string) => {
     if (onSaveReminders(removeAggregatorItemSubscription(reminders, id))) {
       toast.success(t('aggregator.subscriptions.removed'));

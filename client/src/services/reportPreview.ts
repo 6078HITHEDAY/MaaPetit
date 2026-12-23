@@ -1,4 +1,4 @@
-import { detectSystemLanguage } from '@/i18n';
+import { detectSystemLanguage, isChineseDerivedLanguage } from '@/i18n';
 import { reportPreview as render } from '@/notifications/reportPreview';
 
 export { uiLanguage as catchPreviewLanguage } from '@/i18n';
@@ -7,7 +7,7 @@ export { uiLanguage as catchPreviewLanguage } from '@/i18n';
 export function reportLanguage(preference?: string) {
   const configured = preference?.trim();
   const locale = !configured || configured === 'system' ? detectSystemLanguage() : configured;
-  return /^zh(?:[-_]|$)/i.test(locale) ? 'zh-CN' : 'en-US';
+  return isChineseDerivedLanguage(locale) ? 'zh-CN' : 'en-US';
 }
 
 export function reportPreview(

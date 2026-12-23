@@ -1,5 +1,5 @@
 import { toServerDate, type GameServer } from '@/types/config';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import { runSession } from './harvestSnapshot';
 import {
   calcCatchesPerHour,
@@ -569,7 +569,7 @@ export function buildFishRanking(
       const ra = raritySortRank(a.rarity);
       const rb = raritySortRank(b.rarity);
       if (ra !== rb) return ra - rb;
-      return a.name.localeCompare(b.name, uiLanguage());
+      return a.name.localeCompare(b.name, intlLocale());
     });
 }
 

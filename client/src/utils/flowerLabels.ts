@@ -1,4 +1,4 @@
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import {
   localizedFlowerFamilyName,
   localizedPackName,
@@ -252,7 +252,7 @@ const EN_COLOR_NAMES: Record<FlowerColorId, string> = {
 };
 
 function isZhLocale(): boolean {
-  return uiLanguage().toLowerCase().startsWith('zh');
+  return isChineseDerivedLanguage(uiLanguage());
 }
 
 export function getFlowerCategoryLabel(id: FlowerCategoryId | 'all'): string {

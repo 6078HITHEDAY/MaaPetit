@@ -8,7 +8,7 @@
  * - 食材标签和它们隐含的父类（如海鱼 -> 鱼类 + 荤菜）
  */
 
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import recipeData from '@resource-data/cuisine_recipes.json';
 import { isVietnameseLanguage, localizedPackName, matchesHandbookQuery, vietnameseName } from './handbook';
 import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale, type CookingLocaleTables } from './cuisineRecipesLocales';
@@ -287,7 +287,7 @@ const SEARCH_SYNONYM_MAP: Readonly<Record<string, string>> = {
 export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = recipeData as ReadonlyArray<CuisineRecipe>;
 
 function isZhLocale(): boolean {
-  return uiLanguage().toLowerCase().startsWith('zh');
+  return isChineseDerivedLanguage(uiLanguage());
 }
 
 function isViLocale(): boolean {

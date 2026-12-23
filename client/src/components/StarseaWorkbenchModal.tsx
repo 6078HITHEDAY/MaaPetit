@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import { Check, ChevronRight, Map as MapIcon, MapPin, X } from 'lucide-react';
 import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
@@ -119,7 +119,7 @@ function resolveGalaxyLocale(locale: string): GalaxyLocale | null {
   const lower = locale.toLowerCase();
   if (lower === 'zh-cn') return null;
   if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
-  if (lower.startsWith('zh')) return null;
+  if (isChineseDerivedLanguage(locale)) return null;
   if (isVietnameseLanguage(locale)) return 'vi';
   if (lower.startsWith('ja')) return 'ja';
   if (lower.startsWith('ko')) return 'ko';
@@ -540,7 +540,7 @@ function IsletDetails({
               {islet.plus ? ' +' : ''}
             </p>
             <h3 className={compact ? 'text-lg font-bold' : 'text-xl font-bold'}>{name}</h3>
-            {locale.toLowerCase().startsWith('zh') && (
+            {isChineseDerivedLanguage(locale) && (
               <p className="text-xs text-text-secondary">
                 {islet.names.en} · {islet.names['zh-TW']}
               </p>

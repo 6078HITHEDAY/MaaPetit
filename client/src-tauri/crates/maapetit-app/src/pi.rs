@@ -15,6 +15,8 @@ pub(super) fn language(preference: Option<&str>) -> &'static str {
     };
     let mut parts = locale.split(['-', '_']);
     match parts.next() {
+        Some(code) if code.eq_ignore_ascii_case("neko") => "neko",
+        Some(code) if code.eq_ignore_ascii_case("lzh") => "lzh",
         Some("zh") if parts.any(|part| part == "TW" || part == "Hant") => "zh_tw",
         Some("zh") => "zh_cn",
         Some("vi") => "vi_vn",
@@ -25,15 +27,22 @@ pub(super) fn language(preference: Option<&str>) -> &'static str {
 }
 
 /// Resolve translated leaves, keeping untranslated keys readable like the interactive client.
-fn translate(value: &mut Value, translations: &Value) {
+fn translate(value: &mut Value, translations: &Value, fallbacks: &[&Value]) {
     match value {
         Value::String(text) => {
             if let Some(key) = text.strip_prefix('$') {
-                *text = translations[key].as_str().unwrap_or(key).to_owned();
+                let translated = std::iter::once(translations)
+                    .chain(fallbacks.iter().copied())
+                    .find_map(|dictionary| dictionary.get(key).and_then(Value::as_str));
+                *text = translated.unwrap_or(key).to_owned();
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|v| translate(v, translations)),
-        Value::Object(fields) => fields.values_mut().for_each(|v| translate(v, translations)),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|v| translate(v, translations, fallbacks)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|v| translate(v, translations, fallbacks)),
         _ => {}
     }
 }
@@ -43,13 +52,14 @@ pub(super) fn environment(
     maa: &MaaState,
     locale: &str,
     translations: &Value,
+    fallbacks: &[&Value],
     controller: &Value,
     resource: &Value,
     project_version: Option<&str>,
 ) -> Result<HashMap<String, String>, String> {
     let resolved = |definition: &Value| {
         let mut value = definition.clone();
-        translate(&mut value, translations);
+        translate(&mut value, translations, fallbacks);
         value.to_string()
     };
     let mut version = get_version(maa)?;
@@ -80,12 +90,46 @@ mod tests {
     fn localize_nested_project_fields() {
         assert_eq!(language(Some("vi-VN")), "vi_vn");
         assert_eq!(language(Some("zh-Hant-TW")), "zh_tw");
+        assert_eq!(language(Some("neko")), "neko");
+        assert_eq!(language(Some("NEKO")), "neko");
+        assert_eq!(language(Some("neko-CN")), "neko");
+        assert_eq!(language(Some("lzh")), "lzh");
+        assert_eq!(language(Some("lzh-Hant")), "lzh");
         assert_eq!(language(Some("fr-FR")), "en_us");
         let mut data = json!({"label":"$title","items":["$missing", 2, "plain"]});
-        translate(&mut data, &json!({"title":"Tiếng Việt"}));
+        translate(&mut data, &json!({"title":"Tiếng Việt"}), &[]);
         assert_eq!(
             data,
             json!({"label":"Tiếng Việt","items":["missing", 2, "plain"]})
         );
+    }
+
+    #[test]
+    fn locale_falls_back_to_simplified_chinese_then_english() {
+        let mut data = json!({
+            "label": "$title",
+            "nested": ["$only_zh", "$only_en", "$absent", 2],
+            "plain": "text"
+        });
+        translate(
+            &mut data,
+            &json!({"title": "主人喵"}),
+            &[
+                &json!({"title": "标题", "only_zh": "简体回退"}),
+                &json!({"only_en": "English fallback"}),
+            ],
+        );
+        assert_eq!(
+            data,
+            json!({
+                "label": "主人喵",
+                "nested": ["简体回退", "English fallback", "absent", 2],
+                "plain": "text"
+            })
+        );
+        // Missing everywhere keeps the readable key and never panics on non-object dictionaries.
+        let mut data = json!({"label": "$missing_key"});
+        translate(&mut data, &Value::Null, &[]);
+        assert_eq!(data, json!({"label": "missing_key"}));
     }
 }

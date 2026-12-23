@@ -10,7 +10,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
 import { Segmented } from '@/components/ui/Segmented';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { uiLanguage } from '@/i18n';
+import { intlLocale, isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import {
   FERTILIZER_MATERIALS,
   FERTILIZER_TYPES,
@@ -154,7 +154,7 @@ function FertilizerTimerCard({ onClose, onOpenAssist }: {
           <div>
             <div>{label('due')}</div>
             <div className="text-base font-semibold tabular-nums text-text-primary">
-              {new Date(timer.dueAt).toLocaleString(uiLanguage(i18n.language), {
+              {new Date(timer.dueAt).toLocaleString(intlLocale(i18n.language), {
                 month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
               })}
             </div>
@@ -187,7 +187,7 @@ function FertilizerTimerCard({ onClose, onOpenAssist }: {
 function useFertilizerLabels() {
   const { t, i18n } = useTranslation();
   const lang = uiLanguage(i18n.language);
-  const isZh = lang.toLowerCase().startsWith('zh');
+  const isZh = isChineseDerivedLanguage(lang);
   const extraCropLocale = resolveExtraCropLocale(lang);
   const pickLoc = <T,>(zh: T, en: T, vi: T): T => (lang === 'vi-VN' ? vi : isZh ? zh : en);
   const fertName = (ft: (typeof FERTILIZER_TYPES)[number]) =>

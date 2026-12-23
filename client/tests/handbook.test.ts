@@ -12,7 +12,7 @@ import i18n, { setLanguage, type SupportedLanguage } from '@/i18n';
 import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/utils/cuisineRecipes';
 import { FLOWER_FAMILIES, FLOWER_RECIPES, getFamilyColorTiers, getFamilyRecipes, getFlowerIconName } from '@/utils/flowerHybrid';
 import { getColorName, getFamilyName, getFlowerDisplayName } from '@/utils/flowerLabels';
-import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
+import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, resolveHandbookPackLocale, vietnameseName } from '@/utils/handbook';
 import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
 import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
 import { cropDetails, recipesForCrop } from '@/utils/handbookCrops';
@@ -476,5 +476,14 @@ describe('starsea source references', () => {
   it.each(['贝壳', '貝殼', 'Seashell'])('finds both islets by their unresolved shore item name %s', (query) => {
     expect(filterIslets('encounter', query).map(({ id }) => id)).toContain('duskshore');
     expect(filterIslets('taffeh-t31', query).map(({ id }) => id)).toContain('bluehole-cliffs');
+  });
+});
+
+describe('Chinese-derived novelty languages', () => {
+  it.each(['neko', 'lzh'])('keeps canonical Simplified Chinese handbook data for %s', (language) => {
+    expect(resolveHandbookPackLocale(language)).toBeNull();
+    expect(localizedItemName('小麦', 'Wheat', language)).toBe('小麦');
+    expect(localizeCropPlantName('小麦', language)).toBe('小麦');
+    expect(handbookName({ 'zh-CN': '小麦', 'zh-TW': '小麥', en: 'Wheat' }, language)).toBe('小麦');
   });
 });

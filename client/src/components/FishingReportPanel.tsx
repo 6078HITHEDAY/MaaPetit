@@ -15,7 +15,7 @@ import {
 } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import i18n, { uiLanguage } from '@/i18n';
+import i18n, { intlLocale, isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
@@ -218,21 +218,21 @@ export const MODE_META: Record<
 };
 
 function isChineseUi(): boolean {
-  return uiLanguage().toLowerCase().startsWith('zh');
+  return isChineseDerivedLanguage(uiLanguage());
 }
 
 export function formatTimeOnly(iso?: string | null, server?: GameServer): string {
   if (!iso) return '--:--:--';
   const date = toServerDate(Date.parse(iso), server);
   if (Number.isNaN(date.getTime())) return iso.slice(11, 19) || iso;
-  return date.toLocaleTimeString(uiLanguage(), { hour12: false, timeZone: 'UTC' });
+  return date.toLocaleTimeString(intlLocale(), { hour12: false, timeZone: 'UTC' });
 }
 
 export function formatDateTime(iso?: string | null, server?: GameServer): string {
   if (!iso) return i18n.t('stats.fishing.noRecord');
   const date = toServerDate(Date.parse(iso), server);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(uiLanguage(), { hour12: false, timeZone: 'UTC' });
+  return date.toLocaleString(intlLocale(), { hour12: false, timeZone: 'UTC' });
 }
 
 type ChartMetric = FishingChartMetric;
@@ -240,7 +240,7 @@ type ModeFilter = 'all' | FishingMode;
 
 /** Monday-first weekday headers in the active UI language (Chinese keeps 一…日). */
 function weekdayLabels(): string[] {
-  const format = new Intl.DateTimeFormat(uiLanguage(), {
+  const format = new Intl.DateTimeFormat(intlLocale(), {
     weekday: isChineseUi() ? 'narrow' : 'short',
     timeZone: 'UTC',
   });
@@ -264,7 +264,7 @@ function shiftMonth(monthKey: string, delta: number): string {
 function formatMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   if (isChineseUi() || !y || !m) return i18n.t('stats.fishing.monthLabel', { year: y, month: m });
-  return new Intl.DateTimeFormat(uiLanguage(), { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+  return new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(
     new Date(Date.UTC(y, m - 1, 1)),
   );
 }
@@ -326,7 +326,7 @@ export function FishingReportPanel({
   onChangeProfitSettings?: (next: FishingProfitSettings) => void;
 }) {
   const { t, i18n: i18nCtx } = useTranslation();
-  const lang = uiLanguage(i18nCtx.language);
+  const lang = intlLocale(i18nCtx.language);
   const num = (val: number) => val.toLocaleString(lang);
   const fishName = (name: string) => localizedCreatureName(name, lang);
   const T = (key: string, vars?: Record<string, unknown>) => t(`stats.fishing.panel.${key}`, vars);

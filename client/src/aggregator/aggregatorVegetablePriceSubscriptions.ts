@@ -1,4 +1,4 @@
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import type { AggregatorFetchRequest, AggregatorItem } from '@/market/contract';
 import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData } from '@/market/listingRules';
 import { subscriptionSettlement, type SubscriptionResult } from './subscriptionSettlement';
@@ -212,7 +212,7 @@ export function findAggregatorVegetablePriceAlerts(
       subscription,
       windowKey,
       price,
-      crops: [...new Set(highest.map((entry) => entry.crop))].sort((left, right) => left.localeCompare(right, uiLanguage())),
+      crops: [...new Set(highest.map((entry) => entry.crop))].sort((left, right) => left.localeCompare(right, intlLocale())),
       starCodes: [...new Set(highest.map((entry) => entry.starCode).filter(Boolean))].slice(0, MAX_STAR_CODES_PER_PRICE_ALERT),
     });
   }

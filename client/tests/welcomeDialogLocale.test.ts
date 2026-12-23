@@ -4,6 +4,8 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectInterface } from '@/types/interface';
 import { setLanguage as setLocaleLanguage } from '@/i18n';
+import lzhLocale from '@/i18n/locales/lzh';
+import nekoLocale from '@/i18n/locales/neko';
 import { makeWorkbenchDom, WorkbenchElement } from './stubs/workbenchDom';
 
 const INTERFACE_KEYS: Record<string, string> = {
@@ -13,6 +15,8 @@ const INTERFACE_KEYS: Record<string, string> = {
   'ja-JP': 'ja_jp',
   'ko-KR': 'ko_kr',
   'vi-VN': 'vi_vn',
+  neko: 'neko',
+  lzh: 'lzh',
 };
 
 vi.mock('sonner', () => ({
@@ -50,16 +54,49 @@ const loadedTranslations: Record<string, Record<string, string>> = Object.fromEn
   ]),
 );
 
-const EXPECTED = {
+const TEST_LOCALES = ['vi-VN', 'en-US', 'ja-JP', 'ko-KR', 'zh-TW', 'zh-CN', 'neko', 'lzh'] as const;
+
+type TestLocale = (typeof TEST_LOCALES)[number];
+
+interface ExpectedLocaleCopy {
+  welcome: string;
+  dismiss: string;
+  preset: string;
+  task: string;
+}
+
+/** Pick a prose fragment from a welcome message that survives markdown rendering. */
+function welcomeExcerpt(welcome: string): string {
+  const firstLine = welcome.split('\n').find((line) => line.trim()) ?? welcome;
+  const segments = firstLine
+    .replace(/\*\*/g, '')
+    .split(/\{\{[^}]*\}\}/)
+    .flatMap((part) => part.split(/[！!。，,：:；;？?]/))
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return segments.reduce((longest, part) => (part.length > longest.length ? part : longest), '');
+}
+
+function expectedForClientLocale(language: string, dismiss: string): ExpectedLocaleCopy {
+  const translations = loadedTranslations[INTERFACE_KEYS[language]];
+  return {
+    welcome: welcomeExcerpt(translations['interface.welcome']),
+    dismiss,
+    preset: translations['preset.DailyClaims.label'],
+    task: translations['task.claim_mail.label'],
+  };
+}
+
+const EXPECTED: Record<TestLocale, ExpectedLocaleCopy> = {
   'vi-VN': { welcome: 'Chào mừng đến với', dismiss: 'Đã hiểu', preset: 'Nhận thưởng hằng ngày', task: 'Nhận thư' },
   'en-US': { welcome: 'Welcome to', dismiss: 'Got it', preset: 'Daily Claims', task: 'Claim Mailbox' },
   'ja-JP': { welcome: 'へようこそ', dismiss: '了解しました', preset: 'デイリー報酬受取', task: 'メールボックス受取' },
   'ko-KR': { welcome: '오신 것을 환영합니다', dismiss: '확인했습니다', preset: '일일 보상 수령', task: '우편함 수령' },
   'zh-TW': { welcome: '歡迎使用', dismiss: '我知道了', preset: '日常領獎', task: '領取飛件箱' },
   'zh-CN': { welcome: '欢迎使用', dismiss: '我知道了', preset: '日常领奖', task: '领取飞件箱' },
-} as const;
-
-type TestLocale = keyof typeof EXPECTED;
+  neko: expectedForClientLocale('neko', nekoLocale.welcome.dismiss),
+  lzh: expectedForClientLocale('lzh', lzhLocale.welcome.dismiss),
+};
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
@@ -93,7 +130,7 @@ async function flushMicrotasks(): Promise<void> {
   dom.flushFrames();
 }
 
-describe('AutoWelcomeDialog & interface task localization across all 6 languages', () => {
+describe('AutoWelcomeDialog & interface task localization across all 8 languages', () => {
   it('shows the target-language welcome dialog and translates preset/task labels on every language switch', async () => {
     const { useAppStore } = await import('@/stores/appStore');
     const { AutoWelcomeDialog } = await import('@/components/WelcomeDialog');
@@ -135,8 +172,12 @@ describe('AutoWelcomeDialog & interface task localization across all 6 languages
       'ko-KR',
       'zh-TW',
       'zh-CN',
+      'neko',
+      'lzh',
       'vi-VN',
+      'neko',
       'ja-JP',
+      'lzh',
       'vi-VN',
       'ko-KR',
     ];
@@ -153,8 +194,9 @@ describe('AutoWelcomeDialog & interface task localization across all 6 languages
         .map((el) => `${el.textContent} ${el.innerHTML}`)
         .join('\n');
 
+      expect(expected.welcome.trim(), `welcome excerpt for ${locale}`).not.toBe('');
       expect(dialogHtml, `welcome dialog should appear in ${locale}`).toContain(expected.welcome);
-      if (locale === 'ja-JP' || locale === 'ko-KR') {
+      if (locale === 'ja-JP' || locale === 'ko-KR' || locale === 'neko' || locale === 'lzh') {
         expect(dialogHtml, `${locale} welcome dialog must not fall back to English`).not.toContain('Welcome to');
       }
 

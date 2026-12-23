@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { getRecipeName } from '@/utils/cuisineRecipes';
 import { CROP_CATALOG, type CropDef } from '@/utils/cropPlanting';
 import { cropDetails, dreamcrownNotes, recipesForCrop } from '@/utils/handbookCrops';
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import { isVietnameseLanguage, localizedItemName } from '@/utils/handbook';
 import { ownedRecipeIds } from '@/utils/cuisineOwnedRecipes';
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
@@ -155,7 +155,7 @@ function resolveNoteLocale(language: string): NoteLocale | null {
   const lower = language.toLowerCase();
   if (lower === 'zh-cn') return null;
   if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
-  if (lower.startsWith('zh')) return null;
+  if (isChineseDerivedLanguage(language)) return null;
   if (isVietnameseLanguage(language)) return 'vi';
   if (lower.startsWith('ja')) return 'ja';
   if (lower.startsWith('ko')) return 'ko';
@@ -171,7 +171,7 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
     if (!useCuisineRecordStore.getState().view) void useCuisineRecordStore.getState().load();
   }, []);
   const lang = uiLanguage(i18n.language);
-  const isZh = lang.toLowerCase().startsWith('zh');
+  const isZh = isChineseDerivedLanguage(lang);
   const noteLocale = resolveNoteLocale(lang);
   const detail = cropDetails[crop.seedId];
   const recipes = recipesForCrop(crop.seedId);

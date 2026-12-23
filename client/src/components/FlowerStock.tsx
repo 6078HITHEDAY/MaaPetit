@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { isChineseDerivedLanguage } from '@/i18n';
 import { flowerKey, getFamilyColorTiers, trialRecipe, type FlowerRecipe, type FlowerFamilyId } from '@/utils/flowerHybrid';
 import { getFlowerDetails, isShopFlower, localizeFlowerText } from '@/utils/handbookFlowers';
 import { getFlowerDisplayName } from '@/utils/flowerLabels';
@@ -26,7 +27,7 @@ export function RouteDetails({ recipe, stock }: { recipe: FlowerRecipe; stock: F
       {' · '}{l('version_unspecified')} · {sources || l('project_catalog')}</div>
     {pending && <p className="text-warning">{trial
       ? l('unverified_this_simulation_substitutes_the_selected_product_for_other_results_of_this_pair')
-      : (i18n.language === 'zh-CN' && rule?.dispute) || l('sources_disagree_on_parent_compatibility')}</p>}
+      : (isChineseDerivedLanguage(i18n.language) && i18n.language !== 'zh-TW' && rule?.dispute) || l('sources_disagree_on_parent_compatibility')}</p>}
     {parentNeeds(recipe, stock).map(({ color, need, missing }) =>
       <span key={color} className="mr-3 inline-block">{getFlowerDisplayName(family, color)} × {need} · {missing === null
         ? l('unknown_stock') : missing ? l('short')+missing : l('ready')}</span>)}

@@ -6,6 +6,8 @@ import enUS from './locales/en-US';
 import jaJP from './locales/ja-JP';
 import koKR from './locales/ko-KR';
 import viVN from './locales/vi-VN';
+import neko from './locales/neko';
+import lzh from './locales/lzh';
 
 /**
  * 语言资源注册表
@@ -20,10 +22,39 @@ export const SUPPORTED_LANGUAGES = {
   'ja-JP': { interfaceKey: 'ja_jp', translation: jaJP },
   'ko-KR': { interfaceKey: 'ko_kr', translation: koKR },
   'vi-VN': { interfaceKey: 'vi_vn', translation: viVN },
+  neko: { interfaceKey: 'neko', translation: neko },
+  lzh: { interfaceKey: 'lzh', translation: lzh },
 } as const;
 
 export type SupportedLanguage = keyof typeof SUPPORTED_LANGUAGES;
 export type LanguagePreference = SupportedLanguage | 'system';
+
+/** Languages that deliberately never take part in system language auto-detection. */
+const SYSTEM_DETECTION_EXCLUDED = new Set(['neko', 'lzh']);
+
+/**
+ * 判断语言是否属于中文系（简体/繁体以及基于简体中文的猫娘语与文言文）。
+ * 同时接受 BCP 47 标签与 interface.json 语言键（zh_cn / zh_tw / neko / lzh）。
+ */
+export function isChineseDerivedLanguage(language?: string | null): boolean {
+  if (!language) return false;
+  const lower = language.trim().toLowerCase();
+  if (!lower || lower === 'system') return false;
+  if (lower === 'neko' || lower === 'lzh') return true;
+  if (lower === 'zh' || lower.startsWith('zh-') || lower.startsWith('zh_')) return true;
+  const resolved = matchLanguageTag(language);
+  return resolved === 'zh-CN' || resolved === 'zh-TW';
+}
+
+/** 将 neko / lzh 等非标准语言代码映射为 Intl API 可接受的 locale。 */
+export function intlLocale(language?: string | null): string {
+  if (language) {
+    const lower = language.trim().toLowerCase();
+    if (lower === 'neko' || lower === 'lzh') return 'zh-CN';
+  }
+  const resolved = uiLanguage(language);
+  return resolved === 'neko' || resolved === 'lzh' ? 'zh-CN' : resolved;
+}
 
 /** 获取所有支持的语言列表 */
 export const getSupportedLanguages = (): SupportedLanguage[] => {
@@ -51,11 +82,13 @@ export const detectSystemLanguage = (): SupportedLanguage => {
   // prevents an earlier broad `zh-*` candidate from hiding a later `zh-TW`.
   for (const candidate of candidates) {
     const normalized = candidate.trim().toLowerCase();
+    if (SYSTEM_DETECTION_EXCLUDED.has(normalized)) continue;
     const matched = getSupportedLanguages().find((language) => language.toLowerCase() === normalized);
     if (matched) return matched;
   }
 
   for (const candidate of candidates) {
+    if (SYSTEM_DETECTION_EXCLUDED.has(candidate.trim().toLowerCase())) continue;
     const matched = matchLanguageTag(candidate);
     if (matched) return matched;
   }
@@ -123,7 +156,11 @@ i18n.on('languageChanged', (language) => {
 i18n.use(initReactI18next).init({
   resources,
   lng: getInitialLanguage(),
-  fallbackLng: 'en-US',
+  fallbackLng: {
+    neko: ['zh-CN', 'en-US'],
+    lzh: ['zh-CN', 'en-US'],
+    default: ['en-US'],
+  },
   initImmediate: false,
   interpolation: {
     escapeValue: false,

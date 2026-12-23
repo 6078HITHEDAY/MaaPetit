@@ -1,6 +1,6 @@
 import { useMarketPolling, type MarketPolicy } from './useMarketPolling';
 import type { AggregatorListData } from '@/market/contract';
-import i18n from '@/i18n';
+import i18n, { isChineseDerivedLanguage } from '@/i18n';
 import { aggregatorFetch, aggregatorWindowKey } from '@/services/aggregatorService';
 
 import {
@@ -46,7 +46,7 @@ const shopping: MarketPolicy<ReturnType<typeof loadAggregatorItemSubscriptions>>
       (content, items) => persistShoppingDispatch(items, requestId, Date.now(),
         () => submit(i18n.t('aggregator.subscriptions.notificationTitle'), content), current),
       (itemName, listings) => {
-        const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
+        const isCjkLang = isChineseDerivedLanguage(i18n.language) || /^ja/i.test(i18n.language);
         return buildAggregatorReminderItemText(itemName, listings, {
           noListings: i18n.t('aggregator.subscriptions.notificationNoListings'),
           noStarCodes: i18n.t('aggregator.subscriptions.notificationNoStarCodes'),

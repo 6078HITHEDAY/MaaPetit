@@ -14,7 +14,13 @@ pub(crate) fn report_locale(preference: Option<&str>, system: impl FnOnce() -> O
         Some(explicit) => explicit,
     };
     match locale.split(['-', '_']).next() {
-        Some(code) if code.eq_ignore_ascii_case("zh") => "zh-CN",
+        Some(code)
+            if code.eq_ignore_ascii_case("zh")
+                || code.eq_ignore_ascii_case("neko")
+                || code.eq_ignore_ascii_case("lzh") =>
+        {
+            "zh-CN"
+        }
         _ => "en-US",
     }
 }
@@ -837,7 +843,15 @@ mod tests {
             assert_eq!(report_locale(pref, || Some("en-GB".into())), "en-US");
             assert_eq!(report_locale(pref, || None), "en-US");
         }
-        for (pref, expected) in [("zh-TW", "zh-CN"), ("en-US", "en-US"), ("xx", "en-US")] {
+        for (pref, expected) in [
+            ("zh-TW", "zh-CN"),
+            ("neko", "zh-CN"),
+            ("lzh", "zh-CN"),
+            ("NEKO", "zh-CN"),
+            ("lzh-TW", "zh-CN"),
+            ("en-US", "en-US"),
+            ("xx", "en-US"),
+        ] {
             assert_eq!(report_locale(Some(pref), || unreachable!()), expected);
         }
     }
@@ -845,7 +859,13 @@ mod tests {
     #[test]
     fn absent_statistics_use_the_same_fallback_as_the_preview() {
         let report = example_report(false);
-        for (preference, template) in [("zh-TW", "zh-CN"), ("ja-JP", "en-US"), ("xx", "en-US")] {
+        for (preference, template) in [
+            ("zh-TW", "zh-CN"),
+            ("neko", "zh-CN"),
+            ("lzh", "zh-CN"),
+            ("ja-JP", "en-US"),
+            ("xx", "en-US"),
+        ] {
             assert_eq!(
                 report.render_delivery(&Utc, Some(preference), true, true, None, true),
                 report.render_delivery(&Utc, Some(template), true, false, None, true),

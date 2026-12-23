@@ -1,3 +1,4 @@
+import { isChineseDerivedLanguage } from '@/i18n';
 import { isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
 import type { PageView } from '@/stores/types';
@@ -24,7 +25,7 @@ export type DocsPagePath =
 
 function isChineseLanguage(language?: string): boolean {
   if (!language) return true;
-  return language.trim().toLowerCase().startsWith('zh');
+  return isChineseDerivedLanguage(language);
 }
 
 /**

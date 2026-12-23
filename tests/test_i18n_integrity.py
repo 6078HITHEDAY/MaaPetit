@@ -17,6 +17,11 @@ LOCALE_ENTRY_RE = re.compile(
     re.MULTILINE,
 )
 INTERPOLATION_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+INTERFACE_PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}|\{[^{}]*\}|%(?:\d+\$)?[sd]")
+
+
+def _interface_placeholders(value: str) -> tuple[str, ...]:
+    return tuple(sorted(INTERFACE_PLACEHOLDER_RE.findall(value)))
 
 
 def _client_locale_placeholders(locale: str) -> dict[str, list[str]]:
@@ -25,11 +30,15 @@ def _client_locale_placeholders(locale: str) -> dict[str, list[str]]:
 
 def _client_locale_values(locale: str) -> dict[str, str]:
     source = (ROOT / f"client/src/i18n/locales/{locale}.ts").read_text(encoding="utf-8")
-    # Include the notification namespace spread into the main locale object.
-    if "...notifications," in source:
-        module = ROOT / f"client/src/i18n/locales/notifications/{locale}.ts"
-        fields = module.read_text(encoding="utf-8").strip().removeprefix("export default {").removesuffix("};")
-        source = source.replace("...notifications,", fields)
+    # Include the notification and chrome namespaces spread into the main locale object.
+    spreads = (
+        ("...notifications,", ROOT / f"client/src/i18n/locales/notifications/{locale}.ts"),
+        ("...chromeBundle,", ROOT / f"client/src/i18n/locales/chrome/{locale}.ts"),
+    )
+    for spread, module in spreads:
+        if spread in source and module.exists():
+            fields = module.read_text(encoding="utf-8").strip().removeprefix("export default {").removesuffix("};")
+            source = source.replace(spread, fields)
     return _locale_fields(source)
 
 
@@ -95,8 +104,9 @@ class I18nIntegrityTests(unittest.TestCase):
                 self.assertEqual(differences, {}, "Interpolation placeholders differ from zh-CN")
 
     def test_community_client_locales_keep_interpolations(self):
-        # Community-maintained locales may lag behind: missing keys fall back to en-US at runtime,
-        # so only the keys they do translate must keep zh-CN's interpolation placeholders.
+        # Community-maintained locales may lag behind: missing keys fall back once at runtime
+        # (zh-CN for neko/lzh, en-US for vi-VN), so only the keys they do translate must keep
+        # zh-CN's interpolation placeholders and must not introduce orphan keys.
         reference = _client_locale_placeholders("zh-CN")
         for locale in ("vi-VN",):
             with self.subTest(locale=locale):
@@ -108,6 +118,18 @@ class I18nIntegrityTests(unittest.TestCase):
                 values = _client_locale_values(locale)
                 cjk = {key: value for key, value in values.items() if CJK_RE.search(value)}
                 self.assertEqual(cjk, {}, "Untranslated Chinese text in a community locale")
+
+    def test_chinese_derived_client_locales_keep_interpolations(self):
+        # neko and lzh are Chinese-derived community languages: Chinese text is expected,
+        # and missing keys fall back to zh-CN, so enforce placeholders and orphan-free keys.
+        reference = _client_locale_placeholders("zh-CN")
+        for locale in ("neko", "lzh"):
+            with self.subTest(locale=locale):
+                actual = _client_locale_placeholders(locale)
+                differences = {key: value for key, value in actual.items() if key in reference and value != reference[key]}
+                self.assertEqual(differences, {}, "Interpolation placeholders differ from zh-CN")
+                orphans = sorted(set(actual) - set(reference))
+                self.assertEqual(orphans, [], "Keys missing from zh-CN (typo or removed key)")
 
     def test_interface_languages_complete_and_clean(self):
         interface = _read_json(ROOT / "interface.json")
@@ -121,7 +143,7 @@ class I18nIntegrityTests(unittest.TestCase):
 
         self.assertEqual(set(zh.keys()), set(en.keys()), "zh_cn and en_us key sets must match")
 
-        expected_codes = ("zh_cn", "zh_tw", "en_us", "ja_jp", "ko_kr", "vi_vn")
+        expected_codes = ("zh_cn", "zh_tw", "en_us", "ja_jp", "ko_kr", "vi_vn", "neko", "lzh")
         for code in expected_codes:
             self.assertIn(code, languages, f"Missing interface language mapping: {code}")
         mapped_paths = [languages[code] for code in expected_codes]
@@ -131,9 +153,10 @@ class I18nIntegrityTests(unittest.TestCase):
             f"Each interface language must map to its own resource file: {languages}",
         )
 
-        # zh_tw / ja_jp / ko_kr / vi_vn may lag behind newly added keys (client falls back to zh_cn / en_us),
-        # so enforce distinct welcome messages, valid non-orphan keys, no simplified residue in zh_tw,
-        # and no unexpected CJK in ko_kr / vi_vn.
+        # Community-maintained locales may lag behind newly added keys (client falls back to
+        # zh_cn / en_us), so enforce distinct welcome messages, valid non-orphan keys, no
+        # simplified residue in zh_tw, no unexpected CJK in ko_kr / vi_vn, and matching
+        # placeholders in the Chinese-derived neko / lzh locales.
         strictly_simplified = re.compile(
             r"[认设网标络识图录帐号萤机义链缓时单队调试贴导创过户务显盘统软进绪视频弹钮选区运径启闭实块内线数据环变码赞关词检测获联鉴签饥饿筑墙别闲酱库来欢项]"
         )
@@ -141,7 +164,7 @@ class I18nIntegrityTests(unittest.TestCase):
         protected_span = re.compile(r"%USERPROFILE%[^\s`\"'）)》」]*|`[^`\n]+`|https?://[^\s)\"'>]+")
         welcome_texts = {"zh_cn": zh["interface.welcome"], "en_us": en["interface.welcome"]}
         extra_locales: dict[str, dict[str, str]] = {}
-        for code in ("zh_tw", "ja_jp", "ko_kr", "vi_vn"):
+        for code in ("zh_tw", "ja_jp", "ko_kr", "vi_vn", "neko", "lzh"):
             loc = _read_json(ROOT / languages[code])
             extra_locales[code] = loc
             self.assertIn("interface.welcome", loc, f"Missing interface.welcome in {code}.json")
@@ -160,6 +183,19 @@ class I18nIntegrityTests(unittest.TestCase):
             if code in ("ko_kr", "vi_vn"):
                 cjk_in_loc = {k: v for k, v in loc.items() if CJK_RE.search(v)}
                 self.assertEqual(cjk_in_loc, {}, f"Unexpected CJK characters in {code}.json: {cjk_in_loc}")
+            if code in ("neko", "lzh"):
+                empty_values = {k: v for k, v in loc.items() if not v.strip()}
+                self.assertEqual(empty_values, {}, f"Empty translations in {code}.json: {empty_values}")
+                placeholder_mismatches = {
+                    key: (_interface_placeholders(zh_value), _interface_placeholders(loc[key]))
+                    for key, zh_value in zh.items()
+                    if key in loc and _interface_placeholders(loc[key]) != _interface_placeholders(zh_value)
+                }
+                self.assertEqual(
+                    placeholder_mismatches,
+                    {},
+                    f"Placeholder patterns differ from zh_cn.json in {code}.json: {placeholder_mismatches}",
+                )
 
         self.assertEqual(
             len(set(welcome_texts.values())),

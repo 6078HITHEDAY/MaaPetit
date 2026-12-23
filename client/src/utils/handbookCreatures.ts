@@ -1,4 +1,4 @@
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import data from '@/data/handbook/creatures.json';
 import { handbookName, matchesHandbookQuery, matchesProgress, type HandbookNames } from './handbook';
 import { normalizeFishLookupName } from './fishRarity';
@@ -40,7 +40,7 @@ const creatureByZhName = new Map(creatures.map((item) => [item.names['zh-CN'], i
  */
 export function localizedCreatureName(zhName: string, language: string): string {
   const lang = uiLanguage(language);
-  if (lang.toLowerCase().startsWith('zh')) return zhName;
+  if (isChineseDerivedLanguage(lang)) return zhName;
   const creature = creatureByZhName.get(zhName.trim()) ?? creatureByZhName.get(normalizeFishLookupName(zhName));
   return creature ? handbookName(creature.names, lang) : zhName;
 }

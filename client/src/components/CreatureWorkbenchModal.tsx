@@ -2,7 +2,7 @@ import { SortControl } from '@/components/ui/SortControl';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { intlLocale, isChineseDerivedLanguage } from '@/i18n';
 import { PageHeaderTabs } from '@/components/ui/PageFrame';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
@@ -107,7 +107,7 @@ function localizeHighlight(tag: string, language: string): string {
   const lower = language.toLowerCase();
   if (lower === 'zh-cn') return tag;
   if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return HIGHLIGHT_LABELS['zh-TW'][tag] ?? tag;
-  if (lower.startsWith('zh')) return tag;
+  if (isChineseDerivedLanguage(language)) return tag;
   if (isVietnameseLanguage(language)) return HIGHLIGHT_LABELS.vi[tag] ?? tag;
   if (lower.startsWith('ja')) return HIGHLIGHT_LABELS.ja[tag] ?? tag;
   if (lower.startsWith('ko')) return HIGHLIGHT_LABELS.ko[tag] ?? tag;
@@ -157,7 +157,7 @@ export function CreatureWorkbenchModal({
   onJumpToStarsea,
 }: Props) {
   const { t, i18n } = useTranslation();
-  const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
+  const language = intlLocale(i18n.resolvedLanguage ?? i18n.language);
   const isPage = variant === 'page';
   const [mode, setMode] = useState<WorkbenchMode>('browse');
   const [id, setId] = useState(initialCreatureId);
@@ -380,7 +380,7 @@ export function CreatureWorkbenchModal({
         name={handbookName(creature.names, language)}
         icon={creature.names['zh-CN']}
         tone={creature.kind === 'fish' ? 'accent' : creature.kind === 'shore' ? 'warning' : 'success'}
-        caption={language.toLowerCase().startsWith('zh') ? `${creature.names.en} · ${creature.names['zh-TW']}` : undefined}
+        caption={isChineseDerivedLanguage(language) ? `${creature.names.en} · ${creature.names['zh-TW']}` : undefined}
       >
         <p className="text-sm">
           {label(creature.kind)} · {'★'.repeat(creature.rank)}

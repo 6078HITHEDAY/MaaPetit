@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import { Clock } from 'lucide-react';
 import clsx from 'clsx';
 import { Button } from '@/components/ui/Button';
@@ -29,7 +29,7 @@ export function ScheduleButton({
   // 格式化开始时间
   const formatStartTime = (timestamp: number) => {
     const date = new Date(timestamp);
-    return date.toLocaleTimeString(uiLanguage(), { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' });
   };
 
   const titleText = scheduleExecution

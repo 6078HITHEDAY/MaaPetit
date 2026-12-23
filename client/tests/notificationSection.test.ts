@@ -364,6 +364,14 @@ it('matches the host language fallback and omits disabled statistics', () => {
     expect(reportPreview('zh-TW', 'detailed', true, event)).toEqual(
       reportPreview('zh-CN', 'detailed', true, event),
     );
+    for (const locale of ['neko', 'lzh']) {
+      expect(reportPreview(locale, 'detailed', true, event)).toEqual(
+        reportPreview('zh-CN', 'detailed', true, event),
+      );
+      expect(reportPreview(locale, 'detailed', false, event)).toEqual(
+        reportPreview('zh-CN', 'detailed', false, event),
+      );
+    }
   }
 
   expect(reportPreview('zh-CN', 'compact', false).content).toBe(
@@ -481,7 +489,7 @@ it('keeps invalid templates folded and out of manual and automatic delivery', ()
   }
 });
 
-it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
+it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN', 'neko', 'lzh'])(
   'uses the host catch language for %s', language => {
     expect(catchPreviewLanguage(language)).toBe(language === 'system' ? detectSystemLanguage() : language);
   },

@@ -33,6 +33,7 @@ import type {
 import type { AccentColor, CustomAccent } from '@/themes';
 import type { CredentialStatus } from '@/services/credentialService';
 import type { LockedSecretEntry, SecretLockStatus } from '@/utils/lockedSecrets';
+import type { LanguagePreference } from '@/i18n';
 
 /** 单个任务的运行状态 */
 export type TaskRunStatus = 'idle' | 'pending' | 'running' | 'succeeded' | 'failed';
@@ -63,7 +64,7 @@ export interface LogEntry {
 }
 
 export type Theme = 'light' | 'dark' | 'system';
-export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
+export type Language = LanguagePreference;
 /** 当前可用根页面。运行期用于校验「页面记忆」中保存的页面是否仍然存在。 */
 export const PAGE_VIEWS = [
   'main',

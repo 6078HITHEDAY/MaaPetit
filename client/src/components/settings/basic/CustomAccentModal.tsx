@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import { AlertCircle } from 'lucide-react';
 
 import { isValidHexColor, onAccentColor, sanitizeHexColor, type CustomAccent } from '@/themes';
@@ -74,8 +74,11 @@ export function CustomAccentModal({
 
     if (editingAccent) {
       const langKey = uiLanguage(i18n.language);
+      const fallbackLabel = isChineseDerivedLanguage(langKey)
+        ? editingAccent.label['zh-CN']
+        : editingAccent.label['en-US'];
       const resolvedName =
-        editingAccent.label?.[langKey] || editingAccent.label['en-US'] || editingAccent.name;
+        editingAccent.label?.[langKey] || fallbackLabel || editingAccent.name;
       setAccentName(resolvedName);
       setIsAutoAccentName(false);
       setAccentMainColor(editingAccent.colors.default);
@@ -125,6 +128,8 @@ export function CustomAccentModal({
         'ja-JP': trimmedName,
         'ko-KR': trimmedName,
         'vi-VN': trimmedName,
+        neko: trimmedName,
+        lzh: trimmedName,
       },
       colors: {
         default: safeDefault,

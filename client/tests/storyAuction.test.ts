@@ -151,11 +151,14 @@ describe('story queue', () => {
     expect(selectStory(lines, 3, 'next')).toBeNull();
   });
 
-  it('provides every label in all six locales', () => {
-    expect(Object.keys(translations)).toHaveLength(6);
+  it('provides every label in all eight locales', () => {
+    expect(Object.keys(translations)).toHaveLength(8);
+    expect(Object.keys(translations)).toEqual(expect.arrayContaining(['neko', 'lzh']));
     for (const words of Object.values(translations)) {
       expect(Object.keys(words)).toEqual(Object.keys(translations['zh-CN']));
     }
+    expect(Object.keys(autoTranslations)).toHaveLength(8);
+    expect(Object.keys(autoTranslations)).toEqual(expect.arrayContaining(['neko', 'lzh']));
     for (const words of Object.values(autoTranslations)) {
       expect(Object.keys(words)).toEqual(Object.keys(autoTranslations['zh-CN']));
     }

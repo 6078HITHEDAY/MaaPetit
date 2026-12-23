@@ -185,7 +185,7 @@ fn resolve(zone: &str, region: Option<&str>, locale: &str, windows: bool) -> Rec
     }
     let source = match language {
         "zh" if traditional => "cht",
-        "zh" => "cn",
+        "zh" | "neko" | "lzh" => "cn",
         "ja" | "ko" | "vi" | "th" | "id" | "ms" | "hi" => "asia",
         "de" | "fr" | "es" | "it" | "pt" | "ru" | "pl" | "nl" | "sv" | "da" | "fi" | "no"
         | "uk" | "tr" | "ar" => "eu",
@@ -276,6 +276,13 @@ mod tests {
         assert_eq!(resolve("", None, "en", false).source, "us");
         assert_eq!(resolve("", None, "vi", false).source, "asia");
         assert_eq!(resolve("", None, "fr", false).source, "eu");
+        for locale in ["neko", "lzh"] {
+            let result = resolve("", None, locale, false);
+            assert_eq!(result.source, "cn", "{locale}");
+            assert_eq!(result.reason, Reason::Language, "{locale}");
+        }
+        assert_eq!(resolve("", None, "neko-CN", false).source, "cn");
+        assert_eq!(resolve("", None, "lzh-Hant", false).source, "cn");
         assert_eq!(
             resolve("", None, "", false),
             Recommendation {
