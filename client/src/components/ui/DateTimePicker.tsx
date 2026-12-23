@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import { dayKey, monthGrid, nextMinute, shiftDay, shiftMonth, twoDigits, validReminder } from '@/utils/calendarTime';
 import { useDropdownPosition } from './SelectDropdown';
 import './DateTimePicker.css';
@@ -59,7 +59,7 @@ function TimeColumn({ label, value, count, onChange }: {
 
 export function DateTimePicker({ value, onChange, label, triggerIcon, tooltip, reminder = false, disabled, className, addLabel, describedBy, hasError }: Props) {
   const { t, i18n } = useTranslation();
-  const locale = uiLanguage(i18n.language);
+  const locale = intlLocale(i18n.language);
   const [open, setOpen] = useState(false);
   const dateLabel = useMemo(() => open && reminder ? new Intl.DateTimeFormat(locale, { dateStyle: 'full' }) : null, [open, reminder, locale]);
   const weekdays = useMemo(() => {

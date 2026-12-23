@@ -2,7 +2,7 @@ import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import {
   getApplianceLabel,
   getCategoryLabel,
@@ -71,7 +71,7 @@ export function CookingHandbookDetail({
         name={name}
         icon={recipe.name}
         caption={
-          detail && language.toLowerCase().startsWith('zh')
+          detail && isChineseDerivedLanguage(language)
             ? [detail.enName, detail.twName].filter(Boolean).join(' · ')
             : undefined
         }

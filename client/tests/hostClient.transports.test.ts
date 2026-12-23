@@ -7,6 +7,8 @@ import { classifyWebHeartbeat } from '@/utils/webHeartbeat';
 import enUS from '@/i18n/locales/en-US';
 import jaJP from '@/i18n/locales/ja-JP';
 import koKR from '@/i18n/locales/ko-KR';
+import lzh from '@/i18n/locales/lzh';
+import neko from '@/i18n/locales/neko';
 import viVN from '@/i18n/locales/vi-VN';
 import zhCN from '@/i18n/locales/zh-CN';
 import zhTW from '@/i18n/locales/zh-TW';
@@ -88,7 +90,7 @@ it('distinguishes forbidden heartbeat responses from connection failures', () =>
 });
 
 it('provides a forbidden-origin message in every shipped locale', () => {
-  for (const locale of [zhCN, zhTW, enUS, jaJP, koKR, viVN]) {
+  for (const locale of [zhCN, zhTW, enUS, jaJP, koKR, viVN, neko, lzh]) {
     expect(locale.webserver.originForbidden.trim()).not.toBe('');
   }
 });

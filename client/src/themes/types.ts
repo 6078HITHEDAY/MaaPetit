@@ -45,6 +45,8 @@ export interface AccentTheme {
     'ja-JP'?: string;
     'ko-KR'?: string;
     'vi-VN'?: string;
+    neko?: string;
+    lzh?: string;
   };
   default: string;
   hover: string;
@@ -115,6 +117,8 @@ export interface CustomAccent {
     'ja-JP'?: string;
     'ko-KR'?: string;
     'vi-VN'?: string;
+    neko?: string;
+    lzh?: string;
   };
   /** 颜色配置 */
   colors: {

@@ -28,7 +28,7 @@
 2. **三端客户端版本号**：`client/package.json`、`client/src-tauri/Cargo.toml` 与 `client/src-tauri/tauri.conf.json` 中的 `version` 字段必须时刻保持一致（不一致会导致 `python scripts/release.py check` 报错拦截）。日常修改 `client/` 代码时同样无需手动改版本号，发版工作流检测到 `client/` 变更后会自动同步递增这三处。
 3. **Python 依赖锁同步**：非必要不向 `pyproject.toml` 的 `[project].dependencies` 新增第三方二进制 wheel，以控制运行包体积（例如 ONNX 推理直接复用 `agent/ort_ctypes.py`，开发/发版工具依赖放在 `[dependency-groups]`）。确需升级或调整 Python 依赖时，更新 `pyproject.toml` 并执行 `uv lock`；若涉及 Python 或 MaaFramework 版本变动，同步更新 `.python-version` 与 `build/runtime.lock.json`。
 4. **OCR 模型锁同步**：更新 `resource/model/ocr/` 下的文件时，必须同步更新 `build/resource-models.lock.json` 的 `size`、`sha256`、`source` 元数据以及 `THIRD_PARTY_NOTICES.md`。
-5. **双语资源同步**：新增或修改任务/选项的 `$` 文案时，必须同时更新 `resource/i18n/zh_cn.json` 与 `resource/i18n/en_us.json`；修改 `docs/` 文档时，同步维护 `docs/zh-cn/`、`docs/en-us/` 及 `docs/nav.json`（详见 [文档编写规范](documentation-guidelines.md)）。
+5. **双语资源同步**：新增或修改任务/选项的 `$` 文案时，必须同时更新 `resource/i18n/zh_cn.json` 与 `resource/i18n/en_us.json`；`vi_vn`、`neko`、`lzh` 为社区维护语言，允许缺键并按各自回退链显示（越南语回退英文，猫娘语/文言文回退简体中文），请勿直接复制许可不兼容（如 CC BY-NC-SA）的语言包原文。修改 `docs/` 文档时，同步维护 `docs/zh-cn/`、`docs/en-us/` 及 `docs/nav.json`（详见 [文档编写规范](documentation-guidelines.md)）。
 
 ## 本地自测与游戏内实机验收
 

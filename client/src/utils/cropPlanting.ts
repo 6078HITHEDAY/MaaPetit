@@ -7,7 +7,7 @@
  * - BFertilizerTypeCfg / BFertilizerNPKCfg / BFertilizerNumScoreCfg / BFertilizerNumScoreMapCfg / BFertilizerTimeCfg
  * - BCropTradingCfg / BCropTradingLimitCfg / BCropTradingNumCfg
  */
-import { uiLanguage } from '@/i18n';
+import { isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 import { isVietnameseLanguage, localizedItemName, localizedPackName, resolveHandbookPackLocale } from './handbook';
 import {
   EXTRA_COLOR_TAG_LABELS,
@@ -26,15 +26,14 @@ import {
 export * from './cropPlantingData';
 
 function isZhLocale(): boolean {
-  const lang = uiLanguage();
-  return lang.toLowerCase().startsWith('zh');
+  return isChineseDerivedLanguage(uiLanguage());
 }
 
 function isViLocale(): boolean {
   return isVietnameseLanguage(uiLanguage());
 }
 
-export function localizeCropPlantName(zhName: string, language = uiLanguage()): string {
+export function localizeCropPlantName(zhName: string, language: string = uiLanguage()): string {
   const packLocale = resolveHandbookPackLocale(language);
   if (!packLocale) return zhName;
   const official = localizedPackName(zhName, language);
@@ -871,7 +870,7 @@ export function evaluateCropMarketPlan(params: {
       });
     }
     if (isVietnameseLanguage(language)) return adviceVi;
-    return language.toLowerCase().startsWith('zh') ? adviceZh : adviceEn;
+    return isChineseDerivedLanguage(language) ? adviceZh : adviceEn;
   };
 
   return {

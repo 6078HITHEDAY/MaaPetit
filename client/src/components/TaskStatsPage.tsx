@@ -5,7 +5,7 @@ import { PageFrame, PageHeader, PageHeaderTabs, PageToolbar } from '@/components
 import { SearchInput } from '@/components/ui/SearchInput';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import { command, query, watchJournal } from '@/services/hostClient';
 import { onConnectionStatus } from '@/services/wsService';
 import { fishingInstance } from '@/hooks/useFishingOverlaySync';
@@ -241,7 +241,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [overviewHourlyMetric, setOverviewHourlyMetric] = useState<'catches' | 'rate'>('catches');
   const [previewCreatureId, setPreviewCreatureId] = useState<string | null>(null);
   const { t, i18n } = useTranslation();
-  const lang = uiLanguage(i18n.language);
+  const lang = intlLocale(i18n.language);
   const isMobile = useIsMobile();
 
   const [profitSettings, setProfitSettings] = useState<FishingProfitSettings>(() =>

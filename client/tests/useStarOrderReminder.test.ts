@@ -32,7 +32,13 @@ vi.mock('@/services/explorationService', () => ({
 vi.mock('@/stores/appStore', () => ({
   useAppStore: Object.assign((select: (s: typeof host.app) => unknown) => select(host.app), { getState: () => host.app }),
 }));
-vi.mock('@/i18n', () => ({ default: { language: 'zh-CN', t: (key: string) => key.endsWith('.hidden') ? '未知料理' : key.endsWith('.planet') ? '未知星球' : key } }));
+vi.mock('@/i18n', () => ({
+  default: { language: 'zh-CN', t: (key: string) => key.endsWith('.hidden') ? '未知料理' : key.endsWith('.planet') ? '未知星球' : key },
+  isChineseDerivedLanguage: (language?: string | null) => ['zh-CN', 'zh-TW', 'neko', 'lzh'].includes(language ?? ''),
+  isClassicalChineseLanguage: (language?: string | null) => (language ?? '').trim().toLowerCase() === 'lzh',
+  uiLanguage: () => 'zh-CN',
+  intlLocale: () => 'zh-CN',
+}));
 
 vi.mock('@/services/subscriptionNotification', () => ({
   beginSubscriptionNotification: host.begin,

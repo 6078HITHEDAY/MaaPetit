@@ -1,4 +1,5 @@
 import { pricePageBudget } from '@/market/listingPages';
+import { isChineseDerivedLanguage } from '@/i18n';
 import { useMemo } from 'react';
 import type { AggregatorChannel, AggregatorFetchRequest, ShopProductFilters } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
@@ -71,7 +72,7 @@ export function useMarketFeed({
   const shop = channel === 'shop';
   const localSearchActive = Boolean(search) && (market.searchCatalogLocally || isLocalSearchChannel(channel));
   const hasServerSearch = !market.searchCatalogLocally && !isLocalSearchChannel(channel);
-  const localPinyinSearch = hasServerSearch && language.toLowerCase().startsWith('zh')
+  const localPinyinSearch = hasServerSearch && isChineseDerivedLanguage(language)
     && isPinyinSearchQuery(search) && !serverSearchFallback;
   const habitatLocalPinyin = shop && habitat && localPinyinSearch;
   // A full catalog is needed for cross-page filters and sorting. Keep ordinary

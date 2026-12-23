@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import { MapPin, RotateCcw, Waves } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { uiLanguage } from '@/i18n';
+import { intlLocale } from '@/i18n';
 import {
   DEFAULT_FISH_LOCATION_FILTER,
   FISH_AREA_FILTERS,
@@ -37,7 +37,7 @@ export function WaterRaritySummaryBar({
   className,
 }: WaterRaritySummaryBarProps) {
   const { t, i18n } = useTranslation();
-  const lang = uiLanguage(i18n.language);
+  const lang = intlLocale(i18n.language);
   const num = (val: number) => val.toLocaleString(lang);
   const scopeLabel = formatWaterScopeLabel(filter, t);
   const showUnclassifiedTag =
@@ -129,7 +129,7 @@ export function FishingLocationFilterBar({
   className,
 }: FishingLocationFilterBarProps) {
   const { t, i18n } = useTranslation();
-  const lang = uiLanguage(i18n.language);
+  const lang = intlLocale(i18n.language);
   const filtered = isFishLocationFiltered(value);
   const showUnclassifiedHabitat =
     unclassifiedCount > 0 || hasUnidentified || value.habitat === 'unclassified';

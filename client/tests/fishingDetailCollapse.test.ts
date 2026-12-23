@@ -16,6 +16,8 @@ import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 import enUS from '@/i18n/locales/en-US';
 import jaJP from '@/i18n/locales/ja-JP';
 import koKR from '@/i18n/locales/ko-KR';
+import lzh from '@/i18n/locales/lzh';
+import neko from '@/i18n/locales/neko';
 import viVN from '@/i18n/locales/vi-VN';
 import zhCN from '@/i18n/locales/zh-CN';
 import zhTW from '@/i18n/locales/zh-TW';
@@ -458,7 +460,16 @@ describe('fishing detail session list collapse', () => {
 });
 
 describe('fishing detail collapse copy in every locale', () => {
-  const locales = { 'zh-CN': zhCN, 'zh-TW': zhTW, 'en-US': enUS, 'ja-JP': jaJP, 'ko-KR': koKR, 'vi-VN': viVN };
+  const locales = {
+    'zh-CN': zhCN,
+    'zh-TW': zhTW,
+    'en-US': enUS,
+    'ja-JP': jaJP,
+    'ko-KR': koKR,
+    'vi-VN': viVN,
+    neko,
+    lzh,
+  };
 
   it.each(Object.entries(locales))('%s has both session collapse keys with the count placeholder', (_language, locale) => {
     const sessions = (locale as unknown as { stats: { fishing: { panel: { sessions: Record<string, string> } } } })
@@ -470,6 +481,11 @@ describe('fishing detail collapse copy in every locale', () => {
   });
 
   it('renders the expand copy in each language', () => {
+    const expandCopy = (locale: unknown) => {
+      const sessions = (locale as { stats: { fishing: { panel: { sessions: Record<string, string> } } } })
+        .stats.fishing.panel.sessions;
+      return sessions.expandMore.replace('{{n}}', '2');
+    };
     const expectations: Record<SupportedLanguage, string> = {
       'zh-CN': '展开其余 2 场',
       'zh-TW': '展開其餘 2 場',
@@ -477,6 +493,8 @@ describe('fishing detail collapse copy in every locale', () => {
       'ja-JP': '残り 2 回を表示',
       'ko-KR': '나머지 2회 펼치기',
       'vi-VN': 'Xem thêm 2 lượt',
+      neko: expandCopy(neko),
+      lzh: expandCopy(lzh),
     };
     for (const [language, expand] of Object.entries(expectations) as Array<[SupportedLanguage, string]>) {
       setLanguage(language);

@@ -6,7 +6,7 @@
  * - 未来新版本新增鱼种的运行时起鱼品质回退（来自统计账本记录的 `fish_rarity`）。
  */
 
-import i18n, { uiLanguage } from '@/i18n';
+import i18n, { intlLocale, isChineseDerivedLanguage, uiLanguage } from '@/i18n';
 
 export type FishRarity = 'gold' | 'purple' | 'normal';
 
@@ -344,11 +344,12 @@ export function countFishMapByRarity(
 /** Compact count for the active UI language: Chinese keeps the `1.2w` (万) form, others use Intl compact notation. */
 export function formatCompactFishCount(total: number): string {
   const language = uiLanguage();
+  const locale = intlLocale(language);
   if (total >= 10000) {
-    if (language.toLowerCase().startsWith('zh')) return `${(total / 10000).toFixed(1)}w`;
-    return new Intl.NumberFormat(language, { notation: 'compact', maximumFractionDigits: 1 }).format(total);
+    if (isChineseDerivedLanguage(language)) return `${(total / 10000).toFixed(1)}w`;
+    return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(total);
   }
-  return total.toLocaleString(language);
+  return total.toLocaleString(locale);
 }
 
 /**

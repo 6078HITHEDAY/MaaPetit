@@ -15,6 +15,7 @@ export type ExtraCookingLocale = 'zh-TW' | 'ja' | 'ko';
 
 export function resolveExtraCookingLocale(language: string): ExtraCookingLocale | null {
   const lower = (language || '').toLowerCase();
+  if (lower === 'lzh' || lower.startsWith('lzh-') || lower.startsWith('lzh_')) return 'zh-TW';
   if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
   if (lower.startsWith('ja')) return 'ja';
   if (lower.startsWith('ko')) return 'ko';

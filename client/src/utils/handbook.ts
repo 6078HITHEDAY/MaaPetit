@@ -7,7 +7,7 @@ import zhTwLocale from '@/data/handbook/locales/zh-TW.json';
 import viDescriptions from '@/data/handbook/viDescriptions.json';
 import albumSetNames from '@/data/handbook/albumSetNames.json';
 import viNames from '@/data/handbook/viNames.json';
-import i18n, { uiLanguage } from '@/i18n';
+import i18n, { isChineseDerivedLanguage, isClassicalChineseLanguage, uiLanguage } from '@/i18n';
 import { matchesPinyinQuery } from './pinyinSearch';
 
 export interface HandbookNames {
@@ -57,8 +57,10 @@ export function isVietnameseLanguage(language: string): boolean {
 
 export function resolveHandbookPackLocale(language: string): HandbookPackLocale | null {
   const lower = (language || '').toLowerCase();
+  // Classical Chinese uses Traditional glyphs, so reuse the official Traditional pack for data names.
+  if (isClassicalChineseLanguage(language)) return 'zh-TW';
   if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
-  if (lower.startsWith('zh')) return null;
+  if (isChineseDerivedLanguage(language)) return null;
   if (lower.startsWith('vi')) return 'vi';
   if (lower.startsWith('ja')) return 'ja';
   if (lower.startsWith('ko')) return 'ko';

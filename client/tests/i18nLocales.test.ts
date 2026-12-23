@@ -3,6 +3,8 @@ import { expect, it } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import jaJP from '@/i18n/locales/ja-JP';
 import koKR from '@/i18n/locales/ko-KR';
+import lzh from '@/i18n/locales/lzh';
+import neko from '@/i18n/locales/neko';
 import viVN from '@/i18n/locales/vi-VN';
 import zhCN from '@/i18n/locales/zh-CN';
 import zhTW from '@/i18n/locales/zh-TW';
@@ -22,7 +24,7 @@ function collectPlaceholders(locale: Locale, prefix = ''): Record<string, string
 
 const reference = collectPlaceholders(zhCN);
 
-it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR }))(
+it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR, 'vi-VN': viVN, neko, lzh }))(
   '%s supplies all workbench and price-notice messages used by the new UI',
   (_language, locale) => {
     const messages = locale as unknown as Record<string, Record<string, string>>;
@@ -55,6 +57,7 @@ it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': j
         'interfaceMotionEnabled',
         'interfaceMotionEnabledHint',
       ],
+      welcome: ['dismiss', 'fromSettingsHint', 'viewAgain'],
       flowerWorkbench: ['capacityReferenceTitle', 'capacityReferenceLoad', 'capacityReferenceFlowers', 'capacityReferenceExceeded'],
       cropWorkbench: ['recommendationSafetyNote', 'cellGiant', 'cellAlien', 'cellEmpty', 'cellPending', 'cellKingShort', 'cellGiantShort', 'cellAlienShort'],
     };
@@ -71,9 +74,10 @@ it.each(Object.entries({ 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': k
   },
 );
 
-// Community-maintained locales may lag behind zh-CN: missing keys fall back to en-US at runtime,
-// so only the keys they do translate must keep the same interpolation placeholders.
-it.each(Object.entries({ 'vi-VN': viVN }))(
+// Community-maintained locales may lag behind zh-CN: missing keys fall back at runtime
+// (en-US for vi-VN, zh-CN for neko/lzh), so only the keys they do translate must keep the
+// same interpolation placeholders and must not introduce orphan keys.
+it.each(Object.entries({ 'vi-VN': viVN, neko, lzh }))(
   '%s keeps zh-CN interpolation placeholders for every translated key',
   (_language, locale) => {
     const actual = collectPlaceholders(locale as unknown as Locale);
@@ -81,5 +85,7 @@ it.each(Object.entries({ 'vi-VN': viVN }))(
       Object.entries(actual).filter(([key, value]) => key in reference && value.join() !== reference[key].join()),
     );
     expect(differences).toEqual({});
+    const orphans = Object.keys(actual).filter((key) => !(key in reference));
+    expect(orphans).toEqual([]);
   },
 );

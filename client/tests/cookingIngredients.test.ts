@@ -42,6 +42,9 @@ it('uses translated names for basic ingredients outside the handbook packs', () 
     const [id, item] = Object.entries(cookingItems).find(([, entry]) => entry.name === name)!;
     expect(cookingMaterialName(id, name, 'en-US')).toBe(item.enName);
     expect(cookingMaterialName(id, name, 'vi-VN')).toBe(VI_MATERIAL_FALLBACK_NAMES[name]);
+    // neko keeps canonical Simplified Chinese names; lzh uses the official Traditional names.
+    expect(cookingMaterialName(id, name, 'neko')).toBe(name);
+    expect(cookingMaterialName(id, name, 'lzh')).toBe(EXTRA_COOKING_LOCALES['zh-TW'].materialFallbacks[name]);
     for (const lang of ['ja-JP', 'ko-KR']) {
       // Some translations, such as Japanese 肉, are identical to the source.
       const locale = resolveExtraCookingLocale(lang)!;

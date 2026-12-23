@@ -29,6 +29,8 @@ describe('docsLinks URL builder and contextual mapping', () => {
     expect(buildDocsUrl('manual/features/fishing/', 'vi-VN')).toBe(
       `${DOCS_SITE_ORIGIN}/en/docs/manual/features/fishing/`,
     );
+    expect(buildDocsUrl('manual/', 'neko')).toBe(`${DOCS_SITE_ORIGIN}/docs/manual/`);
+    expect(buildDocsUrl('manual/', 'lzh')).toBe(`${DOCS_SITE_ORIGIN}/docs/manual/`);
   });
 
   it('maps tasks to their matching tutorial sections', () => {

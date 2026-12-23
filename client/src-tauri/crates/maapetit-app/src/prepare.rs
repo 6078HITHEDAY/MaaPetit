@@ -309,10 +309,14 @@ impl<'a> Saved<'a> {
         maa: &MaaState,
     ) -> Result<std::collections::HashMap<String, String>, String> {
         let locale = super::pi::language(self.snapshot.value["settings"]["language"].as_str());
+        let translations = self.store.translation_for(locale);
+        let zh_fallback = self.store.translation_for("zh_cn");
+        let en_fallback = self.store.translation_for("en_us");
         super::pi::environment(
             maa,
             locale,
-            self.store.translation_for(locale),
+            translations,
+            &[zh_fallback, en_fallback],
             self.options.controller,
             self.options.resource,
             self.options.project.version,

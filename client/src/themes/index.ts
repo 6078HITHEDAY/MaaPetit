@@ -13,7 +13,7 @@ import type {
   SemanticColors,
 } from './types';
 import { createLogger } from '@/utils/logger';
-import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
+import { isChineseDerivedLanguage, resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 
 const logger = createLogger('Theme');
 
@@ -277,6 +277,9 @@ export function applyTheme(mode: ThemeMode, accent: AccentColor): void {
 export function getAccentInfoList(lang: string, customAccents?: CustomAccent[]): AccentInfo[] {
   const resolvedLang = resolveLanguagePreference(lang as LanguagePreference);
   const langKey = resolvedLang as keyof AccentTheme['label'];
+  const fallbackLabel = isChineseDerivedLanguage(resolvedLang)
+    ? 'zh-CN'
+    : 'en-US';
   const base = Object.keys(accentThemes) as AccentColor[];
   const customOrdered = (customAccents ?? []).map((a) => a.name as AccentColor);
   const seen = new Set<string>();
@@ -306,7 +309,7 @@ export function getAccentInfoList(lang: string, customAccents?: CustomAccent[]):
 
     return {
       name,
-      label: accent.label[langKey] || accent.label['en-US'],
+      label: accent.label[langKey] || accent.label[fallbackLabel] || accent.label['en-US'],
       color: accent.default,
       secondary: accent.secondary,
       isCustom,

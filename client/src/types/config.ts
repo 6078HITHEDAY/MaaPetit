@@ -2,6 +2,7 @@
 
 import type { ActionConfig, OptionValue } from './interface';
 import type { AccentColor, CustomAccent } from '@/themes/types';
+import type { LanguagePreference } from '@/i18n';
 
 export const DEFAULT_MAX_LOGS_PER_INSTANCE = 500;
 
@@ -517,7 +518,7 @@ export interface AppSettings {
   explorationEnabled?: boolean;
   theme: 'light' | 'dark' | 'system';
   accentColor?: AccentColor; // 强调色
-  language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
+  language: LanguagePreference;
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
   winterSnowEnabled?: boolean;

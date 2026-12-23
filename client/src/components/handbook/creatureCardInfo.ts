@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next';
+import { isChineseDerivedLanguage } from '@/i18n';
 import type { Creature } from '@/utils/handbookCreatures';
 
 export function creatureCardInfo(item: Creature, language: string, t: TFunction) {
@@ -10,7 +11,7 @@ export function creatureCardInfo(item: Creature, language: string, t: TFunction)
   const locText = item.habitat ? `${whereText} · ${label(item.habitat)}` : whereText;
   const seasonPart = item.seasons.length === 0 || item.seasons.length >= 4
     ? label('yearRound')
-    : item.seasons.map(label).join(language.toLowerCase().startsWith('zh') ? '' : '/');
+    : item.seasons.map(label).join(isChineseDerivedLanguage(language) ? '' : '/');
   // Weather and time can both be required (e.g. daytime snow for the palm anemone).
   const restrictions = [item.time, item.weather].filter((value) => value !== 'all');
   const timePart = restrictions.length ? restrictions.map(label).join(' · ') : label('allDay');

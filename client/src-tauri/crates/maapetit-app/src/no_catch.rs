@@ -97,6 +97,16 @@ fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str
             format!(" {minutes}분간 어획 없음"),
             "작업이 계속 진행 중입니다. 낚시 위치와 낚싯대를 확인하세요.",
         ),
+        Some("neko") => (
+            ["海岸钓鱼", "鱼塘钓鱼", "星空街市绕桥钓鱼"],
+            format!("已经连续 {minutes} 分钟没鱼上钩啦"),
+            "任务还在跑着哦，主人检查一下钓鱼位置和鱼竿嘛～",
+        ),
+        Some("lzh") => (
+            ["海岸垂釣", "魚塘垂釣", "星空街市繞橋垂釣"],
+            format!("連 {minutes} 分鐘未得魚"),
+            "任務尚行，請察垂釣之處與魚竿。",
+        ),
         _ => (
             ["海岸钓鱼", "鱼塘钓鱼", "星空街市绕桥钓鱼"],
             format!("连续 {minutes} 分钟无渔获"),
@@ -170,10 +180,15 @@ mod tests {
     #[test]
     fn alerts_identify_the_native_scene_in_every_language() {
         use FishingScene::*;
-        for lang in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
+        for lang in [
+            "zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN", "neko", "lzh",
+        ] {
             let titles = [Coast, Pond, Bazaar].map(|scene| message(scene, Some(lang)).0);
             if lang != "zh-CN" {
                 assert_ne!(message(Coast, Some(lang)), message(Coast, None));
+            }
+            if lang != "en-US" {
+                assert_ne!(message(Coast, Some(lang)), message(Coast, Some("en-US")));
             }
             assert!(titles
                 .iter()
@@ -185,6 +200,10 @@ mod tests {
                     .len(),
                 3
             );
+        }
+        for lang in ["neko", "lzh"] {
+            assert_ne!(message(Coast, Some(lang)), message(Coast, Some("zh-CN")));
+            assert!(!message(Coast, Some(lang)).1.is_empty());
         }
     }
 

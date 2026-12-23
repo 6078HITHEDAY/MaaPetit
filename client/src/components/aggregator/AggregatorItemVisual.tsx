@@ -1,4 +1,5 @@
 import { thumbnailProps } from '@/components/ui/thumbnail';
+import { isChineseDerivedLanguage } from '@/i18n';
 import { useState } from 'react';
 import { Package } from 'lucide-react';
 import type { AggregatorItemIcon } from './aggregatorIcons';
@@ -47,7 +48,7 @@ export function AggregatorItemVisual({
 
   const { shown, remaining } = getItemVisualLayout(available, variant);
   const count = available.length;
-  const sep = language.toLowerCase().startsWith('zh') ? '、' : ', ';
+  const sep = isChineseDerivedLanguage(language) ? '、' : ', ';
   const localLabel = (label: string) => marketItemName(label, language);
   const title = available.map((icon) => localLabel(icon.label)).join(sep);
 

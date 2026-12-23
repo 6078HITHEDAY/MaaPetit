@@ -3,6 +3,7 @@ import { useStatsTab } from '@/hooks/useStatsTab';
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
+import { intlLocale } from '@/i18n';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -85,7 +86,7 @@ export function FishingComparisonCard({
   data: FishingStatsResponse | null;
 }) {
   const { t, i18n } = useTranslation();
-  const lang = i18n.language || 'zh-CN';
+  const lang = intlLocale(i18n.language || 'zh-CN');
   const num = (v: number) => Math.round(v).toLocaleString(lang);
   const TC = (key: string, vars?: Record<string, unknown>) =>
     t(`stats.fishing.compare.${key}`, vars);

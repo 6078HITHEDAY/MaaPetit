@@ -15,7 +15,7 @@ MaaPetit/
 ├── docs/                   # Bilingual documentation tree (zh-cn/, en-us/, images/, nav.json)
 ├── licenses/               # Upstream license texts (including MaaFramework LGPL-3.0)
 ├── options/                # Global option definitions (GameKeys.json, Runtime.json)
-├── resource/               # MaaFramework bundle: pipeline/*.json, model/, image/, i18n/
+├── resource/               # MaaFramework bundle: pipeline/*.json, model/, image/, i18n/ (zh_cn, en_us, ja_jp, ko_kr, zh_tw plus community vi_vn, neko, lzh)
 ├── scripts/                # build.ps1, release.py, publish_release.py, incremental.py, mirror sync
 ├── tasks/                  # Modular task & preset schemas imported by interface.json
 ├── tests/                  # Python pytest unit test suite

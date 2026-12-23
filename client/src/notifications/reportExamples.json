@@ -1,92 +1,182 @@
 {
-  "progress/zh-CN/compact/with": {
-    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16",
-    "content": "09:00–09:30 · 约 30 分钟\n渔获 48 · 96 条/时 · 进食 2 次\n炫彩 1 · 金品质 3 · 紫品质 7\n\nMaaPetit 敬上",
-    "markdown": "**🎣 星空街市绕桥钓鱼进度** · 手动\n\n> 12-16 09:00–09:30 · 约 30 分钟\n\n🐟 **渔获 48** · 96 条/时 · 进食 2 次\n✨ 炫彩 **1** · 金品质 **3** · 紫品质 **7**\n\nMaaPetit 敬上"
-  },
-  "progress/zh-CN/compact/without": {
-    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16",
-    "content": "09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上",
-    "markdown": "**🎣 星空街市绕桥钓鱼进度** · 手动\n\n> 12-16 09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上"
-  },
-  "progress/zh-CN/detailed/with": {
-    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16",
-    "content": "09:00–09:30 · 约 30 分钟\n──────────\n本场累计 · 30 分钟\n渔获 48 / 抛竿 52 · 效率 96 条/时\n逃脱 3 · 超时 1 · 进食 2 次\n\n炫彩 1｜金鳟 ×1\n金品质 3｜金鳟 ×2、红鲑 ×1\n紫品质 7｜虹鳟 ×7\n金边 1 · 新鱼种 2\n\nMaaPetit 敬上",
-    "markdown": "### 🎣 星空街市绕桥钓鱼进度\n\n> 手动 · 12-16 09:00–09:30 · 约 30 分钟\n\n**本场累计 · 30 分钟**\n**渔获 48** / 抛竿 52 · 效率 **96 条/时**\n逃脱 3 · 超时 1 · 进食 2 次\n\n🌈 **炫彩 1**｜金鳟 ×1\n🟡 **金品质 3**｜金鳟 ×2、红鲑 ×1\n🟣 **紫品质 7**｜虹鳟 ×7\n✨ 金边 **1** · 新鱼种 **2**\n\nMaaPetit 敬上"
-  },
-  "progress/zh-CN/detailed/without": {
-    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16",
-    "content": "09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上",
-    "markdown": "### 🎣 星空街市绕桥钓鱼进度\n\n> 手动 · 12-16 09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上"
-  },
-  "progress/en-US/compact/with": {
-    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16",
-    "content": "09:00–09:30 · about 30 min\nCatches 48 · 96 fish/h · Ate 2\nRadiant 1 · Gold quality 3 · Purple quality 7\n\nRegards, MaaPetit",
-    "markdown": "**🎣 Galactic Bazaar Bridge fishing progress** · Manual\n\n> 12-16 09:00–09:30 · about 30 min\n\n🐟 **Catches 48** · 96 fish/h · Ate 2\n✨ Radiant **1** · Gold quality **3** · Purple quality **7**\n\nRegards, MaaPetit"
-  },
-  "progress/en-US/compact/without": {
-    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16",
-    "content": "09:00–09:30 · about 30 min\n\nRegards, MaaPetit",
-    "markdown": "**🎣 Galactic Bazaar Bridge fishing progress** · Manual\n\n> 12-16 09:00–09:30 · about 30 min\n\nRegards, MaaPetit"
-  },
-  "progress/en-US/detailed/with": {
-    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16",
-    "content": "09:00–09:30 · about 30 min\n──────────\nSession total · 30 min\nCatches 48 / Casts 52 · Rate 96 fish/h\nEscaped 3 · Timeouts 1 · Ate 2\n\nRadiant 1: 金鳟 ×1\nGold quality 3: 金鳟 ×2, 红鲑 ×1\nPurple quality 7: 虹鳟 ×7\nGold border 1 · New species 2\n\nRegards, MaaPetit",
-    "markdown": "### 🎣 Galactic Bazaar Bridge fishing progress\n\n> Manual · 12-16 09:00–09:30 · about 30 min\n\n**Session total · 30 min**\n**Catches 48** / Casts 52 · Rate **96 fish/h**\nEscaped 3 · Timeouts 1 · Ate 2\n\n🌈 **Radiant 1**: 金鳟 ×1\n🟡 **Gold quality 3**: 金鳟 ×2, 红鲑 ×1\n🟣 **Purple quality 7**: 虹鳟 ×7\n✨ Gold border **1** · New species **2**\n\nRegards, MaaPetit"
-  },
-  "progress/en-US/detailed/without": {
-    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16",
-    "content": "09:00–09:30 · about 30 min\n\nRegards, MaaPetit",
-    "markdown": "### 🎣 Galactic Bazaar Bridge fishing progress\n\n> Manual · 12-16 09:00–09:30 · about 30 min\n\nRegards, MaaPetit"
-  },
-  "failure/zh-CN/compact/with": {
-    "title": "【任务失败】定时 · 12-16",
-    "content": "09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n渔获 48 · 96 条/时 · 进食 2 次\n炫彩 1 · 金品质 3 · 紫品质 7\n\nMaaPetit 敬上",
-    "markdown": "**❌ 任务失败** · 定时\n\n> 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败**：#2 领取飞件箱\n✅ 成功 1/2：#1 星空街市绕桥自动钓鱼\n🐟 **渔获 48** · 96 条/时 · 进食 2 次\n✨ 炫彩 **1** · 金品质 **3** · 紫品质 **7**\n\nMaaPetit 敬上"
-  },
-  "failure/zh-CN/compact/without": {
-    "title": "【任务失败】定时 · 12-16",
-    "content": "09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上",
-    "markdown": "**❌ 任务失败** · 定时\n\n> 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败**：#2 领取飞件箱\n✅ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上"
-  },
-  "failure/zh-CN/detailed/with": {
-    "title": "【任务失败】定时 · 12-16",
-    "content": "09:00–09:35 · 约 35 分钟\n──────────\n✗ 失败 1 项：#2 领取飞件箱\n✓ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n──────────\n钓鱼小结 · 1 场 · 30 分钟\n渔获 48 / 抛竿 52 · 效率 96 条/时\n逃脱 3 · 超时 1 · 进食 2 次\n\n炫彩 1｜金鳟 ×1\n金品质 3｜金鳟 ×2、红鲑 ×1\n紫品质 7｜虹鳟 ×7\n金边 1 · 新鱼种 2\n\nMaaPetit 敬上",
-    "markdown": "### ❌ 任务失败\n\n> 定时 · 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败 1 项**：#2 领取飞件箱\n✅ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n\n***\n\n**🎣 钓鱼小结 · 1 场 · 30 分钟**\n**渔获 48** / 抛竿 52 · 效率 **96 条/时**\n逃脱 3 · 超时 1 · 进食 2 次\n\n🌈 **炫彩 1**｜金鳟 ×1\n🟡 **金品质 3**｜金鳟 ×2、红鲑 ×1\n🟣 **紫品质 7**｜虹鳟 ×7\n✨ 金边 **1** · 新鱼种 **2**\n\nMaaPetit 敬上"
-  },
-  "failure/zh-CN/detailed/without": {
-    "title": "【任务失败】定时 · 12-16",
-    "content": "09:00–09:35 · 约 35 分钟\n──────────\n✗ 失败 1 项：#2 领取飞件箱\n✓ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n\nMaaPetit 敬上",
-    "markdown": "### ❌ 任务失败\n\n> 定时 · 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败 1 项**：#2 领取飞件箱\n✅ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n\nMaaPetit 敬上"
-  },
   "failure/en-US/compact/with": {
-    "title": "Failed · Scheduled · 12-16",
     "content": "09:00–09:35 · about 35 min\n✗ Failed: #2 Claim Mailbox\n✓ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\nCatches 48 · 96 fish/h · Ate 2\nRadiant 1 · Gold quality 3 · Purple quality 7\n\nRegards, MaaPetit",
-    "markdown": "**❌ Failed** · Scheduled\n\n> 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed**: #2 Claim Mailbox\n✅ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\n🐟 **Catches 48** · 96 fish/h · Ate 2\n✨ Radiant **1** · Gold quality **3** · Purple quality **7**\n\nRegards, MaaPetit"
+    "markdown": "**❌ Failed** · Scheduled\n\n> 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed**: #2 Claim Mailbox\n✅ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\n🐟 **Catches 48** · 96 fish/h · Ate 2\n✨ Radiant **1** · Gold quality **3** · Purple quality **7**\n\nRegards, MaaPetit",
+    "title": "Failed · Scheduled · 12-16"
   },
   "failure/en-US/compact/without": {
-    "title": "Failed · Scheduled · 12-16",
     "content": "09:00–09:35 · about 35 min\n✗ Failed: #2 Claim Mailbox\n✓ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\n\nRegards, MaaPetit",
-    "markdown": "**❌ Failed** · Scheduled\n\n> 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed**: #2 Claim Mailbox\n✅ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\n\nRegards, MaaPetit"
+    "markdown": "**❌ Failed** · Scheduled\n\n> 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed**: #2 Claim Mailbox\n✅ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\n\nRegards, MaaPetit",
+    "title": "Failed · Scheduled · 12-16"
   },
   "failure/en-US/detailed/with": {
-    "title": "Failed · Scheduled · 12-16",
     "content": "09:00–09:35 · about 35 min\n──────────\n✗ Failed 1: #2 Claim Mailbox\n✓ Succeeded 1: #1 Galactic Bazaar Bridge Auto-Fishing\nCheck the local run history\n──────────\nFishing summary · 1 session · 30 min\nCatches 48 / Casts 52 · Rate 96 fish/h\nEscaped 3 · Timeouts 1 · Ate 2\n\nRadiant 1: 金鳟 ×1\nGold quality 3: 金鳟 ×2, 红鲑 ×1\nPurple quality 7: 虹鳟 ×7\nGold border 1 · New species 2\n\nRegards, MaaPetit",
-    "markdown": "### ❌ Failed\n\n> Scheduled · 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed 1**: #2 Claim Mailbox\n✅ Succeeded 1: #1 Galactic Bazaar Bridge Auto-Fishing\nCheck the local run history\n\n***\n\n**🎣 Fishing summary · 1 session · 30 min**\n**Catches 48** / Casts 52 · Rate **96 fish/h**\nEscaped 3 · Timeouts 1 · Ate 2\n\n🌈 **Radiant 1**: 金鳟 ×1\n🟡 **Gold quality 3**: 金鳟 ×2, 红鲑 ×1\n🟣 **Purple quality 7**: 虹鳟 ×7\n✨ Gold border **1** · New species **2**\n\nRegards, MaaPetit"
+    "markdown": "### ❌ Failed\n\n> Scheduled · 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed 1**: #2 Claim Mailbox\n✅ Succeeded 1: #1 Galactic Bazaar Bridge Auto-Fishing\nCheck the local run history\n\n***\n\n**🎣 Fishing summary · 1 session · 30 min**\n**Catches 48** / Casts 52 · Rate **96 fish/h**\nEscaped 3 · Timeouts 1 · Ate 2\n\n🌈 **Radiant 1**: 金鳟 ×1\n🟡 **Gold quality 3**: 金鳟 ×2, 红鲑 ×1\n🟣 **Purple quality 7**: 虹鳟 ×7\n✨ Gold border **1** · New species **2**\n\nRegards, MaaPetit",
+    "title": "Failed · Scheduled · 12-16"
   },
   "failure/en-US/detailed/without": {
-    "title": "Failed · Scheduled · 12-16",
     "content": "09:00–09:35 · about 35 min\n──────────\n✗ Failed 1: #2 Claim Mailbox\n✓ Succeeded 1: #1 Galactic Bazaar Bridge Auto-Fishing\nCheck the local run history\n\nRegards, MaaPetit",
-    "markdown": "### ❌ Failed\n\n> Scheduled · 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed 1**: #2 Claim Mailbox\n✅ Succeeded 1: #1 Galactic Bazaar Bridge Auto-Fishing\nCheck the local run history\n\nRegards, MaaPetit"
+    "markdown": "### ❌ Failed\n\n> Scheduled · 12-16 09:00–09:35 · about 35 min\n\n❌ **Failed 1**: #2 Claim Mailbox\n✅ Succeeded 1: #1 Galactic Bazaar Bridge Auto-Fishing\nCheck the local run history\n\nRegards, MaaPetit",
+    "title": "Failed · Scheduled · 12-16"
   },
-  "tree/zh-CN": {
-    "title": "自动砍树进度",
-    "content": "任务仍在运行 · 已计时 30 分钟\n本次任务已完成 47 处砍树点",
-    "markdown": "🪵 **自动砍树进度**\n\n任务仍在运行 · 已计时 30 分钟\n本次任务已完成 47 处砍树点"
+  "failure/lzh/compact/with": {
+    "content": "09:00–09:35 · 約 35 分鐘\n✗ 失敗：#2 領取飛件箱\n✓ 成功 1/2：#1 星空街市繞橋自動垂釣\n漁獲 48 · 96 條/時 · 進食 2 次\n煥彩 1 · 金品質 3 · 紫品質 7\n\nMaaPetit 謹上",
+    "markdown": "**❌ 任務未成** · 定時\n\n> 12-16 09:00–09:35 · 約 35 分鐘\n\n❌ **失敗**：#2 領取飛件箱\n✅ 成功 1/2：#1 星空街市繞橋自動垂釣\n🐟 **漁獲 48** · 96 條/時 · 進食 2 次\n✨ 煥彩 **1** · 金品質 **3** · 紫品質 **7**\n\nMaaPetit 謹上",
+    "title": "【任務未成】定時 · 12-16"
+  },
+  "failure/lzh/compact/without": {
+    "content": "09:00–09:35 · 約 35 分鐘\n✗ 失敗：#2 領取飛件箱\n✓ 成功 1/2：#1 星空街市繞橋自動垂釣\n\nMaaPetit 謹上",
+    "markdown": "**❌ 任務未成** · 定時\n\n> 12-16 09:00–09:35 · 約 35 分鐘\n\n❌ **失敗**：#2 領取飛件箱\n✅ 成功 1/2：#1 星空街市繞橋自動垂釣\n\nMaaPetit 謹上",
+    "title": "【任務未成】定時 · 12-16"
+  },
+  "failure/lzh/detailed/with": {
+    "content": "09:00–09:35 · 約 35 分鐘\n──────────\n✗ 失敗 1 項：#2 領取飛件箱\n✓ 成功 1 項：#1 星空街市繞橋自動垂釣\n請於本地檢視運行紀錄\n──────────\n垂釣小結 · 1 場 · 30 分鐘\n漁獲 48 / 拋竿 52 · 效率 96 條/時\n逃脫 3 · 逾時 1 · 進食 2 次\n\n煥彩 1｜金鱒 ×1\n金品質 3｜金鱒 ×2、紅鉤吻鮭 ×1\n紫品質 7｜虹鱒 ×7\n金邊 1 · 新魚種 2\n\nMaaPetit 謹上",
+    "markdown": "### ❌ 任務未成\n\n> 定時 · 12-16 09:00–09:35 · 約 35 分鐘\n\n❌ **失敗 1 項**：#2 領取飛件箱\n✅ 成功 1 項：#1 星空街市繞橋自動垂釣\n請於本地檢視運行紀錄\n\n***\n\n**🎣 垂釣小結 · 1 場 · 30 分鐘**\n**漁獲 48** / 拋竿 52 · 效率 **96 條/時**\n逃脫 3 · 逾時 1 · 進食 2 次\n\n🌈 **煥彩 1**｜金鱒 ×1\n🟡 **金品質 3**｜金鱒 ×2、紅鉤吻鮭 ×1\n🟣 **紫品質 7**｜虹鱒 ×7\n✨ 金邊 **1** · 新魚種 **2**\n\nMaaPetit 謹上",
+    "title": "【任務未成】定時 · 12-16"
+  },
+  "failure/lzh/detailed/without": {
+    "content": "09:00–09:35 · 約 35 分鐘\n──────────\n✗ 失敗 1 項：#2 領取飛件箱\n✓ 成功 1 項：#1 星空街市繞橋自動垂釣\n請於本地檢視運行紀錄\n\nMaaPetit 謹上",
+    "markdown": "### ❌ 任務未成\n\n> 定時 · 12-16 09:00–09:35 · 約 35 分鐘\n\n❌ **失敗 1 項**：#2 領取飛件箱\n✅ 成功 1 項：#1 星空街市繞橋自動垂釣\n請於本地檢視運行紀錄\n\nMaaPetit 謹上",
+    "title": "【任務未成】定時 · 12-16"
+  },
+  "failure/neko/compact/with": {
+    "content": "09:00–09:35 · 大约 35 分钟\n✗ 失败啦：#2 领飞件箱\n✓ 成功啦 1/2：#1 绕星空街市桥自动钓鱼喵\n渔获 48 · 96 条/时 · 进食 2 次\n焕彩 1 · 金色品质 3 · 紫色品质 7\n\nMaaPetit 敬上喵～",
+    "markdown": "**❌ 任务没成喵** · 定时到的\n\n> 12-16 09:00–09:35 · 大约 35 分钟\n\n❌ **失败啦**：#2 领飞件箱\n✅ 成功啦 1/2：#1 绕星空街市桥自动钓鱼喵\n🐟 **渔获 48** · 96 条/时 · 进食 2 次\n✨ 焕彩 **1** · 金色品质 **3** · 紫色品质 **7**\n\nMaaPetit 敬上喵～",
+    "title": "【任务没成喵】定时到的 · 12-16"
+  },
+  "failure/neko/compact/without": {
+    "content": "09:00–09:35 · 大约 35 分钟\n✗ 失败啦：#2 领飞件箱\n✓ 成功啦 1/2：#1 绕星空街市桥自动钓鱼喵\n\nMaaPetit 敬上喵～",
+    "markdown": "**❌ 任务没成喵** · 定时到的\n\n> 12-16 09:00–09:35 · 大约 35 分钟\n\n❌ **失败啦**：#2 领飞件箱\n✅ 成功啦 1/2：#1 绕星空街市桥自动钓鱼喵\n\nMaaPetit 敬上喵～",
+    "title": "【任务没成喵】定时到的 · 12-16"
+  },
+  "failure/neko/detailed/with": {
+    "content": "09:00–09:35 · 大约 35 分钟\n──────────\n✗ 失败啦 1 项：#2 领飞件箱\n✓ 成功啦 1 项：#1 绕星空街市桥自动钓鱼喵\n主人去本地看看运行记录嘛\n──────────\n钓鱼小结喵 · 1 场 · 30 分钟\n渔获 48 / 抛竿 52 · 效率 96 条/时\n跑掉 3 · 超时 1 · 进食 2 次\n\n焕彩 1｜金鳟 ×1\n金色品质 3｜金鳟 ×2、红鲑 ×1\n紫色品质 7｜虹鳟 ×7\n金边 1 · 新鱼种 2\n\nMaaPetit 敬上喵～",
+    "markdown": "### ❌ 任务没成喵\n\n> 定时到的 · 12-16 09:00–09:35 · 大约 35 分钟\n\n❌ **失败啦 1 项**：#2 领飞件箱\n✅ 成功啦 1 项：#1 绕星空街市桥自动钓鱼喵\n主人去本地看看运行记录嘛\n\n***\n\n**🎣 钓鱼小结喵 · 1 场 · 30 分钟**\n**渔获 48** / 抛竿 52 · 效率 **96 条/时**\n跑掉 3 · 超时 1 · 进食 2 次\n\n🌈 **焕彩 1**｜金鳟 ×1\n🟡 **金色品质 3**｜金鳟 ×2、红鲑 ×1\n🟣 **紫色品质 7**｜虹鳟 ×7\n✨ 金边 **1** · 新鱼种 **2**\n\nMaaPetit 敬上喵～",
+    "title": "【任务没成喵】定时到的 · 12-16"
+  },
+  "failure/neko/detailed/without": {
+    "content": "09:00–09:35 · 大约 35 分钟\n──────────\n✗ 失败啦 1 项：#2 领飞件箱\n✓ 成功啦 1 项：#1 绕星空街市桥自动钓鱼喵\n主人去本地看看运行记录嘛\n\nMaaPetit 敬上喵～",
+    "markdown": "### ❌ 任务没成喵\n\n> 定时到的 · 12-16 09:00–09:35 · 大约 35 分钟\n\n❌ **失败啦 1 项**：#2 领飞件箱\n✅ 成功啦 1 项：#1 绕星空街市桥自动钓鱼喵\n主人去本地看看运行记录嘛\n\nMaaPetit 敬上喵～",
+    "title": "【任务没成喵】定时到的 · 12-16"
+  },
+  "failure/zh-CN/compact/with": {
+    "content": "09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n渔获 48 · 96 条/时 · 进食 2 次\n炫彩 1 · 金品质 3 · 紫品质 7\n\nMaaPetit 敬上",
+    "markdown": "**❌ 任务失败** · 定时\n\n> 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败**：#2 领取飞件箱\n✅ 成功 1/2：#1 星空街市绕桥自动钓鱼\n🐟 **渔获 48** · 96 条/时 · 进食 2 次\n✨ 炫彩 **1** · 金品质 **3** · 紫品质 **7**\n\nMaaPetit 敬上",
+    "title": "【任务失败】定时 · 12-16"
+  },
+  "failure/zh-CN/compact/without": {
+    "content": "09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上",
+    "markdown": "**❌ 任务失败** · 定时\n\n> 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败**：#2 领取飞件箱\n✅ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上",
+    "title": "【任务失败】定时 · 12-16"
+  },
+  "failure/zh-CN/detailed/with": {
+    "content": "09:00–09:35 · 约 35 分钟\n──────────\n✗ 失败 1 项：#2 领取飞件箱\n✓ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n──────────\n钓鱼小结 · 1 场 · 30 分钟\n渔获 48 / 抛竿 52 · 效率 96 条/时\n逃脱 3 · 超时 1 · 进食 2 次\n\n炫彩 1｜金鳟 ×1\n金品质 3｜金鳟 ×2、红鲑 ×1\n紫品质 7｜虹鳟 ×7\n金边 1 · 新鱼种 2\n\nMaaPetit 敬上",
+    "markdown": "### ❌ 任务失败\n\n> 定时 · 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败 1 项**：#2 领取飞件箱\n✅ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n\n***\n\n**🎣 钓鱼小结 · 1 场 · 30 分钟**\n**渔获 48** / 抛竿 52 · 效率 **96 条/时**\n逃脱 3 · 超时 1 · 进食 2 次\n\n🌈 **炫彩 1**｜金鳟 ×1\n🟡 **金品质 3**｜金鳟 ×2、红鲑 ×1\n🟣 **紫品质 7**｜虹鳟 ×7\n✨ 金边 **1** · 新鱼种 **2**\n\nMaaPetit 敬上",
+    "title": "【任务失败】定时 · 12-16"
+  },
+  "failure/zh-CN/detailed/without": {
+    "content": "09:00–09:35 · 约 35 分钟\n──────────\n✗ 失败 1 项：#2 领取飞件箱\n✓ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n\nMaaPetit 敬上",
+    "markdown": "### ❌ 任务失败\n\n> 定时 · 12-16 09:00–09:35 · 约 35 分钟\n\n❌ **失败 1 项**：#2 领取飞件箱\n✅ 成功 1 项：#1 星空街市绕桥自动钓鱼\n请在本地检查运行记录\n\nMaaPetit 敬上",
+    "title": "【任务失败】定时 · 12-16"
+  },
+  "progress/en-US/compact/with": {
+    "content": "09:00–09:30 · about 30 min\nCatches 48 · 96 fish/h · Ate 2\nRadiant 1 · Gold quality 3 · Purple quality 7\n\nRegards, MaaPetit",
+    "markdown": "**🎣 Galactic Bazaar Bridge fishing progress** · Manual\n\n> 12-16 09:00–09:30 · about 30 min\n\n🐟 **Catches 48** · 96 fish/h · Ate 2\n✨ Radiant **1** · Gold quality **3** · Purple quality **7**\n\nRegards, MaaPetit",
+    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16"
+  },
+  "progress/en-US/compact/without": {
+    "content": "09:00–09:30 · about 30 min\n\nRegards, MaaPetit",
+    "markdown": "**🎣 Galactic Bazaar Bridge fishing progress** · Manual\n\n> 12-16 09:00–09:30 · about 30 min\n\nRegards, MaaPetit",
+    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16"
+  },
+  "progress/en-US/detailed/with": {
+    "content": "09:00–09:30 · about 30 min\n──────────\nSession total · 30 min\nCatches 48 / Casts 52 · Rate 96 fish/h\nEscaped 3 · Timeouts 1 · Ate 2\n\nRadiant 1: 金鳟 ×1\nGold quality 3: 金鳟 ×2, 红鲑 ×1\nPurple quality 7: 虹鳟 ×7\nGold border 1 · New species 2\n\nRegards, MaaPetit",
+    "markdown": "### 🎣 Galactic Bazaar Bridge fishing progress\n\n> Manual · 12-16 09:00–09:30 · about 30 min\n\n**Session total · 30 min**\n**Catches 48** / Casts 52 · Rate **96 fish/h**\nEscaped 3 · Timeouts 1 · Ate 2\n\n🌈 **Radiant 1**: 金鳟 ×1\n🟡 **Gold quality 3**: 金鳟 ×2, 红鲑 ×1\n🟣 **Purple quality 7**: 虹鳟 ×7\n✨ Gold border **1** · New species **2**\n\nRegards, MaaPetit",
+    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16"
+  },
+  "progress/en-US/detailed/without": {
+    "content": "09:00–09:30 · about 30 min\n\nRegards, MaaPetit",
+    "markdown": "### 🎣 Galactic Bazaar Bridge fishing progress\n\n> Manual · 12-16 09:00–09:30 · about 30 min\n\nRegards, MaaPetit",
+    "title": "Galactic Bazaar Bridge fishing progress · Manual · 12-16"
+  },
+  "progress/lzh/compact/with": {
+    "content": "09:00–09:30 · 約 30 分鐘\n漁獲 48 · 96 條/時 · 進食 2 次\n煥彩 1 · 金品質 3 · 紫品質 7\n\nMaaPetit 謹上",
+    "markdown": "**🎣 星空街市繞橋垂釣進度** · 手動\n\n> 12-16 09:00–09:30 · 約 30 分鐘\n\n🐟 **漁獲 48** · 96 條/時 · 進食 2 次\n✨ 煥彩 **1** · 金品質 **3** · 紫品質 **7**\n\nMaaPetit 謹上",
+    "title": "【星空街市繞橋垂釣進度】手動 · 12-16"
+  },
+  "progress/lzh/compact/without": {
+    "content": "09:00–09:30 · 約 30 分鐘\n\nMaaPetit 謹上",
+    "markdown": "**🎣 星空街市繞橋垂釣進度** · 手動\n\n> 12-16 09:00–09:30 · 約 30 分鐘\n\nMaaPetit 謹上",
+    "title": "【星空街市繞橋垂釣進度】手動 · 12-16"
+  },
+  "progress/lzh/detailed/with": {
+    "content": "09:00–09:30 · 約 30 分鐘\n──────────\n本場累計 · 30 分鐘\n漁獲 48 / 拋竿 52 · 效率 96 條/時\n逃脫 3 · 逾時 1 · 進食 2 次\n\n煥彩 1｜金鱒 ×1\n金品質 3｜金鱒 ×2、紅鉤吻鮭 ×1\n紫品質 7｜虹鱒 ×7\n金邊 1 · 新魚種 2\n\nMaaPetit 謹上",
+    "markdown": "### 🎣 星空街市繞橋垂釣進度\n\n> 手動 · 12-16 09:00–09:30 · 約 30 分鐘\n\n**本場累計 · 30 分鐘**\n**漁獲 48** / 拋竿 52 · 效率 **96 條/時**\n逃脫 3 · 逾時 1 · 進食 2 次\n\n🌈 **煥彩 1**｜金鱒 ×1\n🟡 **金品質 3**｜金鱒 ×2、紅鉤吻鮭 ×1\n🟣 **紫品質 7**｜虹鱒 ×7\n✨ 金邊 **1** · 新魚種 **2**\n\nMaaPetit 謹上",
+    "title": "【星空街市繞橋垂釣進度】手動 · 12-16"
+  },
+  "progress/lzh/detailed/without": {
+    "content": "09:00–09:30 · 約 30 分鐘\n\nMaaPetit 謹上",
+    "markdown": "### 🎣 星空街市繞橋垂釣進度\n\n> 手動 · 12-16 09:00–09:30 · 約 30 分鐘\n\nMaaPetit 謹上",
+    "title": "【星空街市繞橋垂釣進度】手動 · 12-16"
+  },
+  "progress/neko/compact/with": {
+    "content": "09:00–09:30 · 大约 30 分钟\n渔获 48 · 96 条/时 · 进食 2 次\n焕彩 1 · 金色品质 3 · 紫色品质 7\n\nMaaPetit 敬上喵～",
+    "markdown": "**🎣 星空街市绕桥钓鱼进度喵** · 手动点的\n\n> 12-16 09:00–09:30 · 大约 30 分钟\n\n🐟 **渔获 48** · 96 条/时 · 进食 2 次\n✨ 焕彩 **1** · 金色品质 **3** · 紫色品质 **7**\n\nMaaPetit 敬上喵～",
+    "title": "【星空街市绕桥钓鱼进度喵】手动点的 · 12-16"
+  },
+  "progress/neko/compact/without": {
+    "content": "09:00–09:30 · 大约 30 分钟\n\nMaaPetit 敬上喵～",
+    "markdown": "**🎣 星空街市绕桥钓鱼进度喵** · 手动点的\n\n> 12-16 09:00–09:30 · 大约 30 分钟\n\nMaaPetit 敬上喵～",
+    "title": "【星空街市绕桥钓鱼进度喵】手动点的 · 12-16"
+  },
+  "progress/neko/detailed/with": {
+    "content": "09:00–09:30 · 大约 30 分钟\n──────────\n这场累计 · 30 分钟\n渔获 48 / 抛竿 52 · 效率 96 条/时\n跑掉 3 · 超时 1 · 进食 2 次\n\n焕彩 1｜金鳟 ×1\n金色品质 3｜金鳟 ×2、红鲑 ×1\n紫色品质 7｜虹鳟 ×7\n金边 1 · 新鱼种 2\n\nMaaPetit 敬上喵～",
+    "markdown": "### 🎣 星空街市绕桥钓鱼进度喵\n\n> 手动点的 · 12-16 09:00–09:30 · 大约 30 分钟\n\n**这场累计 · 30 分钟**\n**渔获 48** / 抛竿 52 · 效率 **96 条/时**\n跑掉 3 · 超时 1 · 进食 2 次\n\n🌈 **焕彩 1**｜金鳟 ×1\n🟡 **金色品质 3**｜金鳟 ×2、红鲑 ×1\n🟣 **紫色品质 7**｜虹鳟 ×7\n✨ 金边 **1** · 新鱼种 **2**\n\nMaaPetit 敬上喵～",
+    "title": "【星空街市绕桥钓鱼进度喵】手动点的 · 12-16"
+  },
+  "progress/neko/detailed/without": {
+    "content": "09:00–09:30 · 大约 30 分钟\n\nMaaPetit 敬上喵～",
+    "markdown": "### 🎣 星空街市绕桥钓鱼进度喵\n\n> 手动点的 · 12-16 09:00–09:30 · 大约 30 分钟\n\nMaaPetit 敬上喵～",
+    "title": "【星空街市绕桥钓鱼进度喵】手动点的 · 12-16"
+  },
+  "progress/zh-CN/compact/with": {
+    "content": "09:00–09:30 · 约 30 分钟\n渔获 48 · 96 条/时 · 进食 2 次\n炫彩 1 · 金品质 3 · 紫品质 7\n\nMaaPetit 敬上",
+    "markdown": "**🎣 星空街市绕桥钓鱼进度** · 手动\n\n> 12-16 09:00–09:30 · 约 30 分钟\n\n🐟 **渔获 48** · 96 条/时 · 进食 2 次\n✨ 炫彩 **1** · 金品质 **3** · 紫品质 **7**\n\nMaaPetit 敬上",
+    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16"
+  },
+  "progress/zh-CN/compact/without": {
+    "content": "09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上",
+    "markdown": "**🎣 星空街市绕桥钓鱼进度** · 手动\n\n> 12-16 09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上",
+    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16"
+  },
+  "progress/zh-CN/detailed/with": {
+    "content": "09:00–09:30 · 约 30 分钟\n──────────\n本场累计 · 30 分钟\n渔获 48 / 抛竿 52 · 效率 96 条/时\n逃脱 3 · 超时 1 · 进食 2 次\n\n炫彩 1｜金鳟 ×1\n金品质 3｜金鳟 ×2、红鲑 ×1\n紫品质 7｜虹鳟 ×7\n金边 1 · 新鱼种 2\n\nMaaPetit 敬上",
+    "markdown": "### 🎣 星空街市绕桥钓鱼进度\n\n> 手动 · 12-16 09:00–09:30 · 约 30 分钟\n\n**本场累计 · 30 分钟**\n**渔获 48** / 抛竿 52 · 效率 **96 条/时**\n逃脱 3 · 超时 1 · 进食 2 次\n\n🌈 **炫彩 1**｜金鳟 ×1\n🟡 **金品质 3**｜金鳟 ×2、红鲑 ×1\n🟣 **紫品质 7**｜虹鳟 ×7\n✨ 金边 **1** · 新鱼种 **2**\n\nMaaPetit 敬上",
+    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16"
+  },
+  "progress/zh-CN/detailed/without": {
+    "content": "09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上",
+    "markdown": "### 🎣 星空街市绕桥钓鱼进度\n\n> 手动 · 12-16 09:00–09:30 · 约 30 分钟\n\nMaaPetit 敬上",
+    "title": "【星空街市绕桥钓鱼进度】手动 · 12-16"
   },
   "tree/en-US": {
-    "title": "Auto tree chopping progress",
     "content": "Task still running · Timer: 30 min\nChopping points completed: 47",
-    "markdown": "🪵 **Auto tree chopping progress**\n\nTask still running · Timer: 30 min\nChopping points completed: 47"
+    "markdown": "🪵 **Auto tree chopping progress**\n\nTask still running · Timer: 30 min\nChopping points completed: 47",
+    "title": "Auto tree chopping progress"
+  },
+  "tree/lzh": {
+    "content": "任務仍在運行 · 已計時 30 分鐘\n本次任務已成 47 處伐木點",
+    "markdown": "🪵 **自動伐木進度**\n\n任務仍在運行 · 已計時 30 分鐘\n本次任務已成 47 處伐木點",
+    "title": "自動伐木進度"
+  },
+  "tree/neko": {
+    "content": "任务还在跑喵 · 已经计时 30 分钟啦\n这次任务已经完成 47 处砍树点啦",
+    "markdown": "🪵 **自动砍树进度喵**\n\n任务还在跑喵 · 已经计时 30 分钟啦\n这次任务已经完成 47 处砍树点啦",
+    "title": "自动砍树进度喵"
+  },
+  "tree/zh-CN": {
+    "content": "任务仍在运行 · 已计时 30 分钟\n本次任务已完成 47 处砍树点",
+    "markdown": "🪵 **自动砍树进度**\n\n任务仍在运行 · 已计时 30 分钟\n本次任务已完成 47 处砍树点",
+    "title": "自动砍树进度"
   }
 }

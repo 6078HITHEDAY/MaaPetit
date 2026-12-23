@@ -1,4 +1,5 @@
 import { FloatingScroll } from './ui/FloatingScroll';
+import { isChineseDerivedLanguage } from '@/i18n';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useState, useCallback, useEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -38,7 +39,7 @@ function formatPolicyWeekdays(
   if (weekdays.length === 5 && [1, 2, 3, 4, 5].every((d) => weekdays.includes(d))) {
     return t('schedule.weekdaysMonToFri');
   }
-  const sep = language.toLowerCase().startsWith('zh') ? '、' : ', ';
+  const sep = isChineseDerivedLanguage(language) ? '、' : ', ';
   return weekdays.map((d) => weekdayLabels[d]).join(sep);
 }
 

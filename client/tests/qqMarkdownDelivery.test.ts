@@ -32,6 +32,9 @@ it('uses the selected format once without a legacy probe on lost IPC response', 
 
 it.each([
   ['zh-Hant', 'zh-CN'],
+  ['neko', 'neko'],
+  ['lzh', 'lzh'],
+  ['NEKO', 'neko'],
   ['ja-JP', 'en-US'],
   ['unsupported', 'en-US'],
 ])('uses the report template language for a fixed manual test (%s)', async (language, locale) => {
