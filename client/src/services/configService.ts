@@ -2,7 +2,7 @@ import type { ConfigEvent } from '@/types/configEvent';
 import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
 import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
-import { defaultConfig, isValidMxuConfig } from '@/types/config';
+import { defaultConfig, isValidMxuConfig, normalizeAggregatorPreference } from '@/types/config';
 import { loggers } from '@/utils/logger';
 import { parseJsonc, parseJsoncStrict } from '@/utils/jsonc';
 import { joinPath, isTauri, getCacheDir } from '@/utils/paths';
@@ -49,7 +49,12 @@ function acceptSnapshot(snapshot: OpenConfigResponse & { revision: number }) {
 /** Shared by regular saves and the page-unload beacon. */
 export function configChange(config: MxuConfig) {
   client ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  return { revision, config, change: client + ':' + (++sequence).toString(16) };
+  return {
+    revision,
+    // Web-only transport metadata. Older clients silently convert auto to cn on save.
+    config: isTauri() ? config : { ...config, supportsAutoMarket: true },
+    change: client + ':' + (++sequence).toString(16),
+  };
 }
 /**
  * 备份池保留份数。
@@ -93,7 +98,7 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
     const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
     const sensitive =
       parent === 'encryptedValues' ||
-      ['appSecret', 'sendKey', 'headers', 'body', 'args'].includes(key) ||
+      ['appSecret', 'sendKey', 'botToken', 'chatId', 'messageThreadId', 'headers', 'body', 'args'].includes(key) ||
       (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
     if (key === 'externalNotification' && field && typeof field === 'object') {
       const notification = field as Record<string, unknown>;
@@ -114,6 +119,8 @@ function stripCredentialFields(value: unknown, parent = ''): boolean {
       || (sensitive && !emptyString && !protectedValue)
     ) {
       delete record[key];
+      // A restored target must not send to the whole chat after losing its topic.
+      if (record.type === 'telegram' && key === 'messageThreadId') record.enabled = false;
       changed = true;
     } else if (stripCredentialFields(record[key], key)) {
       changed = true;
@@ -291,6 +298,7 @@ async function saveConfigInternal(
         case 'qqBot': return !!channel.appSecret;
         case 'customWebhook': return !!(channel.url || channel.headers || channel.body);
         case 'serverChanMax': return !!channel.sendKey;
+        case 'telegram': return !!(channel.botToken || channel.chatId || channel.messageThreadId);
       }
     });
     if (hasChannelSecrets) log.error('保存含通知凭据的配置失败');
@@ -308,6 +316,9 @@ async function saveConfigInternal(
     }
     // Development preview storage is plaintext. A channel save needs the host vault.
     if (!isTauri() && import.meta.env.DEV && error instanceof TypeError && !hasChannelSecrets) {
+      if (config.settings.externalNotification?.configs?.some(c => c?.type === 'telegram')) {
+        return { ok: false };
+      }
       try {
         localStorage.setItem(projectName ? `mxu-config-${projectName}` : 'mxu-config', JSON.stringify(config));
         return { ok: true };
@@ -485,7 +496,13 @@ export async function backupConfigBeforeUpdate(
 /** The host applies the portable subset, then broadcasts the new snapshot revision. */
 export async function importConfiguration(config: unknown): Promise<void> {
   if (!isValidMxuConfig(config)) throw new Error('Invalid MaaPetit configuration');
-  await importHostConfig({ revision, config });
+  // An explicit restore of a pre-market backup should reset the preference to auto.
+  // An ordinary save from an older Web client can omit the field to preserve it.
+  const aggregatorSource = normalizeAggregatorPreference(config.settings.aggregatorSource);
+  await importHostConfig({
+    revision,
+    config: { ...config, settings: { ...config.settings, aggregatorSource } },
+  });
 }
 
 async function fetchSnapshot() {

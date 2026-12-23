@@ -97,9 +97,61 @@ pub(super) async fn update_cuisine_record(
 }
 
 #[derive(serde::Deserialize)]
+pub(super) struct IngredientGroupsPayload {
+    groups: serde_json::Map<String, serde_json::Value>,
+}
+
+pub(super) async fn get_ingredient_groups()
+-> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_ingredient_groups()
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+pub(super) async fn update_ingredient_groups(
+    State(state): State<WebState>,
+    Json(payload): Json<IngredientGroupsPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::update_ingredient_groups(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        payload.groups,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(serde::Deserialize)]
 pub(super) struct FishingStatsQuery {
     #[serde(rename = "accountKey")]
     account_key: Option<String>,
+}
+
+pub(super) async fn get_fertilizer_timer(
+    State(state): State<WebState>,
+) -> Result<Json<Option<maapetit_app::fertilizer::TimerView>>, (StatusCode, String)> {
+    maapetit_app::fertilizer::get(&state.app_config)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct ClearTimer {
+    id: String,
+}
+
+pub(super) async fn clear_fertilizer_timer(
+    State(state): State<WebState>,
+    Json(request): Json<ClearTimer>,
+) -> Result<Json<()>, (StatusCode, String)> {
+    maapetit_app::fertilizer::clear(&state.app_config, &state.events, &request.id)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 pub(super) async fn get_fishing_stats(

@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from maapetit.agent.client_events import report_tree_count
-from maapetit.agent.chop_viewgen_ai import get_chop_viewgen_segmenter
+from maapetit.agent.tree_chopping.viewgen_ai import get_chop_viewgen_segmenter
 from maapetit.agent.coastal_samples import CoastalSampleCollector
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
@@ -36,7 +36,7 @@ from maapetit.agent.network_recovery import (
     NetworkReconnectGuard,
     NetworkStopped,
 )
-from maapetit.agent.tree_chopping_low_angle import (
+from maapetit.agent.tree_chopping.low_angle import (
     CHOP_APPROACH_Y_MAX,
     CHOP_READY_Y_MAX,
     CHOP_READY_Y_MIN,
@@ -49,7 +49,7 @@ from maapetit.agent.tree_chopping_low_angle import (
     backward_camera_turn_sign,
     observe_low_angle_route,
 )
-from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
+from maapetit.agent.tree_chopping.vision import TreeChoppingVision, ensure_axe_equipped
 
 from . import tree_chopping as tc
 from .tree_chopping import TreeChoppingResult
@@ -606,6 +606,7 @@ def run_low_angle_backward_route(
     pitch_u: float = DEFAULT_LOWANGLE_PITCH_U,
     chop_hold_s: float = tc.DEFAULT_CHOP_HOLD_S,
     pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S,
+    pickup_on_move: bool = False,
     walk_step_s: float = tc.DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     max_trees: int = tc.DEFAULT_MAX_TREES,
@@ -831,6 +832,9 @@ def run_low_angle_backward_route(
 
             lost_streak = 0
             sampler.maybe_capture_lighting_shift(frame)
+
+            if pickup_on_move and pending_step_back and not eaten_now:
+                tc.pickup_on_walk_frame(runtime, adapter, p_detector, frame)
 
             # Track chopped tiles visually across frames and filter down to never-chopped candidates.
             fresh_tiles = _track_chop_memories(

@@ -5,6 +5,7 @@
 
 mod core_bridge;
 mod mac_update;
+mod photo_album;
 mod recording_files;
 pub(crate) mod task_video;
 pub(crate) mod minimap;
@@ -21,6 +22,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         crate::resize::set_main_canvas,
         core_bridge::aggregator_fetch,
         core_bridge::aggregator_mutate,
+        core_bridge::aggregator_prepare,
         core_bridge::aggregator_get_icon,
         core_bridge::aggregator_cache_status,
         core_bridge::aggregator_clear_cache,
@@ -30,9 +32,13 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::set_redeem_code_status,
         core_bridge::get_cuisine_record,
         core_bridge::update_cuisine_record,
+        core_bridge::get_ingredient_groups,
+        core_bridge::update_ingredient_groups,
         task_video::task_video_settings,
         task_video::task_recordings,
         task_video::task_recording_directory,
+        core_bridge::get_fertilizer_timer,
+        core_bridge::clear_fertilizer_timer,
         core_bridge::get_fishing_stats,
         core_bridge::resolve_bot_stats_account,
         core_bridge::get_fishing_stats_readonly,
@@ -49,6 +55,16 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         overlay::fishing::window::fishing_overlay_finish_drag,
         overlay::fishing::window::fishing_overlay_focus_game,
         overlay::star_order::sync_star_order_reminder,
+        #[cfg(windows)]
+        overlay::story_auction::story_auction_copy,
+        #[cfg(windows)]
+        overlay::story_auction::story_auction_preview,
+        #[cfg(windows)]
+        overlay::story_auction::story_auction_close,
+        #[cfg(windows)]
+        overlay::story_auction::automation::story_auction_auto_run,
+        #[cfg(windows)]
+        overlay::story_auction::automation::story_auction_auto_stop,
         overlay::debug::sync_debug_overlay,
         overlay::debug::set_debug_overlay_size,
         overlay::debug::debug_overlay_drag_start,
@@ -108,6 +124,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::maa_begin_manual,
         core_bridge::maa_prepare_saved,
         // 文件操作命令
+        photo_album::check_album_destination,
+        photo_album::publish_album_photo,
         core_bridge::read_local_file,
         core_bridge::read_local_file_base64,
         core_bridge::preflight,
@@ -162,6 +180,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::begin_subscription_notification,
         core_bridge::submit_subscription_notification,
         core_bridge::cancel_subscription_notification,
+        core_bridge::private_webhook_access,
         core_bridge::send_external_notifications,
         core_bridge::send_external_notifications_v2,
         core_bridge::test_external_notification,
@@ -196,6 +215,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         system::autostart_enable,
         system::autostart_disable,
         system::autostart_is_enabled,
+        system::get_aggregator_recommendation,
         system::get_arch,
         system::get_os,
         system::get_system_info,
@@ -258,5 +278,6 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // 匿名遥测命令
         core_bridge::telemetry_init,
         core_bridge::telemetry_set_enabled,
+        core_bridge::get_telemetry_identifiers,
     ]
 }

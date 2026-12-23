@@ -185,6 +185,8 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
             else:
                 os.environ["GITHUB_REPOSITORY"] = prev_repo
         self.assertIn("MaaPetit-v0.1.11-win-x86_64.zip", notes)
+        self.assertIn("| Windows |", notes)
+        self.assertIn("releases/download/v0.1.11/MaaPetit-v0.1.11-win-x86_64.zip", notes)
         self.assertIn(".patch.zip", notes)
 
     def test_tauri_startup_avoids_local_appdata_dependencies(self) -> None:
@@ -246,6 +248,10 @@ class TestConfigAndWindowConsistency(unittest.TestCase):
     def test_incremental_checked_path_rejects_debug_exports(self) -> None:
         with self.assertRaisesRegex(ValueError, "Invalid runtime file path"):
             incremental.checked_path("debug_exports/a.zip")
+
+    def test_incremental_checked_path_rejects_screenshots(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Invalid runtime file path"):
+            incremental.checked_path("screenshots/fishing/a.png")
 
 
 if __name__ == "__main__":

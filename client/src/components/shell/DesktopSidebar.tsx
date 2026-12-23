@@ -4,22 +4,21 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
   Gamepad2,
-  Images,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
-  type LucideIcon,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
-import { isTauri } from '@/utils/paths';
+import { isTauri, isWindowsOS } from '@/utils/paths';
 import { isWin32Instance } from '@/utils/idleRelease';
 import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { MinimapToolbarButtons } from '../MinimapToolbarButtons';
+import { IslandToolbarButton } from '../IslandToolbarButton';
 import { TopBarUpdateIndicator } from '../TopBarUpdateIndicator';
 import { IntegrityBadge } from './IntegrityNotice';
 import { WindowPinControl } from './WindowPinControl';
@@ -29,8 +28,7 @@ interface SidebarNavItem {
   page: PageView;
   labelKey: string;
   fallback: string;
-  iconSrc?: string;
-  icon?: LucideIcon;
+  iconSrc: string;
   desktopOnly?: boolean;
 }
 
@@ -43,6 +41,8 @@ const PLANNING_ITEMS: SidebarNavItem[] = [
 const HANDBOOK_ITEMS: SidebarNavItem[] = [
   { page: 'neighbor', labelKey: 'redesign.nav.neighbor', fallback: '友邻手册', iconSrc: GAME_ICONS.npc },
   { page: 'creature', labelKey: 'redesign.nav.creature', fallback: '生物手册', iconSrc: GAME_ICONS.shell },
+  { page: 'furniture', labelKey: 'handbook.living.furniture', fallback: '家具', iconSrc: GAME_ICONS.furniture },
+  { page: 'clothing', labelKey: 'handbook.living.clothing', fallback: '服饰', iconSrc: GAME_ICONS.clothing },
   { page: 'starsea', labelKey: 'redesign.nav.starsea', fallback: '星海探索', iconSrc: GAME_ICONS.starsea },
 ];
 
@@ -56,10 +56,17 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
     desktopOnly: true,
   },
   {
+    page: 'minigames',
+    labelKey: 'redesign.nav.minigames',
+    fallback: '星空街市',
+    iconSrc: GAME_ICONS.minigames,
+    desktopOnly: true,
+  },
+  {
     page: 'album',
     labelKey: 'redesign.nav.album',
     fallback: '本地相册',
-    icon: Images,
+    iconSrc: GAME_ICONS.album,
     desktopOnly: true,
   },
   { page: 'tileArt', labelKey: 'tileArt.title', fallback: '地砖设计图', iconSrc: GAME_ICONS.tileArt },
@@ -140,7 +147,9 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   );
 
   const visibleTools = useMemo(
-    () => COMMUNITY_TOOL_ITEMS.filter((item) => !item.desktopOnly || tauriRuntime),
+    () => COMMUNITY_TOOL_ITEMS.filter((item) =>
+      (!item.desktopOnly || tauriRuntime) && (item.page !== 'minigames' || isWindowsOS()),
+    ),
     [tauriRuntime],
   );
 
@@ -207,20 +216,12 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
           )}
         >
-          {item.iconSrc ? (
-            <img
-              src={item.iconSrc}
-              alt=""
-              aria-hidden="true"
-              className={clsx(RAIL_ICON, 'object-contain select-none')}
-            />
-          ) : item.icon ? (
-            <item.icon
-              className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          ) : null}
+          <img
+            src={item.iconSrc}
+            alt=""
+            aria-hidden="true"
+            className={clsx(RAIL_ICON, 'object-contain select-none')}
+          />
           <span className={RAIL_LABEL}>{label}</span>
           {assist && assistEnabled && collapsed && (
             <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-success" />
@@ -238,9 +239,9 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
 
   const sidebarBody = () => (
     <>
-      <FloatingScroll as="nav" className="relative z-[1] pl-3 pt-3 flex flex-col gap-4">
+      <FloatingScroll as="nav" className="relative z-[1] pl-3 flex flex-col gap-4">
         {/* Pinned primary entry: 自动流 */}
-        <div>
+        <div className="mp-nav-primary">
           <button
             id="sidebar-autoflow-entry"
             type="button"
@@ -325,7 +326,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
         </div>
         <div className={clsx(
           'relative z-[1] grid justify-items-center',
-          collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-5',
+          collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-4',
         )}>
           <Tooltip
             content={connectionPill.label}
@@ -354,6 +355,7 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           </Tooltip>
           {tauriRuntime && (
             <>
+              <IslandToolbarButton />
               <MinimapToolbarButtons placement="sidebar" collapsed={collapsed} />
               <WindowPinControl collapsed={collapsed} />
             </>
@@ -379,6 +381,43 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
             strokeWidth={1.75}
           />
           <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
+        </button>
+        {/* 收起/展开就是一条常规导轨行：和设置行共用 mp-nav-row 的行高与内边距，
+            因此它天然长在导航栏表面上，材质、宽度插值和图标对齐都不需要额外规则。 */}
+        <button
+          type="button"
+          onClick={toggleSidebarCollapsed}
+          aria-label={
+            collapsed
+              ? t('redesign.nav.expandSidebar', '展开侧边栏')
+              : t('redesign.nav.collapseSidebar', '收起侧边栏')
+          }
+          aria-expanded={!collapsed}
+          aria-controls="desktop-sidebar"
+          data-mp-tooltip={
+            collapsed
+              ? t('redesign.nav.expandSidebar', '展开侧边栏')
+              : t('redesign.nav.collapseSidebar', '收起侧边栏')
+          }
+          data-testid="sidebar-collapse-toggle"
+          data-mp-no-press
+          className={clsx(
+            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            RAIL_ROW,
+            'relative z-[1]',
+            'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+          )}
+        >
+          {collapsed ? (
+            <PanelLeftOpen className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className={clsx(RAIL_GLYPH, 'text-text-muted')} strokeWidth={1.75} aria-hidden="true" />
+          )}
+          <span className={RAIL_LABEL}>
+            {collapsed
+              ? t('redesign.nav.expandSidebar', '展开侧边栏')
+              : t('redesign.nav.collapseSidebar', '收起侧边栏')}
+          </span>
         </button>
       </div>
     </>
@@ -406,32 +445,6 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
           traverseOrdered
         />
         {sidebarBody()}
-      </div>
-
-      <div className="mp-sidebar-toggle-zone">
-        <button
-          type="button"
-          onClick={toggleSidebarCollapsed}
-          aria-label={
-            !collapsed
-              ? t('redesign.nav.collapseSidebar', '收起侧边栏')
-              : t('redesign.nav.expandSidebar', '展开侧边栏')
-          }
-          aria-expanded={!collapsed}
-          aria-controls="desktop-sidebar"
-          data-mp-tooltip={
-            !collapsed
-              ? t('redesign.nav.collapseSidebar', '收起侧边栏')
-              : t('redesign.nav.expandSidebar', '展开侧边栏')
-          }
-          data-testid="sidebar-collapse-toggle"
-          className="mp-sidebar-toggle"
-        >
-          <span className="inline-grid place-items-center">
-            <PanelLeftClose className="mp-nav-swap w-3.5 h-3.5" aria-hidden="true" />
-            <PanelLeftOpen className="mp-nav-swap-collapsed w-3.5 h-3.5" aria-hidden="true" />
-          </span>
-        </button>
       </div>
     </aside>
   );

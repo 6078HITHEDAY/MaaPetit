@@ -17,6 +17,7 @@ pub enum Action {
     Compare(u64),
     Extra,
     Series(u8),
+    SpeciesFilter(u8),
     Filter(usize),
     Inspect(usize),
     Scroll(i32),
@@ -34,9 +35,10 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
     }
     if let Some(drawer) = &f.drawer {
         if drawer.menu {
-            let row = y - drawer.top as i32;
-            return if (18..466).contains(&x) && (4..40).contains(&row) {
-                match (x - 18) / 112 {
+            let height = (f.height as f64 * 484. / f.width as f64).round() as i32;
+            let top = height - 66;
+            return if (152..466).contains(&x) && (top..top + 32).contains(&y) {
+                match ((x - 152) * 4 / 314).clamp(0, 3) {
                     0 => Action::Start,
                     1 => Action::Lock,
                     2 => Action::Expand,
@@ -85,25 +87,37 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
                     {
                         return Action::StrategyView(((x - 15) / 40) as u32);
                     }
-                    if row >= 314 && x >= 427 {
+                    if row >= 314 && x >= 418 {
                         return Action::More;
                     }
                     return Action::Ignore;
                 }
-                if drawer.versions.is_some() {
+                if let Some(versions) = &drawer.versions {
                     let height = (f.height as f64 * 484. / f.width as f64).round() as i32;
                     if (399..471).contains(&x) && (height - 29..height - 5).contains(&y) {
                         return Action::More;
                     }
-                    return if (39..69).contains(&row) && (258..468).contains(&x) {
-                        Action::Mode(((x - 258) / 35) as u8)
+                    let count = if versions.modes.is_empty() {
+                        6
+                    } else {
+                        versions.modes.len() as i32
+                    };
+                    let start = 468 - 35 * count;
+                    return if (39..69).contains(&row) && (start..468).contains(&x) {
+                        Action::Mode(((x - start) / 35) as u8)
                     } else {
                         Action::Ignore
                     };
                 }
                 if let Some(history) = &drawer.history {
-                    if (39..69).contains(&row) && (258..468).contains(&x) {
-                        return Action::Mode(((x - 258) / 35) as u8);
+                    let count = if history.modes.is_empty() {
+                        6
+                    } else {
+                        history.modes.len() as i32
+                    };
+                    let start = 468 - 35 * count;
+                    if (39..69).contains(&row) && (start..468).contains(&x) {
+                        return Action::Mode(((x - start) / 35) as u8);
                     }
                     if (98..198).contains(&row) && (23..461).contains(&x) {
                         let slot = (x - 23) as usize * history.recent.len() / 438;
@@ -141,8 +155,32 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
                         Action::Ignore
                     };
                 }
-                if drawer.controls[0].1 && (40..68).contains(&row) && x >= 134 {
-                    return Action::Series(((x - 134) / 84).min(3) as u8);
+                if drawer.controls[0].1 {
+                    if (40..68).contains(&row) && x >= 134 {
+                        return Action::Series(((x - 134) / 84).min(3) as u8);
+                    }
+                    if (68..191).contains(&row) {
+                        return Action::Ignore;
+                    }
+                }
+                if drawer.species.is_some() {
+                    if (195..221).contains(&row) {
+                        if (224..268).contains(&x) {
+                            return Action::SpeciesFilter(0);
+                        }
+                        if (271..333).contains(&x) {
+                            return Action::SpeciesFilter(1);
+                        }
+                        if (336..394).contains(&x) {
+                            return Action::SpeciesFilter(2);
+                        }
+                        if (397..460).contains(&x) {
+                            return Action::SpeciesFilter(3);
+                        }
+                    }
+                    if (191..392).contains(&row) {
+                        return Action::Ignore;
+                    }
                 }
                 if !drawer.controls[0].1 && row < 67 && !drawer.filters.is_empty() {
                     return Action::Analysis(
@@ -177,4 +215,68 @@ pub fn hit(f: &Capsule, x: i32, y: i32) -> Action {
         return Action::Scope(x >= 53);
     }
     Action::Expand
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Drawer, SpeciesPanel};
+
+    #[test]
+    fn clicking_tab0_trend_chart_area_ignores_instead_of_collapsing() {
+        let mut frame = Capsule {
+            width: 484,
+            height: 520,
+            theme: "dark".into(),
+            opacity: 0.9,
+            ..Default::default()
+        };
+        frame.drawer = Some(Drawer {
+            top: 115,
+            controls: vec![
+                ("实时趋势".into(), true),
+                ("场次对比".into(), false),
+                ("版本对比".into(), false),
+                ("策略分析".into(), false),
+            ],
+            species: Some(SpeciesPanel::default()),
+            ..Default::default()
+        });
+        // row = y - 115 = 120 -> inside Tab 0 trend chart (68..191)
+        assert_eq!(hit(&frame, 200, 235), Action::Ignore);
+        // Legend toggle still works on row = 50
+        assert_eq!(hit(&frame, 150, 165), Action::Series(0));
+        // Species filter pill still works on row = 205
+        assert_eq!(hit(&frame, 240, 320), Action::SpeciesFilter(0));
+    }
+
+    #[test]
+    fn floating_bottom_right_menu_pill_maps_all_four_actions_without_covering_tabs() {
+        let mut frame = Capsule {
+            width: 484,
+            height: 542,
+            theme: "dark".into(),
+            opacity: 0.94,
+            ..Default::default()
+        };
+        frame.drawer = Some(Drawer {
+            top: 115,
+            menu: true,
+            controls: vec![
+                ("实时趋势".into(), true),
+                ("场次对比".into(), false),
+                ("版本对比".into(), false),
+                ("策略分析".into(), false),
+            ],
+            ..Default::default()
+        });
+        let menu_y = 542 - 50; // inside [height - 66, height - 34)
+        assert_eq!(hit(&frame, 180, menu_y), Action::Start);
+        assert_eq!(hit(&frame, 260, menu_y), Action::Lock);
+        assert_eq!(hit(&frame, 340, menu_y), Action::Expand);
+        assert_eq!(hit(&frame, 430, menu_y), Action::More);
+        // Clicking outside dismisses the menu
+        assert_eq!(hit(&frame, 80, menu_y), Action::More);
+        assert_eq!(hit(&frame, 200, 130), Action::More);
+    }
 }

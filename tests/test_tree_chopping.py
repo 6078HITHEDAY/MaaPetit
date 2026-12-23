@@ -26,7 +26,7 @@ from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.task_control import TaskStopped
-from maapetit.agent.tree_chopping_vision import (
+from maapetit.agent.tree_chopping.vision import (
     GRID_STEP_X,
     GRID_STEP_Y,
     PLAYER_TILE_CENTER_XY,
@@ -214,6 +214,7 @@ class _VirtualTileWorld:
     """2D continuous top-down world simulator for closed-loop `run_tree_chopping_loop` tests."""
 
     pressed = ForegroundInput.pressed
+    generation = 0
 
     def __init__(
         self,
@@ -976,7 +977,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
             self.assertEqual(snap.neighbors["south"].kind, "none")
 
     def test_diagonal_home_planet_chop_tile_trunk_and_path_pursuit(self) -> None:
-        from maapetit.agent.tree_chopping_vision import (
+        from maapetit.agent.tree_chopping.vision import (
             any_tile_near_player,
             detect_adjacent_tree_trunk_xy,
             find_next_tile_waypoint,
@@ -1017,7 +1018,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
         self.assertGreater(wp.dir_xy[1], 0.3)
 
     def test_orthogonal_quarter_turn_visibility_and_direction_remap(self) -> None:
-        from maapetit.agent.tree_chopping_vision import (
+        from maapetit.agent.tree_chopping.vision import (
             evaluate_view_visibility,
             preferred_quarter_turn_for_open_foreground,
             rotate_cardinal_dir,
@@ -1038,7 +1039,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
         self.assertEqual(preferred_quarter_turn_for_open_foreground(vis), -1)
 
     def test_sunset_dinosaur_costume_does_not_self_trigger_chop_and_tracks_sunset_tiles(self) -> None:
-        from maapetit.agent.tree_chopping_vision import (
+        from maapetit.agent.tree_chopping.vision import (
             detect_cardinal_tree_direction,
             inspect_standing_chop_tile,
         )
@@ -1106,7 +1107,7 @@ class TreeChoppingVisionTests(unittest.TestCase):
 
         # Deep-midnight scene: grass shifts to H~63, V~45 (must still produce 0 canopy occlusion),
         # royal-blue fan_stone reaches S~206, and tan_square becomes neutral slate-grey BGR(58, 60, 54).
-        from maapetit.agent.tree_chopping_vision import evaluate_view_visibility
+        from maapetit.agent.tree_chopping.vision import evaluate_view_visibility
 
         mid_frame = np.full((720, 1280, 3), (20, 46, 16), dtype=np.uint8)  # Deep-midnight grass H~64, V~46, B-G=-26
         mid_frame[:, :280] = (50, 42, 46)  # Deep-midnight purple beach H~132, V~50
@@ -2106,6 +2107,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertEqual(captured["route_style"], "line")
         self.assertIsNone(captured["tile_preset"])
         self.assertEqual(captured["pickup_hold_s"], 1.0)
+        self.assertIs(captured["pickup_on_move"], False)
         # The pipeline leaves the step budget per tree to the code's default.
         self.assertNotIn("max_steps_without_tree", common["MaaPetit_TreeChopping"]["custom_action_param"])
         self.assertEqual(captured["max_steps_without_tree"], tc.DEFAULT_MAX_STEPS_WITHOUT_TREE)
@@ -2118,9 +2120,17 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 patch("maapetit.agent.action.tree_chopping_low_angle.run_low_angle_backward_route", side_effect=_fake_loop),
             ):
                 captured.clear()
-                fake_argv.custom_action_param = json.dumps({"route_style": route, "auto_pickup": False})
+                fake_argv.custom_action_param = json.dumps({"route_style": route, "pickup_on_move": True})
+                self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
+                self.assertIs(captured["pickup_on_move"], True)
+                fake_argv.custom_action_param = json.dumps(
+                    {"route_style": route, "auto_pickup": False, "pickup_on_move": True}
+                )
                 self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
                 self.assertIsNone(captured["pickup_hold_s"])
+                self.assertIs(captured["pickup_on_move"], False)
+                fake_argv.custom_action_param = json.dumps({"route_style": route, "pickup_on_move": "false"})
+                self.assertFalse(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
 
 
 
@@ -2142,6 +2152,10 @@ class _StopDuringHoldAdapter:
     """Mimics `ForegroundInput`: once stopped, `check()` (and so `_down`/`_up`) raises."""
 
     pressed = ForegroundInput.pressed
+    generation = 0
+
+    def foreground(self) -> bool:
+        return not self.stopped
 
     def __init__(self, bindings: _FakeBindings, *, stop_during_wait: bool) -> None:
         self.bindings = bindings
@@ -2187,6 +2201,38 @@ class _StopDuringHoldAdapter:
 class TreeChoppingSafetyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.vision = TreeChoppingVision()
+
+    def test_travel_pickup_only_holds_for_plain_pickup_and_respects_the_binding(self) -> None:
+        runtime = Mock(stopped=False)
+        adapter = _StopDuringHoldAdapter(_FakeBindings(interact=Binding("mouse", 3)), stop_during_wait=False)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _stamp_interact(frame, pickup=False)
+        detector = tc.PickupDetector()
+        for label in ("拾取雪球", "采摘", "打开", "拾取铃铛", "对话", "拾取"):
+            runtime.ocr.return_value = [SimpleNamespace(text=label, box=(875, 430, 60, 30))]
+            tc.pickup_on_walk_frame(runtime, adapter, detector, frame)
+            self.assertEqual(adapter.waits, [tc.Exploration.PICKUP_HOLD_SECONDS] if label == "拾取" else [])
+        self.assertEqual(adapter.released, [("mouse", 3)])
+        runtime.capture.assert_not_called()
+        runtime.sleep.assert_not_called()
+
+    def test_travel_pickup_rejects_stale_prompt_and_releases_on_stop(self) -> None:
+        runtime = Mock(stopped=False)
+        adapter = _StopDuringHoldAdapter(_FakeBindings(), stop_during_wait=True)
+        detector = Mock(ready=True)
+
+        def pause(*args, **kwargs):
+            adapter.generation += 1
+            return tc.PickupHit("template", "拾取")
+
+        detector.probe.side_effect = pause
+        tc.pickup_on_walk_frame(runtime, adapter, detector, Mock())
+        self.assertEqual(adapter.waits, [])
+        detector.probe.side_effect = None
+        detector.probe.return_value = tc.PickupHit("template", "拾取")
+        with self.assertRaises(TaskStopped):
+            tc.pickup_on_walk_frame(runtime, adapter, detector, Mock())
+        self.assertEqual(adapter.released, [("key", ord("F"))])
 
     def test_trace_frames_are_saved_only_in_developer_mode(self) -> None:
         frame = np.full((720, 1280, 3), 90, dtype=np.uint8)

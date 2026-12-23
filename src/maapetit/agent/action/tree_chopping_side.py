@@ -28,8 +28,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, assert_never
 
-from maapetit.agent import tree_chopping_line as tl
-from maapetit.agent import tree_chopping_side as sv
+from maapetit.agent.tree_chopping import line as tl
+from maapetit.agent.tree_chopping import side as sv
 from maapetit.agent.client_events import report_tree_count
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
@@ -47,7 +47,7 @@ from maapetit.agent.network_recovery import (
 )
 from maapetit.agent.stamina import FoodVision
 from maapetit.agent.task_control import task_time
-from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
+from maapetit.agent.tree_chopping.vision import TreeChoppingVision, ensure_axe_equipped
 from maapetit.agent.ui_overlays import dismiss_blocking_popup
 
 from . import tree_chopping as tc
@@ -117,6 +117,7 @@ class SideRouteOptions:
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S
     chop_hold_s: float = 0.0
     pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S
+    pickup_on_move: bool = False
     auto_eat: bool = True
     max_trees: int = 0
     # The forward walk's safety stop: this many steps in a row without chopping (a route has no step limit).
@@ -202,7 +203,7 @@ def _side_grid_skew(frame: Frame) -> float | None:
 
     Prefers the whole-road any-angle gradient estimator with explicit clock-free `LineLight` presets
     (works at intermediate turn angles where the feet-row horizontal road detector returns `None`,
-    without depending on global `tree_chopping_line._light`), falling back to the feet-row slope.
+    without depending on global `tree_chopping.line._light`), falling back to the feet-row slope.
     """
     est = _estimate_side_route_yaw_deg(frame)
     if est is not None:
@@ -702,6 +703,8 @@ class _SideRoute:
             return
         if frame is not shot:
             self.break_vo()  # The view changed during the checks (ate, closed a popup).
+        if self.opt.pickup_on_move and self.walk_from is not None:
+            tc.pickup_on_walk_frame(self.runtime, self.adapter, self.pickup_detector, frame)
         self.steps += 1
         _, sight = self.look(frame)
         self._learn_speed()
@@ -1113,6 +1116,7 @@ def run_side_route(
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
     pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S,
+    pickup_on_move: bool = False,
     auto_eat: bool = True,
     max_trees: int = tc.DEFAULT_MAX_TREES,
     max_steps_without_tree: int = tc.DEFAULT_MAX_STEPS_WITHOUT_TREE,
@@ -1130,6 +1134,7 @@ def run_side_route(
         chop_interval_s=float(chop_interval_s),
         chop_hold_s=float(chop_hold_s),
         pickup_hold_s=pickup_hold_s,
+        pickup_on_move=pickup_on_move,
         auto_eat=bool(auto_eat),
         max_trees=max(0, int(max_trees)),
         max_steps_without_tree=max(1, int(max_steps_without_tree)),

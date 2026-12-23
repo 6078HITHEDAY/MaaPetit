@@ -7,13 +7,18 @@ use crate::{
     AppConfigState, CommitError,
     CommitError::{Conflict, Invalid},
 };
-use chrono::NaiveTime;
 use serde::de::IgnoredAny;
 use serde_json::{
-    json, Map, Value,
+    json, Value,
     Value::{Array, Null, Object},
 };
 use std::{collections::HashSet, io::Result as IoResult};
+
+fn market_preference(value: &Value) -> Option<&str> {
+    value.as_str().filter(|source| {
+        matches!(*source, "auto" | "cn" | "gameta_asia" | "gameta_us" | "gameta_eu" | "gameta_cht")
+    })
+}
 
 /// Copy only fields owned by this view.
 fn select(source: &Value, fields: &[&str]) -> Value {
@@ -35,6 +40,11 @@ const DISPLAY: &[&str] = &[
 const SETTINGS: &[&str] = &[
     "screenshotFrameRate",
     "setupVersion",
+    "consentRecord",
+    "acknowledgedAnnouncements",
+    "helpImproveSoftware",
+    "helpImproveUsageTelemetry",
+    "helpImproveCoastalSamples",
     "onboardingCompleted",
     "welcomeShownHash",
     "confirmBeforeDelete",
@@ -72,60 +82,8 @@ const TASK: &[&str] = &[
     "customName",
 ];
 
-/// A missing type denotes a select in ProjectInterface v2.
-fn option_view(def: &Value, value: &Value) -> Option<Value> {
-    let kind = def["type"].as_str().unwrap_or("select");
-    if value["type"] != kind {
-        return None;
-    }
-    let view = match kind {
-        "select" => select(value, &["type", "caseName"]),
-        "checkbox" => select(value, &["type", "caseNames"]),
-        "switch" => select(value, &["type", "value"]),
-        "input" | "hotkey" => {
-            let mut input = select(value, &["type"]);
-            let mut fields = Map::new();
-            for field in def["inputs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .chain(def["hotkeys"].as_array().into_iter().flatten())
-            {
-                if field["password"] == true
-                    || matches!(
-                        field["input_type"].as_str(),
-                        Some("file" | "directory" | "folder")
-                    )
-                {
-                    continue;
-                }
-                if let Some(name) = field["name"].as_str() {
-                    if let Some(text) = value["values"][name].as_str() {
-                        fields.insert(name.to_owned(), json!(text));
-                    }
-                }
-            }
-            input["values"] = Object(fields);
-            input
-        }
-        _ => return None,
-    };
-    Some(view)
-}
-
-fn options(values: &Value, project: Option<&Value>) -> Value {
-    Object(
-        values
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(key, value)| {
-                let def = project?["option"].get(key)?;
-                Some((key.clone(), option_view(def, value)?))
-            })
-            .collect(),
-    )
-}
+mod access;
+use access::{merge_options, options};
 
 fn task_view(task: &Value, project: Option<&Value>) -> Value {
     let mut visible = select(task, TASK);
@@ -218,47 +176,26 @@ fn schedules(value: &Value) -> Result<(), CommitError> {
             || !policy["weekdays"]
                 .as_array()
                 .is_some_and(|v| v.iter().all(|n| n.as_u64().is_some_and(|d| d < 7)))
-            || !policy["times"].as_array().is_some_and(|v| {
-                v.iter().all(|t| {
-                    t.as_str().is_some_and(|s| {
-                        s.len() == 5 && NaiveTime::parse_from_str(s, "%H:%M").is_ok()
-                    })
-                })
-            })
         {
             return Err(Invalid("无效定时策略"));
         }
-    }
-    Ok(())
-}
-
-/// Preserve password, encrypted and path fields omitted from a client snapshot.
-fn merge_options(
-    target: &mut Value,
-    options: &Value,
-    project: Option<&Value>,
-) -> Result<(), CommitError> {
-    if !target.is_object() {
-        *target = json!({});
-    }
-    for (key, value) in options.as_object().into_iter().flatten() {
-        let Some(def) = project.and_then(|pi| pi["option"].get(key)) else {
-            continue;
-        };
-        let value = option_view(def, value).ok_or(Invalid("选项类型与项目声明不符"))?;
-        if let Some(fields) = value["values"].as_object() {
-            if !target[key].is_object() {
-                target[key] = json!({});
+        let times = policy["times"].as_array().ok_or(Invalid("无效开始时间"))?;
+        let mut starts = HashSet::new();
+        for time in times {
+            let start = time.as_str().ok_or(Invalid("无效开始时间"))?;
+            crate::schedule_time(start).ok_or(Invalid("无效开始时间"))?;
+            starts.insert(start);
+        }
+        if let Some(ends) = policy.get("endTimes") {
+            for (start, value) in ends.as_object().ok_or(Invalid("无效结束时间"))? {
+                let end = value.as_str().ok_or(Invalid("无效结束时间"))?;
+                if !starts.contains(start.as_str())
+                    || end == start
+                    || crate::schedule_time(end).is_none()
+                {
+                    return Err(Invalid("无效结束时间"));
+                }
             }
-            target[key]["type"] = value["type"].clone();
-            if !target[key]["values"].is_object() {
-                target[key]["values"] = json!({});
-            }
-            for (name, text) in fields {
-                target[key]["values"][name] = text.clone();
-            }
-        } else {
-            target[key] = value;
         }
     }
     Ok(())
@@ -345,10 +282,22 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
     let mut channels = Vec::new();
     for (item, old) in notification_inputs(&previous_settings["configs"], &incoming["configs"])? {
         let policy = crate::channel_fields::stored(item).ok_or(Invalid("未知通知渠道"))?;
+        crate::channel_fields::validate(item).map_err(Invalid)?;
         let fields = policy.editable;
         let secret = policy.primary;
         let mut channel = select(item, &["id", "type"]);
-        if !item[secret].as_str().is_some_and(|v| !v.trim().is_empty()) && old["type"] == item["type"] {
+        let supplied = |key: &str| item[key].as_str().is_some_and(|s| !s.trim().is_empty());
+        if policy.replace_together && !(supplied(secret) && supplied("chatId")) {
+            // An incomplete browser draft may pause an existing destination, never
+            // redirect its stored token or erase its topic. Blank fields are a
+            // masked round trip and may accompany a switch-only change.
+            if fields.iter().any(|&key| supplied(key)) && item["enabled"] != false {
+                return Err(Invalid("请完整填写 Telegram 令牌和聊天 ID"));
+            }
+            if old["type"] == item["type"] {
+                channel = old.clone();
+            }
+        } else if !supplied(secret) && old["type"] == item["type"] {
             channel = old.clone();
             // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
             for &key in fields {
@@ -398,9 +347,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
 
 fn canonical_task_name(v: &Value) -> Option<&str> {
     match v.as_str() {
-        Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => {
-            Some("start_game")
-        }
+        Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => Some("start_game"),
         other => other,
     }
 }
@@ -416,7 +363,12 @@ impl AppConfigState {
         status
             .locked_secrets
             .retain(|entry| !matches!(entry.scope, ExternalNotification { .. }));
-        json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value),"lockedSecrets":status.locked_secrets})
+        let mut view = self.project_config(&snapshot.value);
+        // Read-only for the fertilizer card. Resident preferences stay desktop-owned.
+        if snapshot.value["settings"]["exploration"]["AssistFertilizerReminder"] == true {
+            view["settings"]["exploration"] = json!({"AssistFertilizerReminder": true});
+        }
+        json!({"revision":snapshot.revision,"config":view,"lockedSecrets":status.locked_secrets})
     }
 
     /// Backups and live data share the same projection, including nested password filtering.
@@ -429,6 +381,8 @@ impl AppConfigState {
             settings.remove("backgroundImage");
             settings.remove("externalNotification");
             settings.remove("mirrorChyan");
+            settings.remove("consentRecord");
+            settings.remove("acknowledgedAnnouncements");
         }
         for instance in view["instances"].as_array_mut().into_iter().flatten() {
             if let Some(fields) = instance.as_object_mut() {
@@ -443,6 +397,9 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        if let Some(source) = data["settings"].get("aggregatorSource") {
+            view["settings"]["aggregatorSource"] = json!(market_preference(source).unwrap_or("auto"));
+        }
         if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
             view["settings"]["gameServer"] = json!(server);
         }
@@ -531,19 +488,160 @@ impl AppConfigState {
 
     /// Merge a complete ordered instance selection against exactly its base revision.
     pub fn apply_web(&self, change: ConfigChange) -> Result<CommitReceipt, CommitError> {
+        self.apply_web_inner(change, true, false)
+    }
+
+    pub fn apply_web_with_access(
+        &self,
+        change: ConfigChange,
+        manage: bool,
+    ) -> Result<CommitReceipt, CommitError> {
+        self.apply_web_inner(change, manage, false)
+    }
+
+    /// Import a portable configuration while preserving this device's local consent & notice records.
+    pub fn import_web(&self, change: ConfigChange) -> Result<CommitReceipt, CommitError> {
+        self.apply_web_inner(change, true, true)
+    }
+
+    fn apply_web_inner(
+        &self,
+        mut change: ConfigChange,
+        manage: bool,
+        preserve_local_consent: bool,
+    ) -> Result<CommitReceipt, CommitError> {
         let snapshot = self.snapshot();
         if change.revision != snapshot.revision {
             return Err(Conflict {
                 actual: snapshot.revision,
             });
         }
-        let incoming = &change.config;
+        // A file or a client may be older than this version.
+        crate::renamed_tasks::migrate(&mut change.config);
+        let config = change.merge(&snapshot.value, self.interface(), manage, preserve_local_consent)?;
+        let mut receipt = self.write_revision(change.revision, Replace(config))?;
+        receipt
+            .status
+            .locked_secrets
+            .retain(|e| !matches!(e.scope, ExternalNotification { .. }));
+        receipt.status.store_error = None;
+        Ok(receipt)
+    }
+}
+
+impl ConfigChange {
+    /// Validate the complete edit against the host snapshot before opening a write transaction.
+    fn merge(
+        &self,
+        previous_config: &Value,
+        project: Option<&Value>,
+        manage: bool,
+        preserve_local_consent: bool,
+    ) -> Result<Value, CommitError> {
+        let incoming = &self.config;
         if !incoming["settings"].is_object() {
             return Err(Invalid("缺少设置"));
         }
-        let mut config = (*snapshot.value).clone();
+        let incoming_settings = &incoming["settings"];
+        for key in [
+            "helpImproveSoftware",
+            "helpImproveUsageTelemetry",
+            "helpImproveCoastalSamples",
+        ] {
+            if let Some(val) = incoming_settings.get(key) {
+                if !val.is_boolean() {
+                    return Err(Invalid("遥测开关必须为布尔值"));
+                }
+            }
+        }
+        if !preserve_local_consent {
+            if let Some(consent) = incoming_settings.get("consentRecord") {
+                validate_consent_record(consent)?;
+            }
+            if let Some(acks) = incoming_settings.get("acknowledgedAnnouncements") {
+                validate_acknowledged_announcements(acks)?;
+            }
+        }
+        let mut config = previous_config.clone();
+        let previous_consent = config["settings"].get("consentRecord").cloned();
+        let previous_acks = config["settings"].get("acknowledgedAnnouncements").cloned();
+        let previous_setup_version = config["settings"].get("setupVersion").cloned();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        // Older clients can omit either preference. Keep the host's selection in that case.
+        if let Some(source) = incoming["settings"].get("aggregatorSource") {
+            let preference = market_preference(source).ok_or(Invalid("未知市场数据源"))?;
+            // Old Web builds re-send cn for auto on unrelated edits. Explicit imports
+            // have no change ID and must still be able to restore a fixed CN selection.
+            let legacy_default = preference == "cn"
+                && self.change.is_some()
+                && incoming["supportsAutoMarket"] != true
+                && matches!(
+                    market_preference(&config["settings"]["aggregatorSource"]),
+                    None | Some("auto")
+                );
+            if !legacy_default {
+                config["settings"]["aggregatorSource"] = json!(preference);
+            }
+        }
+        if preserve_local_consent {
+            if let Some(settings_obj) = config["settings"].as_object_mut() {
+                match previous_consent {
+                    Some(v) => {
+                        settings_obj.insert("consentRecord".to_owned(), v);
+                    }
+                    None => {
+                        settings_obj.remove("consentRecord");
+                    }
+                }
+                match previous_acks {
+                    Some(v) => {
+                        settings_obj.insert("acknowledgedAnnouncements".to_owned(), v);
+                    }
+                    None => {
+                        settings_obj.remove("acknowledgedAnnouncements");
+                    }
+                }
+                if let Some(prev_ver) = previous_setup_version {
+                    settings_obj.insert("setupVersion".to_owned(), prev_ver);
+                }
+            }
+            // Importing a config must never enable telemetry without valid local consent.
+            let local_consent = config["settings"].get("consentRecord").cloned();
+            if local_consent.as_ref().and_then(|v| validate_consent_record(v).ok()).is_none() {
+                config["settings"]["helpImproveSoftware"] = json!(false);
+                config["settings"]["helpImproveUsageTelemetry"] = json!(false);
+                config["settings"]["helpImproveCoastalSamples"] = json!(false);
+            } else if let Some(telemetry) = local_consent
+                .as_ref()
+                .and_then(|v| v.get("telemetry"))
+            {
+                let d = config["settings"]["helpImproveSoftware"].as_bool().unwrap_or(false)
+                    && telemetry["diagnostics"].as_bool().unwrap_or(false);
+                let u = config["settings"]["helpImproveUsageTelemetry"].as_bool().unwrap_or(false)
+                    && telemetry["usageTelemetry"].as_bool().unwrap_or(false);
+                let c = config["settings"]["helpImproveCoastalSamples"].as_bool().unwrap_or(false)
+                    && telemetry["coastalSamples"].as_bool().unwrap_or(false);
+                config["settings"]["helpImproveSoftware"] = json!(d);
+                config["settings"]["helpImproveUsageTelemetry"] = json!(u);
+                config["settings"]["helpImproveCoastalSamples"] = json!(c);
+            }
+        } else if let Some(telemetry) = incoming_settings
+            .get("consentRecord")
+            .and_then(|v| v.get("telemetry"))
+        {
+            // Keep top-level helpImprove* switches aligned with submitted consent choices
+            // so legacy `true` values are explicitly cleared when the user declines via WebUI.
+            if let Some(d) = telemetry.get("diagnostics").and_then(Value::as_bool) {
+                config["settings"]["helpImproveSoftware"] = json!(d);
+            }
+            if let Some(u) = telemetry.get("usageTelemetry").and_then(Value::as_bool) {
+                config["settings"]["helpImproveUsageTelemetry"] = json!(u);
+            }
+            if let Some(c) = telemetry.get("coastalSamples").and_then(Value::as_bool) {
+                config["settings"]["helpImproveCoastalSamples"] = json!(c);
+            }
+        }
         // Older clients omit the clock setting. Keep the host's selection in that case.
         if let Some(server) = incoming["settings"].get("gameServer") {
             match server.as_str() {
@@ -565,7 +663,7 @@ impl AppConfigState {
         merge_options(
             &mut config["globalOptionValues"],
             &incoming["globalOptionValues"],
-            self.interface(),
+            project,
         )?;
         let mut instances = Vec::new();
         for selection in unique(&incoming["instances"])? {
@@ -580,8 +678,7 @@ impl AppConfigState {
             ] {
                 if let Some(name) = selection[key].as_str().filter(|s| !s.is_empty()) {
                     if instance[key] != name
-                        && !self
-                            .interface()
+                        && !project
                             .and_then(|p| p[scope].as_array())
                             .is_some_and(|defs| defs.iter().any(|d| d["name"] == name))
                     {
@@ -608,7 +705,7 @@ impl AppConfigState {
                             .as_str()
                             .and_then(|value| value.strip_prefix("registered:"))
                             .ok_or(Invalid("前置程序未在宿主登记"))?;
-                        let mut matching = snapshot.value["instances"]
+                        let mut matching = previous_config["instances"]
                             .as_array()
                             .into_iter()
                             .flatten()
@@ -648,8 +745,7 @@ impl AppConfigState {
                             .strip_prefix("__MXU_PRETASK__")
                             .map_or(("task", name), |n| ("pretask", n)),
                     };
-                    let declared = self
-                        .interface()
+                    let declared = project
                         .and_then(|p| p[scope].as_array())
                         .is_some_and(|defs| defs.iter().any(|def| def["name"] == entry));
                     if !declared || !task["taskName"].is_string() {
@@ -658,25 +754,75 @@ impl AppConfigState {
                     saved = json!({});
                 }
                 replace(&mut saved, task, TASK);
-                merge_options(
-                    &mut saved["optionValues"],
-                    &task["optionValues"],
-                    self.interface(),
-                )?;
+                merge_options(&mut saved["optionValues"], &task["optionValues"], project)?;
                 tasks.push(saved);
             }
             instance["tasks"] = Array(tasks);
             instances.push(instance);
         }
         config["instances"] = Array(instances);
-        let mut receipt = self.write_revision(change.revision, Replace(config))?;
-        receipt
-            .status
-            .locked_secrets
-            .retain(|e| !matches!(e.scope, ExternalNotification { .. }));
-        receipt.status.store_error = None;
-        Ok(receipt)
+        if !manage && !access::unchanged(previous_config, &config, project) {
+            return Err(Invalid("请在宿主或通过本机回环管理凭证"));
+        }
+        Ok(config)
     }
+}
+
+fn validate_consent_record(value: &Value) -> Result<(), CommitError> {
+    let Some(obj) = value.as_object() else {
+        return Err(Invalid("协议确认记录格式无效"));
+    };
+    let version_ok = obj
+        .get("policyVersion")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 32);
+    let confirmed_ok = obj
+        .get("confirmedAt")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty() && s.len() <= 64);
+    let telemetry_ok = obj
+        .get("telemetry")
+        .and_then(Value::as_object)
+        .is_some_and(|t| {
+            t.get("diagnostics").and_then(Value::as_bool).is_some()
+                && t.get("usageTelemetry").and_then(Value::as_bool).is_some()
+                && t.get("coastalSamples").and_then(Value::as_bool).is_some()
+        });
+    if !(version_ok && confirmed_ok && telemetry_ok) {
+        return Err(Invalid("协议确认记录字段无效"));
+    }
+    Ok(())
+}
+
+fn validate_acknowledged_announcements(value: &Value) -> Result<(), CommitError> {
+    let Some(map) = value.as_object() else {
+        return Err(Invalid("公告已读记录格式无效"));
+    };
+    if map.len() > 256 {
+        return Err(Invalid("公告已读记录数量过多"));
+    }
+    for (id, entry) in map {
+        if id.trim().is_empty() || id.len() > 128 {
+            return Err(Invalid("公告标识无效"));
+        }
+        let Some(obj) = entry.as_object() else {
+            return Err(Invalid("公告已读条目格式无效"));
+        };
+        let version_ok = obj.get("version").is_some_and(|v| {
+            v.is_number() || v.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 64)
+        });
+        let ack_ok = obj
+            .get("acknowledgedAt")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty() && s.len() <= 64);
+        let app_ver_ok = obj.get("appVersion").is_none_or(|v| {
+            v.is_null() || v.as_str().is_some_and(|s| s.len() <= 64)
+        });
+        if !(version_ok && ack_ok && app_ver_ok) {
+            return Err(Invalid("公告已读条目字段无效"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -689,6 +835,26 @@ mod tests {
         fs::{create_dir_all, remove_dir_all, write},
         process::id as process_id,
     };
+
+    #[test]
+    fn schedule_ends_must_match_a_start_and_use_a_different_valid_minute() {
+        let mut policies = json!([{"id":"p","name":"n","enabled":true,"weekdays":[1],
+            "times":["23:00","08:00"]}]);
+        assert!(schedules(&policies).is_ok());
+        policies[0]["endTimes"] = json!({"23:00":"01:00"});
+        assert!(schedules(&policies).is_ok());
+        for invalid in [
+            json!([]),
+            json!({"10:00":"11:00"}),
+            json!({"08:00":"08:00"}),
+            json!({"08:00":"24:00"}),
+            json!({"08:00":"1:00"}),
+        ] {
+            policies[0]["endTimes"] = invalid;
+            assert!(schedules(&policies).is_err());
+        }
+    }
+
     #[test]
     fn exclude_secret_and_local_input_fields() {
         let project = json!({"option":{"form":{"type":"input","inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});
@@ -745,6 +911,45 @@ mod tests {
         let saved = &store.snapshot().value["settings"]["externalNotification"]["delivery"];
         assert_eq!(saved["botCommands"], false);
         remove_dir_all(dir).unwrap();
+    }
+
+    /// The settings page imports a configuration file through `import_web`, a browser saves
+    /// through `apply_web` (review of #1459).
+    #[test]
+    fn an_older_file_keeps_its_renamed_tasks_and_their_options() {
+        for save in [AppConfigState::import_web, AppConfigState::apply_web] {
+            let dir = temp_dir().join(format!(
+                "maapetit-import-renamed-{}-{}",
+                process_id(),
+                Local::now().timestamp_micros()
+            ));
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+            let store = AppConfigState::open(&root, &dir);
+            store
+                .save_config(0, json!({"version":"1.0", "instances":[], "settings":{}}))
+                .unwrap();
+            let plan = r#"[{"recipe":"时鱼汤","portions":8}]"#;
+            let mut config = store.web_config()["config"].take();
+            config["instances"] = json!([{"id":"i", "name":"做菜", "tasks":[{"id":"t",
+                "taskName":"auto_cook_next", "customName":"晚饭", "enabled":true, "optionValues":{
+                    "AutoCookNext_Scope":{"type":"select","caseName":"plan"},
+                    "AutoCookNext_Plan":{"type":"input","values":{"plan":plan}},
+                    "AutoCookNext_SelectedPortions":{"type":"input","values":{"portions":"-1"}}}}]}]);
+            let change = ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            };
+            save(&store, change).unwrap();
+            let saved = &store.snapshot().value["instances"][0]["tasks"][0];
+            assert_eq!((&saved["taskName"], &saved["customName"]), (&json!("auto_cook"), &json!("晚饭")));
+            assert_eq!(saved["optionValues"]["AutoCook_Scope"]["caseName"], "plan");
+            assert_eq!(saved["optionValues"]["AutoCook_Plan"]["values"]["plan"], plan);
+            assert_eq!(saved["optionValues"]["AutoCook_MaxRounds"]["caseName"], "portions");
+            assert_eq!(saved["optionValues"]["AutoCook_SelectedPortions"]["values"]["portions"], "-1");
+            remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
@@ -813,10 +1018,7 @@ mod tests {
             json!({"botControl":"true"}),
         ] {
             let incoming = json!({"configs":[],"delivery":delivery});
-            assert!(matches!(
-                notifications(&saved, &incoming),
-                Err(Invalid(_))
-            ));
+            assert!(matches!(notifications(&saved, &incoming), Err(Invalid(_))));
         }
     }
 
@@ -835,7 +1037,8 @@ mod tests {
 
     #[test]
     fn projection_falls_back_from_null_new_switch_to_legacy() {
-        let delivery = delivery_view(&json!({"botCommands":null,"qqCommands":false,"botControl":null}));
+        let delivery =
+            delivery_view(&json!({"botCommands":null,"qqCommands":false,"botControl":null}));
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());
         assert!(delivery.get("botControl").is_none());
@@ -928,6 +1131,50 @@ mod tests {
     }
 
     #[test]
+    fn legacy_web_edits_do_not_pin_an_automatic_market_to_cn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AppConfigState::open(dir.path(), dir.path());
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:1");
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        edit["config"]["settings"]["gameServer"] = json!("us");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let saved = store.snapshot().value;
+        assert_eq!(saved["settings"]["gameServer"], "us");
+        assert!(saved["settings"].get("aggregatorSource").is_none());
+
+        let mut edit = store.web_config();
+        edit["config"]["settings"]["aggregatorSource"] = json!("auto");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:2");
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
+
+        let mut edit = store.web_config();
+        edit["change"] = json!("abcd:3");
+        edit["config"]["supportsAutoMarket"] = json!(true);
+        edit["config"]["settings"]["aggregatorSource"] = json!("cn");
+        store.apply_web(from_value(edit).unwrap()).unwrap();
+        let saved = store.snapshot().value;
+        assert_eq!(saved["settings"]["aggregatorSource"], "cn");
+        assert!(saved.get("supportsAutoMarket").is_none());
+    }
+
+    #[test]
+    fn invalid_market_preference_is_repaired_in_portable_views() {
+        let dir = temp_dir().join(format!("maapetit-market-{}", process_id()));
+        let store = AppConfigState::open(&dir, &dir);
+        store.save_config(0, json!({
+            "version": "1.0", "instances": [], "settings": {"aggregatorSource": "unknown"}
+        })).unwrap();
+        assert_eq!(store.web_config()["config"]["settings"]["aggregatorSource"], "auto");
+        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn first_use_can_create_edit_and_reorder_without_importing_host_actions() {
         let dir = temp_dir().join(format!("maapetit-new-{}", process_id()));
         create_dir_all(&dir).unwrap();
@@ -946,6 +1193,7 @@ mod tests {
         ));
         let mut config = config;
         config["settings"]["gameServer"] = json!("us");
+        config["settings"]["aggregatorSource"] = json!("auto");
         config["instances"][0]
             .as_object_mut()
             .unwrap()
@@ -957,6 +1205,11 @@ mod tests {
         ));
         let mut read = store.web_config()["config"].take();
         assert_eq!(read["settings"]["gameServer"], "us");
+        assert_eq!(read["settings"]["aggregatorSource"], "auto");
+        assert_eq!(store.export_config(None).unwrap()["settings"]["aggregatorSource"], "auto");
+        read["settings"]["aggregatorSource"] = json!("invalid");
+        assert!(matches!(store.apply_web(change(1, read.clone())), Err(Invalid(_))));
+        read["settings"].as_object_mut().unwrap().remove("aggregatorSource");
         assert_eq!(
             read["instances"][0]["tasks"][0]["optionValues"]["mode"]["value"],
             true
@@ -967,10 +1220,14 @@ mod tests {
         );
         assert!(store.snapshot().value["instances"][0]["preActions"].is_null());
         assert!(store.snapshot().value["settings"]["devMode"].is_null());
-        read["settings"].as_object_mut().unwrap().remove("gameServer");
+        read["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("gameServer");
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["settings"]["gameServer"], "us");
+        assert_eq!(store.snapshot().value["settings"]["aggregatorSource"], "auto");
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         remove_dir_all(dir).unwrap();
     }
@@ -1032,6 +1289,63 @@ mod tests {
     }
 
     #[test]
+    fn telegram_incomplete_web_edits_pause_without_retargeting_or_blocking_other_settings() {
+        let saved = json!({"configs":[{"id":"tg","type":"telegram","enabled":true,
+            "botToken":"stored", "chatId":"-1234", "messageThreadId":"42"}]});
+        for field in ["chatId", "messageThreadId", "botToken"] {
+            let mut draft = json!({"delivery":{"sendWhenError":false},"configs":[
+                {"id":"tg","type":"telegram","enabled":false}
+            ]});
+            draft["configs"][0][field] = json!("123");
+            let next = notifications(&saved, &draft).unwrap();
+            let mut paused = saved["configs"][0].clone();
+            paused["enabled"] = json!(false);
+            assert_eq!(next["configs"][0], paused);
+            assert_eq!(next["delivery"]["sendWhenError"], false);
+        }
+    }
+
+    #[test]
+    fn scrubbing_a_plaintext_topic_pauses_the_restored_chat() {
+        for topic in [json!("123"), json!(123), Value::Null] {
+            let mut target = json!({"id":"tg","type":"telegram","enabled":true,
+                "botToken":"enc:v2:token", "chatId":"enc:v2:chat", "messageThreadId":topic});
+            crate::redact::strip_credential_fields(&mut target);
+            assert_eq!(target["enabled"], false);
+            assert!(target.get("messageThreadId").is_none());
+            assert_eq!(target["chatId"], "enc:v2:chat");
+        }
+    }
+
+    #[test]
+    fn telegram_web_view_and_backup_hide_destination_and_prevent_token_reuse() {
+        let root = temp_dir().join(format!("maapetit-tele-{}", process_id()));
+        let store = AppConfigState::open(&root, &root);
+        let saved = json!({"configs":[{"id":"tg","type":"telegram","enabled":false,
+            "botToken":"synthetic-telegram-secret", "chatId":"-7654321", "messageThreadId":"42"}]});
+        let mut backup = json!({"settings":{"externalNotification":saved}});
+        let view = store.project_config(&backup);
+        crate::redact::strip_credential_fields(&mut backup);
+        let mut edit = view["settings"]["externalNotification"].clone();
+        assert_eq!(edit["configs"], json!([{"id":"tg","type":"telegram","enabled":false}]));
+        assert_eq!(backup["settings"]["externalNotification"]["configs"], edit["configs"]);
+        assert_eq!(notifications(&saved, &edit).unwrap()["configs"], saved["configs"]);
+        for field in ["botToken", "chatId", "messageThreadId"] {
+            for invalid in [Value::Null, json!(42)] {
+                let mut broken = saved.clone();
+                broken["configs"][0][field] = invalid;
+                assert!(notifications(&saved, &broken).is_err());
+            }
+        }
+        edit["configs"][0]["chatId"] = json!("-12345");
+        edit["configs"][0]["enabled"] = json!(true);
+        assert!(notifications(&saved, &edit).is_err());
+        edit["configs"][0]["botToken"] = json!("new-token");
+        let replaced = notifications(&saved, &edit).unwrap();
+        assert!(replaced["configs"][0].get("messageThreadId").is_none());
+    }
+
+    #[test]
     fn serverchan_max_send_key_is_hidden_and_preserved_on_web_edits() {
         let root = temp_dir().join(format!("maapetit-serverchan-{}", process_id()));
         let store = AppConfigState::open(&root, &root);
@@ -1039,7 +1353,8 @@ mod tests {
         let replacement = "scx-314159-Qw8Er7Ty6Ui5Op4As3Df2Gh1";
         assert_eq!(key.rsplit_once('-').unwrap().1.len(), 24);
         assert_eq!(replacement.rsplit_once('-').unwrap().1.len(), 24);
-        let saved = json!({"configs":[{"id":"scm","type":"serverChanMax","enabled":false,"sendKey":key}]});
+        let saved =
+            json!({"configs":[{"id":"scm","type":"serverChanMax","enabled":false,"sendKey":key}]});
         let view = store.project_config(&json!({"settings":{"externalNotification":saved}}));
         assert_eq!(
             view["settings"]["externalNotification"]["configs"][0],
@@ -1138,11 +1453,18 @@ mod tests {
 
     #[test]
     fn blank_web_credentials_preserve_only_the_original_channel() {
-        for (kind, key) in [("qqBot", "appSecret"), ("customWebhook", "url"), ("serverChanMax", "sendKey")] {
+        for (kind, key) in [
+            ("qqBot", "appSecret"),
+            ("customWebhook", "url"),
+            ("serverChanMax", "sendKey"),
+        ] {
             let saved = json!({"configs":[{"type":kind,"id":"a",(key):"private"}]});
             for blank in ["", "  "] {
                 let input = json!({"configs":[{"type":kind,"id":"a",(key):blank}]});
-                assert_eq!(notifications(&saved, &input).unwrap()["configs"][0][key], "private");
+                assert_eq!(
+                    notifications(&saved, &input).unwrap()["configs"][0][key],
+                    "private"
+                );
             }
             let mut backup = saved.clone();
             crate::redact::strip_credential_fields(&mut backup);
@@ -1243,5 +1565,130 @@ mod tests {
             "300"
         );
         remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn export_strips_consent_import_preserves_local_and_web_decline_clears_legacy_true() {
+        let dir = temp_dir().join(format!(
+            "maapetit-consent-web-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        // Simulate legacy user config with old default-on telemetry and no consentRecord.
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [],
+                    "settings": {
+                        "setupVersion": 1,
+                        "helpImproveSoftware": true,
+                        "helpImproveUsageTelemetry": true,
+                        "helpImproveCoastalSamples": true
+                    }
+                }),
+            )
+            .unwrap();
+
+        // Malformed consentRecord is rejected by apply_web.
+        assert!(store
+            .apply_web(
+                from_value(json!({
+                    "revision": 1,
+                    "config": {
+                        "settings": {
+                            "consentRecord": {"policyVersion": "1.0"}
+                        },
+                        "instances": []
+                    }
+                }))
+                .unwrap(),
+            )
+            .is_err());
+
+        // WebUI user clicks "Decline All": even if top-level helpImprove* were omitted,
+        // apply_web aligns them with consentRecord.telemetry (all false) so legacy true is cleared!
+        store
+            .apply_web(
+                from_value(json!({
+                    "revision": 1,
+                    "config": {
+                        "settings": {
+                            "setupVersion": 2,
+                            "consentRecord": {
+                                "policyVersion": "1.0",
+                                "confirmedAt": "2026-12-22T04:00:00.000Z",
+                                "telemetry": {
+                                    "diagnostics": false,
+                                    "usageTelemetry": false,
+                                    "coastalSamples": false
+                                }
+                            },
+                            "acknowledgedAnnouncements": {
+                                "notice-1": {
+                                    "version": 1,
+                                    "acknowledgedAt": "2026-12-22T04:00:00.000Z"
+                                }
+                            }
+                        },
+                        "instances": []
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+
+        let after_decline = store.snapshot();
+        assert_eq!(after_decline.value["settings"]["helpImproveSoftware"], false);
+        assert_eq!(after_decline.value["settings"]["helpImproveUsageTelemetry"], false);
+        assert_eq!(after_decline.value["settings"]["helpImproveCoastalSamples"], false);
+
+        // export_config MUST NOT leak consentRecord or acknowledgedAnnouncements.
+        let exported = store.export_config(None).unwrap();
+        assert!(exported["settings"].get("consentRecord").is_none());
+        assert!(exported["settings"].get("acknowledgedAnnouncements").is_none());
+
+        // import_web from a backup/third-party file MUST preserve local consentRecord & acks
+        // and MUST NOT flip telemetry back on against local refusal.
+        store
+            .import_web(
+                from_value(json!({
+                    "revision": after_decline.revision,
+                    "config": {
+                        "settings": {
+                            "setupVersion": 1,
+                            "helpImproveSoftware": true,
+                            "helpImproveUsageTelemetry": true,
+                            "helpImproveCoastalSamples": true,
+                            "consentRecord": {
+                                "policyVersion": "1.0",
+                                "confirmedAt": "1999-01-01T00:00:00.000Z",
+                                "telemetry": {
+                                    "diagnostics": true,
+                                    "usageTelemetry": true,
+                                    "coastalSamples": true
+                                }
+                            }
+                        },
+                        "instances": []
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+
+        let after_import = store.snapshot();
+        assert_eq!(
+            after_import.value["settings"]["consentRecord"]["confirmedAt"],
+            "2026-12-22T04:00:00.000Z"
+        );
+        assert!(after_import.value["settings"]["acknowledgedAnnouncements"]["notice-1"].is_object());
+        assert_eq!(after_import.value["settings"]["helpImproveSoftware"], false);
+        assert_eq!(after_import.value["settings"]["helpImproveUsageTelemetry"], false);
+        assert_eq!(after_import.value["settings"]["helpImproveCoastalSamples"], false);
+
+        remove_dir_all(dir).unwrap();
     }
 }

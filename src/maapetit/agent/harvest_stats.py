@@ -6,7 +6,7 @@ Design mirrors `fishing_stats.py`:
 - Game-day partitioned at 06:00 local server time (`daily.clock.server_day_key`).
 - Multi-account isolation under `config/harvest_stats/CN/<uid>.json` (with
   `default.json` fallback and automatic legacy migration when a UID is detected).
-- Cross-process OS file locking (`msvcrt.locking` / `fcntl.flock`) + atomic JSON
+- Cross-process OS file locking through file_io.process_file_lock (`msvcrt.locking` / `fcntl.flock`) + atomic JSON
   writes (`file_io.write_json`) so the Tauri desktop backend can safely read live
   progress while resident assist is running.
 - Separate per-kind ledgers (`kinds.shore` for 赶海 and `kinds.insect` for 捕虫)
@@ -291,6 +291,12 @@ def _recompute_day(day_doc: dict[str, Any]) -> dict[str, Any]:
         else:
             entry.pop("last_catch", None)
 
+        clean_app_version = fishing_stats._sanitize_app_version(entry.get("app_version"))
+        if clean_app_version is not None:
+            entry["app_version"] = clean_app_version
+        else:
+            entry.pop("app_version", None)
+
         for sname, qty in species_map.items():
             merged_species[sname] = merged_species.get(sname, 0) + qty
         for sname, qty in radiant_map.items():
@@ -543,6 +549,7 @@ def upsert_harvest_session(
     hourly: Mapping[str, Any] | None = None,
     last_catch: Mapping[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
+    app_version: str | None = None,
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
@@ -598,6 +605,9 @@ def upsert_harvest_session(
     clean_meta = _sanitize_meta(meta)
     if clean_meta:
         entry["meta"] = clean_meta
+    clean_app_version = fishing_stats._sanitize_app_version(app_version)
+    if clean_app_version is not None:
+        entry["app_version"] = clean_app_version
 
     with ledger_lock(harvest_stats_dir(root)):
         if normalized_account_key.startswith("CN:"):
@@ -616,6 +626,10 @@ def upsert_harvest_session(
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
                 entry["revision"] = max(entry["revision"], next_revision(existing))
+                if "app_version" not in entry:
+                    existing_ver = fishing_stats._sanitize_app_version(existing.get("app_version"))
+                    if existing_ver is not None:
+                        entry["app_version"] = existing_ver
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -751,6 +765,7 @@ class HarvestSessionTracker(SessionProgress):
         *,
         mode: str = "assist",
         meta: Mapping[str, Any] | None = None,
+        app_version: str | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
         clock: Callable[[], float] | None = None,
@@ -763,6 +778,7 @@ class HarvestSessionTracker(SessionProgress):
         self.mode: str = str(mode or "assist")[:32]
         self._run_id = run_plan_id()
         self.meta: dict[str, Any] = dict(meta or {})
+        self.app_version: str | None = fishing_stats.resolve_session_app_version(app_version)
         self.root = root
         self.account_key = (
             normalize_account_key(account_key)
@@ -1020,6 +1036,7 @@ class HarvestSessionTracker(SessionProgress):
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
             meta={"maa_run_id": self._run_id, **details},
+            app_version=self.app_version,
             ended_at=ended_at,
             root=self.root,
             account_key=self.account_key,

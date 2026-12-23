@@ -755,6 +755,8 @@ fn ensure_tracker_running(app: &AppHandle) {
                         let options = lock_state().options.clone();
                         if options.enabled && options.visible && options.island {
                             super::island::diagnostics::tick(&mut host, &options, &app_handle);
+                        } else {
+                            host.hide();
                         }
                     }
                     std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));
@@ -841,10 +843,8 @@ fn create_overlay_window(
     }
 
     #[cfg(target_os = "windows")]
-    {
-        if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
-            builder = builder.data_directory(data_dir.join("cache").join("webview_data"));
-        }
+    if let Some(data_dir) = maapetit_core::webview_data_dir() {
+        builder = builder.data_directory(data_dir.to_path_buf());
     }
 
     let window = builder

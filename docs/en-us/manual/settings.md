@@ -119,6 +119,8 @@ The browser can check official releases. Installation requires a matching Window
 
 ## Online Incremental Updates & Proxy
 
+Proxy URLs containing credentials are encrypted as a unit on save or migration. Updates pause if other locked settings prevent migration. If the key is unavailable, updates stop until you restore access to the original credentials or reset locked entries on the desktop and configure the proxy again.
+
 MaaPetit keeps automatic updates always enabled: new releases are checked and downloaded automatically, then installed and restarted once no task or resident assist is running. Open **Settings → Updates & Network** and switch between the **Stable** and **Beta** channels to control update frequency and stability:
 
 - **MirrorChyan CDN**: Enter an optional **MirrorChyan CDK** to download small incremental `.patch.zip` updates over MirrorChyan's accelerated CDN.
@@ -137,5 +139,5 @@ MaaPetit keeps automatic updates always enabled: new releases are checked and do
 - **Export, Storage & Cache Cleanup** (`Settings → Data & Privacy`): Click **Export Logs** to pack recent runtime logs and redacted diagnostics into a single `.zip` archive (capped at `24.5 MB`) with up to three error or debug screenshots. The client masks the lower-right UID region and re-encodes each image. Unusual layouts can leave the UID visible. Check for UIDs, nicknames and chat messages before sharing. MaaPetit enables 7-day log retention, per-directory storage caps, and automatic startup cleanup of rebuildable WebView cache and orphaned update packages by default; you can inspect per-directory disk usage, adjust retention days, or clear logs and local caches with one click.
 - **Telemetry & Privacy Boundaries** (`Settings → Data & Privacy → Help Improve the Software`):
   - Telemetry is automatically blocked in debug and development builds, configures Sentry with `send_default_pii(false)` and an anonymous hashed machine ID, and summarizes free-text inputs (such as launcher paths or webhook URLs) strictly as `'filled'` or `'empty'`.
-  - When **Error & Crash Diagnostics** or **Visual Scene Sampling** (capped at 5 coastal frames per device per day) uploads a diagnostic frame, MaaPetit masks the bottom-right in-game UID block black before encoding the JPEG.
+  - When **Error & Crash Diagnostics** or **Visual Scene Sampling** (capped at 8 frames per device per day per version across fishing and white-line tasks, including at most 2 routine frames) uploads a diagnostic frame, MaaPetit masks the bottom-right in-game UID block black before encoding the JPEG. See the [MaaPetit Privacy and Telemetry Policy](privacy-policy.md) for full field scopes, recipients, and retention details.
   - Switch **Error & Crash Diagnostics**, **Anonymous Usage & Performance Telemetry** and **Visual Scene Sampling** on or off separately, or turn all three off together.
