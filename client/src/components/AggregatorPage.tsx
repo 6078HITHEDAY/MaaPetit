@@ -1,7 +1,7 @@
 import { useTabEntry } from '@/components/ui/useTabEntry';
 import { catalogTagLabel } from '@/i18n/catalogLabels';
 import { marketSource, serverForSource, AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
-import { aggregatorWindowStartMs } from '@/market/listingRules';
+import { aggregatorWindowStartMs, pickItemStarCode } from '@/market/listingRules';
 import { SortControl, selectedSort, type SortField } from './ui/SortControl';
 import { CropPriceListings, cropLayout } from './aggregator/CropPriceListings';
 import { VirtualMarketRows } from './aggregator/VirtualMarketRows';
@@ -21,11 +21,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
 import { maskUid } from '@/utils/uid';
-import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, HandHeart, Check, PackageX, Flag, ClipboardList, TrendingUp, House, Navigation, Loader2, Globe } from 'lucide-react';
+import { Clock, FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, HandHeart, Check, PackageX, Flag, ClipboardList, TrendingUp, House, Globe, Search } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
+import { useStarVisitAvailability } from '@/hooks/useStarVisitAvailability';
 import { aggregatorFetch, aggregatorMutate, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, vegetablePrices, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
-import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
+import { marketCardGrid, shopCardGrid, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, buildAggregatorPageView, formatPagePrices, resetDuration, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, getWantedMatchChannel, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
 import { AggregatorDialog, Field, inputClass, buttonClass, primaryClass } from './aggregator/AggregatorDialog';
 import { IdentityDialog, IdentityFields, IdentitySwitcher, PublishDialog } from './aggregator/AggregatorForms';
 import { MyPostsDialog } from './aggregator/MyPostsDialog';
@@ -52,6 +53,7 @@ import {
   type ShopFilterGroupKey,
 } from './aggregator/aggregatorShopFilters';
 import { useShopCollection } from './aggregator/shopCollection';
+import { StarCode, StarVisitButton } from './aggregator/StarVisitButton';
 import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, planShoppingRemoval, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
 import { QuantityControl, ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
@@ -68,11 +70,6 @@ import clsx from 'clsx';
 import { feedFailureDetail, getAggregatorErrorKey, getVegetableReportTarget } from './aggregator/aggregatorUtils';
 import { marketFor, useMarketFeed } from './aggregator/useMarketFeed';
 import {
-  getStarVisitAvailability,
-  getStarVisitUnavailableHintKey,
-  normalizeVisitStarCode,
-  startOneClickStarVisit,
-  stopStarVisit,
   useStarVisitStore,
   type StarVisitAvailability,
   type StarVisitState,
@@ -80,7 +77,6 @@ import {
 
 type Overlay = { type: 'removeShoppingItem'; product: Omit<ShoppingItem, 'quantity'> } | { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
 type AggregatorPanel = 'channel' | 'shoppingList' | 'priceSubscriptions';
-const codeActionClass = 'inline-flex items-center justify-center gap-1 h-7 px-2 text-xs font-semibold hover:bg-[var(--mp-accent-soft)] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
 const EMPTY_OWNERS: Record<string, string> = {};
 
@@ -189,26 +185,8 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
   const publishIcon = market.canPost ? <Plus className="size-4" /> : <ExternalLink className="size-4" />;
   const { canReceiveAutomatically } = useWeixinSession();
   const [notificationConfigured, setNotificationConfigured] = useState<boolean | null>(null);
-  const backendOS = useAppStore((state) => state.backendOS);
-  const projectInterface = useAppStore((state) => state.projectInterface);
-  const hasRunningInstance = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
-  const preferredControllerName = useAppStore((state) => {
-    const active = state.instances.find((inst) => inst.id === state.activeInstanceId);
-    return (state.activeInstanceId ? state.selectedController[state.activeInstanceId] : undefined) || active?.controllerName;
-  });
   const starVisit = useStarVisitStore();
-  const starVisitAvailability = useMemo(
-    () =>
-      getStarVisitAvailability({
-        isDesktopRuntime,
-        backendOS,
-        projectInterface,
-        preferredControllerName,
-        hasRunningInstance,
-        visitPhase: starVisit.phase,
-      }),
-    [isDesktopRuntime, backendOS, projectInterface, preferredControllerName, hasRunningInstance, starVisit.phase],
-  );
+  const starVisitAvailability = useStarVisitAvailability();
   // 从花朵图鉴「去聚合站搜」跳来时，格连商店频道直接带着种子名搜索
   const initialQuery = initialSearch ? marketItemName(initialSearch, i18n.language) : '';
   const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(initialQuery), [debounced, setDebounced] = useState(initialQuery);
@@ -669,6 +647,19 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     return <div className={channel === 'vegetable_price' ? 'flex flex-wrap justify-center items-center' : 'flex flex-wrap items-center gap-1.5 min-w-0'}>{actions}</div>;
   };
   const localName = (name: string) => marketItemName(name, i18n.language);
+  const openMatchInChannel = (item: AggregatorItem) => {
+    const targetChannel = getWantedMatchChannel(item) ?? 'shop';
+    const rawName = String(item.item_name ?? item.flower ?? item.title ?? '').trim();
+    const displayQuery = rawName ? localName(rawName) : '';
+    switchChannel(targetChannel);
+    if (targetChannel === 'shop') {
+      setHabitat(false);
+      clearShopFiltersOnly();
+      setShopFilterOpen(false);
+    }
+    setOverlay(null);
+    if (displayQuery) applySearchImmediate(displayQuery, targetChannel === 'shop' ? rawName : undefined);
+  };
   const itemName = (item: AggregatorItem) => {
     const raw = item.item_name ?? item.flower ?? item.title;
     return raw == null ? t('aggregator.unnamed') : localName(String(raw));
@@ -764,15 +755,9 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     </>;
   };
   const codeControl = useCallback((code: string, { targetLabel, active = true }: { targetLabel?: string; active?: boolean } = {}) => (
-    <span className="inline-flex items-center max-w-full rounded-md bg-[var(--mp-accent-soft)] text-accent overflow-hidden">
-      <button type="button" className={codeActionClass + ' min-w-0 tabular-nums'}
-        data-mp-tooltip={t('aggregator.copyIdentity')} onClick={() => void copy(code)}>
-        <Copy className="size-3 shrink-0" /><span className="font-mono truncate">{code}</span>
-      </button>
-      <StarVisitButton rawCode={code} targetLabel={targetLabel} active={active}
-        starVisit={starVisit} availability={starVisitAvailability} />
-    </span>
-  ), [copy, t, starVisit, starVisitAvailability]);
+    <StarCode code={code} onCopy={() => void copy(code)} targetLabel={targetLabel} active={active}
+      starVisit={starVisit} availability={starVisitAvailability} />
+  ), [copy, starVisit, starVisitAvailability]);
   const copyUid = (uid: string) => (
     <button type="button" className="text-xs font-mono text-text-muted hover:text-accent transition-colors"
       data-mp-tooltip={t('aggregator.copyUid')} onClick={() => void copy(uid)}>UID {maskUid(uid)}</button>
@@ -1297,9 +1282,64 @@ const MarketContent = memo(function MarketContent({ initialSearch, initialPanel,
     )}
     {overlay?.type === 'help' && <HelpDialog item={overlay.item} onClose={() => setOverlay(null)} onSuccess={id => { setOfferIds(setMyWantedOfferId(id, true)); setOverlay(null); void feed.load(true); }} />}
     {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} starVisit={starVisit} starVisitAvailability={starVisitAvailability} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
-    {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0">{getItemStarCode(item) ? codeControl(getItemStarCode(item), { targetLabel: getItemAuthorName(item) || itemName(item), active: activeStatus(item) }) : getItemAuthorUid(item) ? copyUid(getItemAuthorUid(item)) : t('aggregator.noCode')}</div></div>)}</AggregatorDialog>}
+    {overlay?.type === 'matches' && <WantedMatchesDialog items={overlay.items} onClose={() => setOverlay(null)} itemName={itemName} renderCode={codeControl} renderUid={copyUid} onOpenInChannel={openMatchInChannel} />}
   </PageFrame>;
 });
+
+export function WantedMatchesDialog({
+  items,
+  onClose,
+  itemName,
+  renderCode,
+  renderUid,
+  onOpenInChannel,
+}: {
+  items: AggregatorItem[];
+  onClose: () => void;
+  itemName: (item: AggregatorItem) => string;
+  renderCode: (code: string, options: { targetLabel?: string; active?: boolean }) => ReactNode;
+  renderUid: (uid: string) => ReactNode;
+  onOpenInChannel: (item: AggregatorItem) => void;
+}) {
+  const { t } = useTranslation();
+  const hasCode = items.some(item => Boolean(getItemStarCode(item)));
+  return (
+    <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={onClose}>
+      <p className="text-sm text-text-secondary">{t(hasCode ? 'aggregator.matchesHint' : 'aggregator.matchesSearchHint')}</p>
+      {items.map((item, index) => {
+        const matchChannel = getWantedMatchChannel(item);
+        const name = itemName(item);
+        const author = getItemAuthorName(item);
+        const price = getItemDisplayPrice(item);
+        const meta = [author, price !== null ? `${price} ${t('aggregator.currency')}` : ''].filter(Boolean).join(' · ');
+        const code = getItemStarCode(item);
+        const uid = getItemAuthorUid(item);
+        return (
+          <div key={`${matchChannel ?? 'match'}-${String(item.id)}-${index}`} className="py-3 border-b border-border flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {matchChannel && <span className="shrink-0 rounded px-1.5 py-0.5 text-caption font-medium bg-[var(--mp-accent-soft)] text-accent">{t(`aggregator.channels.${matchChannel}`)}</span>}
+                <span className="text-sm font-medium min-w-0 truncate">{name}</span>
+              </div>
+              {meta && <p className="text-xs text-text-secondary truncate">{meta}</p>}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {code ? renderCode(code, { targetLabel: author || name, active: activeStatus(item) }) : (
+                <>
+                  {uid && renderUid(uid)}
+                  <button type="button" className={`${buttonClass} mp-btn-sm`} onClick={() => onOpenInChannel(item)}>
+                    <Search className="size-3.5 shrink-0" />
+                    <span>{t('aggregator.matchesViewInChannel', { channel: t(`aggregator.channels.${matchChannel ?? 'shop'}`) })}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </AggregatorDialog>
+  );
+}
 
 function HelpDialog({ item, onClose, onSuccess }: { item: AggregatorItem; onClose: () => void; onSuccess: (id: string) => void }) {
   const { t } = useTranslation(); const [identityStore] = useState(getAggregatorIdentityStore); const [identity, setIdentity] = useState(getAggregatorIdentity), [note, setNote] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''); const lock = useRef(false);
@@ -1312,58 +1352,6 @@ function HelpDialog({ item, onClose, onSuccess }: { item: AggregatorItem; onClos
   };
   return <AggregatorDialog title={t('aggregator.offerHelp')} onClose={onClose} busy={busy} closeOnBackdrop={!note.trim()} footer={<button className={primaryClass} disabled={busy} onClick={() => void offer()}>{busy ? t('common.loading') : t('aggregator.offerHelp')}</button>}><IdentitySwitcher profiles={identityStore.profiles} defaultId={identityStore.defaultId} value={identity} onSelect={setIdentity} disabled={busy} /><IdentityFields value={identity} onChange={setIdentity} /><Field label={t('aggregator.note')}><textarea className={inputClass} value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></Field>{error && <p role="alert" className="text-error text-sm">{error}</p>}</AggregatorDialog>;
 }
-export function StarVisitButton({
-  rawCode,
-  targetLabel,
-  active = true,
-  starVisit,
-  availability,
-  stopPropagation = false,
-}: {
-  rawCode: unknown;
-  targetLabel?: string;
-  active?: boolean;
-  starVisit: StarVisitState;
-  availability: StarVisitAvailability;
-  stopPropagation?: boolean;
-}) {
-  const { t } = useTranslation();
-  if (!active) return null;
-  const visitCode = normalizeVisitStarCode(rawCode);
-  if (!visitCode) return null;
-  const isVisitingThis = starVisit.phase !== 'idle' && starVisit.targetCode === visitCode;
-  const isStoppingThis = isVisitingThis && starVisit.phase === 'stopping';
-  const disabled = isVisitingThis ? isStoppingThis : !availability.available;
-  const title = isVisitingThis
-    ? (isStoppingThis ? t('aggregator.starVisit.statusStopping') : t('aggregator.starVisit.cancelAction'))
-    : availability.available
-      ? t('aggregator.starVisit.buttonTitle')
-      : t(getStarVisitUnavailableHintKey(availability.reason));
-  const label = isVisitingThis
-    ? (starVisit.phase === 'waiting_response' ? t('aggregator.starVisit.waitingShort') : starVisit.phase === 'stopping' ? t('aggregator.starVisit.stoppingShort') : t('aggregator.starVisit.visitingShort'))
-    : t('aggregator.starVisit.action');
-  return (
-    <button
-      type="button"
-      data-aggregator-visit-btn={visitCode}
-      disabled={disabled}
-      onClick={(event) => {
-        if (stopPropagation) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-        if (isVisitingThis) stopStarVisit();
-        else void startOneClickStarVisit(visitCode, targetLabel);
-      }}
-      data-mp-tooltip={title}
-      aria-label={`${label} ${visitCode}`}
-      className={codeActionClass + ' shrink-0 min-w-7 border-s border-[var(--mp-selected-border)]'}
-    >
-      {isVisitingThis ? <Loader2 className="w-3 h-3 shrink-0 animate-spin" /> : <Navigation className="size-3.5 shrink-0" />}
-    </button>
-  );
-}
-
 function OffersDialog({ item, ownerToken, starVisit, starVisitAvailability, onClose, onClaimed }: { item: AggregatorItem; ownerToken?: string; starVisit: StarVisitState; starVisitAvailability: StarVisitAvailability; onClose: () => void; onClaimed: () => void }) {
   const { t } = useTranslation(); const [offers, setOffers] = useState<Record<string, unknown>[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [claimId, setClaimId] = useState<string | null>(null), [busy, setBusy] = useState(false); const lock = useRef(false);
   useEffect(() => { let ignore = false; if (!ownerToken) { setLoading(false); setError(t('aggregator.noOwnerToken')); return; } void aggregatorFetch<WantedOffersData>({ endpoint: 'wanted_offers', id: String(item.id), ownerToken }).then(r => { if (!ignore) setOffers(r.data.offers ?? []); }).catch(() => { if (!ignore) setError(t('aggregator.loadFailed')); }).finally(() => { if (!ignore) setLoading(false); }); return () => { ignore = true; }; }, [item.id, ownerToken, t]);
@@ -1371,7 +1359,8 @@ function OffersDialog({ item, ownerToken, starVisit, starVisitAvailability, onCl
   return <AggregatorDialog title={t('aggregator.viewHelpers')} onClose={onClose} busy={busy} footer={claimId ? <><button className={buttonClass} disabled={busy} onClick={() => setClaimId(null)}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} onClick={() => void claim()}><Check className="w-4 h-4" />{t('aggregator.confirmHelper')}</button></> : undefined}>
     {loading ? <p role="status">{t('common.loading')}</p> : !offers.length ? <p className="text-sm text-text-muted">{t('aggregator.noHelpers')}</p> : offers.map(offer => {
       const offerName = String(offer.name ?? offer.author_name ?? t('aggregator.anonymous'));
-      return <label key={String(offer.id)} className="flex gap-3 items-start border-b border-border py-3 cursor-pointer"><input type="radio" name="helper" checked={claimId === String(offer.id)} onChange={() => setClaimId(String(offer.id))} className="mt-1" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{offerName}</p><div className="flex flex-wrap items-center gap-1.5 mt-0.5"><span className="font-mono text-sm text-accent">{String(offer.star_code ?? offer.starCode ?? '').trim() || maskUid(String(offer.uid ?? ''))}</span><StarVisitButton rawCode={offer.star_code ?? offer.starCode} targetLabel={offerName} starVisit={starVisit} availability={starVisitAvailability} stopPropagation /></div><p className="text-xs text-text-secondary break-words">{String(offer.note ?? '')}</p></div></label>;
+      const offerCode = pickItemStarCode(offer);
+      return <label key={String(offer.id)} className="flex gap-3 items-start border-b border-border py-3 cursor-pointer"><input type="radio" name="helper" checked={claimId === String(offer.id)} onChange={() => setClaimId(String(offer.id))} className="mt-1" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{offerName}</p><div className="flex flex-wrap items-center gap-1.5 mt-0.5"><span className="font-mono text-sm text-accent">{offerCode || maskUid(String(offer.uid ?? ''))}</span><StarVisitButton rawCode={offerCode} targetLabel={offerName} starVisit={starVisit} availability={starVisitAvailability} stopPropagation /></div><p className="text-xs text-text-secondary break-words">{String(offer.note ?? '')}</p></div></label>;
     })}
     {claimId && <p className="text-sm text-text-secondary">{t('aggregator.confirmHelperHint')}</p>}{error && <p role="alert" className="text-error text-sm">{error}</p>}
   </AggregatorDialog>;
