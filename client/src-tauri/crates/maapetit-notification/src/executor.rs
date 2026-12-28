@@ -7,7 +7,8 @@ use super::{
     serverchan_max::{send_server_chan_max, ServerChanMax},
     telegram::Telegram,
     webhook::{send_webhook, Webhook},
-    weixin, ChannelDeliveryResult, DeliveryCode, NotificationConfig, QQ_SEND_DEADLINE_SECS,
+    weixin, ChannelDeliveryResult, DeliveryCode, NotificationConfig, MAX_BATCH_CHANNELS,
+    MAX_CONTENT_BYTES, MAX_TITLE_BYTES, QQ_SEND_DEADLINE_SECS,
 };
 use maapetit_config::NotificationGuard;
 use std::{future::Future, sync::Arc, time::Duration};
@@ -131,6 +132,22 @@ struct Message {
     manual: bool,
 }
 
+fn reject_batch(
+    configs: Vec<(NotificationConfig, Option<NotificationGuard>)>,
+    message: &str,
+) -> Vec<ChannelDeliveryResult> {
+    configs
+        .into_iter()
+        .map(|(config, guard)| {
+            let mut progress = DeliveryProgress::shared(guard);
+            let inner = Arc::get_mut(&mut progress).expect("unique progress");
+            let guard = inner.get_mut().unwrap();
+            guard.finish(Err((DeliveryCode::InvalidConfig, message.to_string())));
+            guard.snapshot(&config.id, &config.kind, false)
+        })
+        .collect()
+}
+
 pub(super) async fn deliver_batch(
     configs: impl IntoIterator<Item = (NotificationConfig, Option<NotificationGuard>)>,
     title: String,
@@ -138,6 +155,15 @@ pub(super) async fn deliver_batch(
     manual: bool,
     deadline: Deadline,
 ) -> Vec<ChannelDeliveryResult> {
+    let configs: Vec<_> = configs.into_iter().collect();
+    // Existing host-authorized channels may exceed the new creation limit.
+    // Keep their grants, deadline and bounded execution, even for legacy batches.
+    if configs.len() > MAX_BATCH_CHANNELS && configs.iter().any(|(_, guard)| guard.is_none()) {
+        return reject_batch(configs, "通知渠道数量超过上限");
+    }
+    if title.len() > MAX_TITLE_BYTES || content.len() > MAX_CONTENT_BYTES {
+        return reject_batch(configs, "通知标题或正文超过长度上限");
+    }
     let message = Arc::new(Message {
         title,
         content,
@@ -263,6 +289,89 @@ where
 mod tests {
     use super::*;
     use crate::{submission::submit, DeliveryPhase, DeliveryStatus};
+
+    #[tokio::test]
+    async fn deliver_batch_rejects_oversized_channel_count_and_payload_before_sending() {
+        let deadline = Deadline::now() + Duration::from_secs(10);
+        let configs: Vec<_> = (0..(MAX_BATCH_CHANNELS + 1))
+            .map(|i| {
+                (
+                    NotificationConfig {
+                        id: format!("c-{i}"),
+                        kind: "customWebhook".into(),
+                        url: Some("https://example.com/hook".into()),
+                        body: Some("{}".into()),
+                        ..Default::default()
+                    },
+                    None,
+                )
+            })
+            .collect();
+        let results = deliver_batch(configs, "ok".into(), "ok".into(), false, deadline).await;
+        assert_eq!(results.len(), MAX_BATCH_CHANNELS + 1);
+        assert!(results
+            .iter()
+            .all(|r| r.status == DeliveryStatus::Failed
+                && r.safe_error_code == Some(DeliveryCode::InvalidConfig)));
+
+        let oversized_body = "x".repeat(5 * 1024 * 1024);
+        let single = vec![(
+            NotificationConfig {
+                id: "c-0".into(),
+                kind: "customWebhook".into(),
+                url: Some("https://example.com/hook".into()),
+                body: Some("{}".into()),
+                ..Default::default()
+            },
+            None,
+        )];
+        let results = deliver_batch(single, "ok".into(), oversized_body, false, deadline).await;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, DeliveryStatus::Failed);
+        assert_eq!(results[0].safe_error_code, Some(DeliveryCode::InvalidConfig));
+        assert_eq!(results[0].accepted_segments, 0);
+    }
+
+    #[tokio::test]
+    async fn segmented_transports_reject_excessive_segments_before_network() {
+        let deadline = Deadline::now() + Duration::from_secs(10);
+        let qq = NotificationConfig {
+            id: "qq-seg".into(),
+            kind: "qqBot".into(),
+            app_id: Some("100001".into()),
+            app_secret: Some("secret".into()),
+            user_openid: Some("ABCDEF0123456789".into()),
+            ..Default::default()
+        };
+        let bark = NotificationConfig {
+            id: "bark-seg".into(),
+            kind: "bark".into(),
+            device_key: "ABCDEFGHIJKLMNOPQRSTUV".into(),
+            ..Default::default()
+        };
+        let telegram = NotificationConfig {
+            id: "tg-seg".into(),
+            kind: "telegram".into(),
+            bot_token: "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi".into(),
+            chat_id: "123456789".into(),
+            ..Default::default()
+        };
+        let huge_segments = "a".repeat(70 * 1024);
+        let results = deliver_batch(
+            [(qq, None), (bark, None), (telegram, None)],
+            "title".into(),
+            huge_segments,
+            true,
+            deadline,
+        )
+        .await;
+        assert_eq!(results.len(), 3);
+        for result in results {
+            assert_eq!(result.status, DeliveryStatus::Failed);
+            assert_eq!(result.safe_error_code, Some(DeliveryCode::InvalidConfig));
+            assert_eq!(result.accepted_segments, 0);
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn new_transport_can_stall_without_erasing_another_receipt() {
