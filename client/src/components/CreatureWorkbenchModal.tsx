@@ -1,6 +1,7 @@
 import { SortControl } from '@/components/ui/SortControl';
 import { CollectIcon, CollectIconHint } from './handbook/CollectIcon';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useAppStore } from '@/stores/appStore';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { PageHeaderTabs } from '@/components/ui/PageFrame';
@@ -22,11 +23,14 @@ import {
   creatureInArea,
   creatureKinds,
   creatures,
+  creatureSeasonAt,
   creatureSets,
   creatureStarseaScopes,
+  creatureTimeOfDay,
   createDefaultCreatureFilters,
   filterCreatures,
   getHabitatsForKind,
+  isCreatureAvailableInSeason,
   type CreatureAreaFilter,
   type CreatureFilters,
   type CreatureMatchMode,
@@ -121,7 +125,6 @@ const SOURCE_LABEL_KEYS: Record<string, string> = {
 
 const FILTER_OPTIONS = {
   progress: ['all', 'missing', 'owned'],
-  season: ['any', 'spring', 'summer', 'autumn', 'winter'],
   time: ['any', 'day', 'night'],
   weather: ['any', 'clear', 'rain', 'snow'],
   rank: ['any', '1', '2', '3'],
@@ -159,12 +162,40 @@ export function CreatureWorkbenchModal({
   const { t, i18n } = useTranslation();
   const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const isPage = variant === 'page';
+  const gameServer = useAppStore((state) => state.gameServer);
+  const sunHours = useAppStore((state) => {
+    const tasks = state.instances.find((instance) => instance.id === state.activeInstanceId)?.selectedTasks;
+    for (const task of tasks ?? []) {
+      const option = task.optionValues.InlandLakeFishing_SunHours ?? task.optionValues.TreeChopping_SunHours;
+      if (option?.type === 'input') return option.values;
+    }
+  });
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!open) return;
+    // Align updates with local midnight even when the handbook opened mid-minute.
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      const ms = Date.now();
+      setNow(ms);
+      timer = window.setTimeout(refresh, 60_000 - ms % 60_000);
+    }
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [open]);
   const [mode, setMode] = useState<WorkbenchMode>('browse');
   const [id, setId] = useState(initialCreatureId);
   const [layout, setLayout] = useState<HandbookLayout | 'album'>('grid');
   const [albumMode, setAlbumMode] = useState<'detailed' | 'compact'>('detailed');
   const inAlbum = layout === 'album';
   const [page, setPage] = useState(0);
+  const currentSeason = creatureSeasonAt(now);
+  useEffect(() => setPage(0), [currentSeason]);
   const [selectedIsletId, setSelectedIsletId] = useState<string>('any');
   const [neighborGift, setNeighborGift] = useState(EMPTY_NEIGHBOR_GIFT_FILTER);
   const [plannerArea, setPlannerArea] = useState<CreatureAreaFilter>('all');
@@ -180,11 +211,18 @@ export function CreatureWorkbenchModal({
     },
   );
 
-  const [filters, setFilters] = useState<CreatureFilters>(() => {
+  const [selectedFilters, setFilters] = useState<CreatureFilters>(() => {
     const target = initialCreatureId ? creatureById.get(initialCreatureId) : undefined;
     const area = target ? creatureAreas.find((a) => creatureInArea(target, a)) : undefined;
     return createDefaultCreatureFilters(area ?? 'all');
   });
+  const liveTime = creatureTimeOfDay(now, gameServer, sunHours);
+  const followTime = selectedFilters.time === 'current';
+  // Counts, the catalog and the planner all need a concrete time, including after a day/night change.
+  const filters = useMemo(
+    () => followTime ? { ...selectedFilters, time: liveTime } : selectedFilters,
+    [selectedFilters, followTime, liveTime],
+  );
 
   const lastAppliedJumpSeqRef = useRef<number>(0);
   const initializedModalRef = useRef(false);
@@ -232,22 +270,23 @@ export function CreatureWorkbenchModal({
     () => countGifts(creatures, neighbors.map((neighbor) => neighbor.id), creatureGiftReactions),
     [],
   );
-  // 友邻喜好只筛图鉴，不进 filters：规划页按 filters 算刷新池，和送给谁无关
-  const giftIds = useMemo(
-    () =>
-      neighborGift.neighbor
-        ? new Set(
-            creatures
-              .filter((item) => matchesGiftFilter(neighborGift, (neighborId) => creatureGiftReactions(item, neighborId)))
-              .map((item) => item.id),
-          )
-        : undefined,
-    [neighborGift],
+  // 当季可遇和友邻喜好只筛图鉴。刷取规划仍按原有情景条件计算。
+  const browseIds = useMemo(
+    () => new Set(
+      creatures
+        .filter((item) =>
+          isCreatureAvailableInSeason(item, currentSeason) &&
+          matchesGiftFilter(neighborGift, (neighborId) => creatureGiftReactions(item, neighborId)),
+        )
+        .map((item) => item.id),
+    ),
+    [currentSeason, neighborGift],
   );
   const allowedIds = useMemo(
-    () =>
-      isletAllowedIds && giftIds ? new Set([...isletAllowedIds].filter((entry) => giftIds.has(entry))) : isletAllowedIds ?? giftIds,
-    [isletAllowedIds, giftIds],
+    () => isletAllowedIds
+      ? new Set([...isletAllowedIds].filter((entry) => browseIds.has(entry)))
+      : browseIds,
+    [isletAllowedIds, browseIds],
   );
 
   const sortedIslets = useMemo(
@@ -275,10 +314,10 @@ export function CreatureWorkbenchModal({
             starseaScope: area === 'starsea' ? filters.starseaScope : 'any',
           },
           owned,
-          area === 'starsea' ? allowedIds : giftIds,
+          area === 'starsea' ? allowedIds : browseIds,
         ).length,
       })),
-    [filters, owned, allowedIds, giftIds],
+    [filters, owned, allowedIds, browseIds],
   );
 
   const currentScenarioPlan = useMemo(
@@ -299,7 +338,6 @@ export function CreatureWorkbenchModal({
     filters.kind !== 'all' ||
     filters.query.trim().length > 0 ||
     filters.progress !== 'all' ||
-    filters.season !== 'any' ||
     filters.time !== 'any' ||
     filters.weather !== 'any' ||
     filters.rank !== 'any' ||
@@ -316,6 +354,9 @@ export function CreatureWorkbenchModal({
   const members = set ? creatures.filter((item) => item.set === set.id) : [];
   if (inAlbum) members.sort(compareAlbumSlots);
   const collected = members.filter((item) => owned.has(item.id)).length;
+  const linkedMembers = mode === 'planner'
+    ? members
+    : members.filter((item) => isCreatureAvailableInSeason(item, currentSeason));
   const encounterIslets = creature ? isletsForCreature(creature.id) : [];
   const isCreatureTargeted = creature ? targetIds.includes(creature.id) : false;
 
@@ -502,7 +543,7 @@ export function CreatureWorkbenchModal({
             max={members.length}
           />
           <div className="flex flex-wrap gap-2">
-            {members.map((item) => (
+            {linkedMembers.map((item) => (
               <HandbookLink
                 key={item.id}
                 icon={item.names['zh-CN']}
@@ -775,6 +816,7 @@ export function CreatureWorkbenchModal({
                       ariaLabel={key === 'progress' ? t('handbook.progress') : label(key)}
                       value={filters[key]}
                       onChange={(val) => change(key, val as CreatureFilters[typeof key])}
+                      onReselect={key === 'time' && followTime ? (val) => change('time', val) : undefined}
                       align="start"
                       minMenuWidth={132}
                       triggerClassName={SELECT_CLASS}
@@ -802,6 +844,7 @@ export function CreatureWorkbenchModal({
 
                   <SelectDropdown
                     ariaLabel={t('handbook.matchMode')}
+                    className="max-w-full"
                     value={filters.matchMode ?? 'pool'}
                     onChange={(val) => change('matchMode', val as CreatureMatchMode)}
                     align="start"
@@ -833,6 +876,16 @@ export function CreatureWorkbenchModal({
                     />
                   )}
 
+                  <button
+                    type="button"
+                    className={clsx('mp-btn mp-btn-sm', followTime && 'mp-btn-selected')}
+                    aria-pressed={followTime}
+                    onClick={() => change('time', followTime ? 'any' : 'current')}
+                  >
+                    <span>{t('handbook.currentTimeFilter')}</span>
+                    <span className="text-caption opacity-75">{label(liveTime)}</span>
+                  </button>
+
                   {hasNonDefaultFilters && (
                     <button
                       type="button"
@@ -846,7 +899,10 @@ export function CreatureWorkbenchModal({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <p className="text-text-secondary tabular-nums">
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-text-secondary tabular-nums">
+                    <span aria-live="polite" className="font-medium text-text-primary">
+                      {t('handbook.currentSeason', { season: label(currentSeason) })}
+                    </span>
                     {t('handbook.poolSummary', {
                       total: poolSummary.totalCount,
                       missing: poolSummary.missingCount,

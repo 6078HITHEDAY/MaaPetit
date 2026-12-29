@@ -127,7 +127,8 @@ export class WorkbenchElement extends WorkbenchNode {
     let current: WorkbenchElement | null = this;
     while (current) {
       if (
-        (selector === '.has-background-image' && current.className.split(/\s+/).includes('has-background-image'))
+        (selector === 'dialog[open]' && current.localName === 'dialog' && current.getAttribute('open') !== null)
+        || (selector === '.has-background-image' && current.className.split(/\s+/).includes('has-background-image'))
         || (selector === '[data-mp-blocking-modal="true"]' && current.getAttribute('data-mp-blocking-modal') === 'true')
       ) return current;
       current = current.parentNode instanceof WorkbenchElement ? current.parentNode : null;
@@ -158,7 +159,7 @@ export class WorkbenchElement extends WorkbenchNode {
 class WorkbenchDocument extends WorkbenchNode {
   readonly oninput = null;
   readonly defaultView = Object.assign(new EventTarget(), {
-    document: this, HTMLIFrameElement: class {}, setInterval, clearInterval,
+    document: this, HTMLIFrameElement: class {}, setInterval, clearInterval, setTimeout, clearTimeout,
   });
   readonly documentElement = this.createElement('html');
   readonly body = this.createElement('body');
